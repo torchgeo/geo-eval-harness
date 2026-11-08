@@ -90,6 +90,11 @@ EoS-FM
 
 .. autoclass:: EoSFMBenchModel
 
+RAMEN
+^^^^^
+
+.. autoclass:: RamenBench
+
 SAM 3
 ^^^^^
 

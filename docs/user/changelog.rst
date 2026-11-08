@@ -13,6 +13,8 @@ Unreleased
 
 * KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` argument, and the ``cosine`` and ``ip`` metrics now apply on CPU as well as GPU.
 
+* RAMEN ViT-B (``ramen_base``) supports optical and Sentinel-1 dB classification and segmentation with resolution-aware token resampling and SHA-256-verified weights. See :doc:`models`.
+
 * Landsat-Bench classification datasets ``eurosat-l``, ``eurosat-l-spatial``, ``bigearthnet-l``, and ``lc100-l`` provide seven Landsat 8 surface-reflectance bands.
 
 * ``output.per_class_iou: true`` adds one ``IoU_class_<index>`` row per class next to each segmentation ``mIoU`` row.
