@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* ``scripts/cka_matrix.py`` writes the linear CKA matrix between classification embeddings saved with ``output.embeddings``.
+
 * ``output.embeddings: <directory>`` saves the validation and test embeddings of each classification run, with sample IDs and labels, to one Parquet file per model, dataset and ``config_hash``.
 
 * ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
