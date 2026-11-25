@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* ``output.embeddings: <directory>`` saves the validation and test embeddings of each classification run, with sample IDs and labels, to one Parquet file per model, dataset and ``config_hash``.
+
 * ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
 
 * Runs with only few-shot episodes pending embed just the episodes' training samples and the test split on datasets that list their labels without reading images: the single-label GeoBench V1 sets, So2Sat and ForestNet from GeoBench V2, EuroSAT, EuroSAT-SAR, EuroSAT-L, RESISC45, UC Merced, AID, and Infra-Bench CLS.
