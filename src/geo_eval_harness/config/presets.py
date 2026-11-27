@@ -59,6 +59,7 @@ class ModelPreset(PresetDefaults):
     name: str
     target: str
     flops_band_config: Literal["rgb", "all", "sar"] | None = None
+    precomputed: StrictBool = False
     seed_from_run: bool = False
     supports_model_normalization: StrictBool | None = None
     supported_datasets: list[StrictStr] | None = Field(default=None, min_length=1)
@@ -70,6 +71,11 @@ class ModelPreset(PresetDefaults):
             raise UnsupportedNormalizationError(
                 f"{self.name!r} does not support --normalization model; use --normalization dataset"
             )
+
+    def require_encoder(self) -> None:
+        """Reject precomputed embedding products, which have no image encoder."""
+        if self.precomputed:
+            raise ValueError(f"{self.name!r} is a precomputed embedding product, not an encoder")
 
     def for_dataset(self, dataset: str) -> "ModelPreset":
         """Apply a dataset override without mutating the shared preset."""

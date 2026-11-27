@@ -23,7 +23,7 @@ src/geo_eval_harness/        # Main source package (importable as geo_eval_harne
   ├── download.py          # Dataset downloads (all registered GeoBench, torchgeo, and HF datasets)
   ├── hub.py               # Exact-commit Hugging Face downloads verified against checksums/*.sha256
   ├── datasets/            # Per-dataset BenchDataset wrappers + V1/V2 base classes
-  ├── embeddings/          # Embedding products (AEF, TESSERA, OlmoEarth) read onto sample footprints, stored collections, PCA
+  ├── embeddings/          # Embedding products (AEF, TESSERA, OlmoEarth) read onto sample footprints, stored collections, PCA, evaluated as models
   ├── linear.py            # Custom LogisticRegression (PyTorch-based)
   ├── knn.py               # Exact PyTorch KNN (CPU/CUDA/MPS)
   ├── segmentation_task.py # Segmentation task solver
@@ -195,7 +195,7 @@ geo-eval-harness profile --model rcf --dataset m-eurosat --device cpu
 - The installed CLI, `python -m geo_eval_harness`, and `python -m geo_eval_harness.cli` dispatch the same commands. Do not reintroduce a legacy override parser or a second configuration engine.
 - `config/` groups Python configuration code; `conf/` contains packaged YAML. `config/run.py` defines `RunConfig` and `load_run_config`; `config/schema.py` holds shared configuration sections and safe YAML loading. Unknown fields, duplicate YAML keys, and wrong types are errors. Profile and FLOPs have their own typed schemas.
 - Benchmark commands declare flags in `commands/<name>_arguments.py` and dispatch directly through `commands.<name>` from `cli.py`. The run handler is `commands/_run.py`, with execution in `commands/_run_runtime.py`.
-- A run selects `model: {name: rcf}` or a custom `model: {name: my-model, target: my_package.MyModel, kwargs: {...}}`. Presets in `conf/model/` use `name`, `target`, `seed_from_run`, `kwargs`, `input`, `classification`, `segmentation`, and `dataset_overrides`. Metadata is never a constructor kwarg.
+- A run selects `model: {name: rcf}` or a custom `model: {name: my-model, target: my_package.MyModel, kwargs: {...}}`. Presets in `conf/model/` use `name`, `target`, `seed_from_run`, `precomputed` (stored embedding products), `kwargs`, `input`, `classification`, `segmentation`, and `dataset_overrides`. Metadata is never a constructor kwarg.
 - Preserve precedence: built-in defaults < model preset < preset's dataset defaults < explicit YAML < explicit flags. Use unset-aware serialization; explicit `false`, `null`, and `[]` must not be replaced by defaults.
 - `resolve_run_config` resolves effective settings per dataset. `build_model` receives runtime `BandSpec` objects and empirical-RCF datasets explicitly; never serialize them into YAML. Existing timm/RCF model dataclasses remain construction boundaries, not a competing configuration system.
 - Optional model dependencies stay lazy. Catalogs, schemas, and dry runs must not load weights or dataset samples.

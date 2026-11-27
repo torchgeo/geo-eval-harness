@@ -5,6 +5,7 @@ from ._normalization import NormalizationStrategy
 from .anysat import AnySatBenchModel
 from .clip_vision import CLIPVisionBench
 from .crossearth_sar import CrossEarthSARBench
+from .embedding import PrecomputedEmbedding
 from .eosfm import EoSFMBenchModel
 from .handcrafted import HandcraftedBench
 from .image_stats import ImageStatsBench
@@ -68,6 +69,7 @@ __all__: list[str] = [
     "NormalizationStrategy",
     "OlmoEarthBenchModel",
     "PatchLinearHead",
+    "PrecomputedEmbedding",
     "RCFBench",
     "RCFModelSettings",
     "RamenBench",
