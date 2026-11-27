@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from . import __version__, commands
+from .commands.embeddings_arguments import add_embeddings_arguments
 from .commands.flops_arguments import add_flops_arguments
 from .commands.profile_arguments import add_profile_arguments
 from .commands.run_arguments import add_run_arguments
@@ -57,6 +58,10 @@ def _setup_parser() -> argparse.ArgumentParser:
     add_profile_arguments(profile)
     flops = subcommands.add_parser("flops", help="Measure synthetic compute cost")
     add_flops_arguments(flops)
+    embeddings = subcommands.add_parser(
+        "embeddings", help="Retrieve embedding products aligned to dataset samples or footprints"
+    )
+    add_embeddings_arguments(embeddings)
     return parser
 
 
@@ -101,6 +106,8 @@ def main(argv: list[str] | None = None) -> None:
         commands.profile(args)
     elif args.command == "flops":
         commands.flops(args)
+    elif args.command == "embeddings":
+        commands.embeddings(args)
     else:
         raise SystemExit(f"{args.command} is not implemented by the image CLI yet")
 

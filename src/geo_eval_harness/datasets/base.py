@@ -8,6 +8,7 @@ Torch is imported only for type checking so metadata stays available without loa
 """
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal
 
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
 
     from torch.utils.data import Dataset
 
-__all__ = ["BandSpec", "BenchDataset", "aerial_rgb_bands"]
+__all__ = ["BandSpec", "BenchDataset", "Footprint", "aerial_rgb_bands"]
 
 
 def aerial_rgb_bands(
@@ -33,6 +34,23 @@ def aerial_rgb_bands(
         BandSpec("aerial", name, source, mean=m, std=s, min=0, max=255, wavelength_um=wavelength)
         for (name, source, wavelength), m, s in zip(channels, mean, std, strict=True)
     ]
+
+
+@dataclass(frozen=True)
+class Footprint:
+    """Where and when a sample was observed: its pixel grid and calendar year.
+
+    Attributes:
+        crs: Coordinate reference system, e.g. ``"EPSG:32632"``.
+        transform: Affine pixel-to-CRS transform in rasterio order ``(a, b, c, d, e, f)``.
+        shape: Raster ``(height, width)`` in pixels.
+        year: Calendar year of the observation.
+    """
+
+    crs: str
+    transform: tuple[float, float, float, float, float, float]
+    shape: tuple[int, int]
+    year: int
 
 
 class BenchDataset(ABC):
@@ -158,3 +176,10 @@ class BenchDataset(ABC):
             bands: Tuple of canonical band names to load. ``None`` loads all.
             transform: Optional sample transform callable.
         """
+
+    def footprint(self, dataset: "Dataset", index: int) -> Footprint:
+        """Return the footprint of sample *index* of a split from :meth:`get_dataset`.
+
+        Datasets without georeferenced samples do not override this.
+        """
+        raise NotImplementedError(f"{self.name} samples have no geographic footprint")

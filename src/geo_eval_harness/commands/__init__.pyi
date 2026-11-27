@@ -4,6 +4,7 @@ from . import _profile_runtime as _profile_runtime
 from . import _run_runtime as _run_runtime
 from ._download import download as download
 from ._download_runtime import download_module as download_module
+from ._embeddings import embeddings as embeddings
 from ._flops import flops as flops
 from ._flops_runtime import run_flops as run_flops
 from ._profile import profile as profile
