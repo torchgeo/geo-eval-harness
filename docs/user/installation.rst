@@ -85,12 +85,14 @@ Install optional dependencies for the features you need. Combine extras in one c
 ================  ==============================================================
 Extra             Pulls in
 ================  ==============================================================
-``dev``           ruff, pytest, pytest-cov, pytest-xdist, pre-commit, mdformat, pyproject-fmt
-``docs``          sphinx, pydata-sphinx-theme, myst-parser, sphinx-copybutton, sphinx-design
+``dev``           Contributor tooling: linters, type checkers, tests, pre-commit
+``docs``          Sphinx and the extensions that build this documentation
 ``lora``          ``peft`` for LoRA segmentation fine-tuning (also included in ``dev``)
 ``olmoearth``     ``olmoearth-pretrain-minimal`` for the OlmoEarth backbone
 ``all``           every extra above
 ================  ==============================================================
+
+:file:`pyproject.toml` lists each extra's packages and version bounds under ``optional-dependencies``.
 
 Datasets are not installed by these extras — see :doc:`datasets` for how to
 download GeoBench V1 / V2 with the bundled ``geo-eval-harness download`` command.
