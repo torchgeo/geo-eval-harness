@@ -45,7 +45,7 @@ Scientific notation such as ``1e-3`` is supported. Constructor options inside
 ``model.kwargs`` are passed to the selected constructor; they are not
 additional benchmark configuration fields.
 
-All four command configurations use integer ``schema_version: 1`` by default. If supplied, the version must be the integer ``1``; ``1.0``, booleans, strings, and other versions are rejected.
+Every command configuration uses integer ``schema_version: 1`` by default. If supplied, the version must be the integer ``1``; ``1.0``, booleans, strings, and other versions are rejected.
 
 Image runs
 ----------
@@ -287,7 +287,7 @@ Optional image measurements
      max_samples: 10000
      device: null
 
-These are additive passes within an image run, not the standalone ``profile`` command. ``estimators`` accepts ``lPCA``, ``TwoNN``, ``MLE``, ``CorrInt``, ``MiND_ML``, ``KNN``, ``DANCo``, and ``FisherS``. They require the ``id`` extra (Python ≥ 3.13); without it, an enabled pass that selects any estimator is a configuration error, so ``--dry-run`` reports it. ``estimators: []`` requests only the dependency-free feature-spectrum diagnostics. ``splits`` accepts ``train``, ``val``, and ``test``. ``max_samples`` must be at least 2; ``null`` removes the sample cap.
+These are additive passes within an image run, not the standalone ``profile`` command. ``estimators`` accepts the ``torchid`` estimators ``lPCA``, ``TwoNN``, ``MLE``, ``CorrInt``, ``MiND_ML``, ``KNN``, ``DANCo``, and ``FisherS``. ``estimators: []`` requests only the feature-spectrum diagnostics. ``splits`` accepts ``train``, ``val``, and ``test``. ``max_samples`` must be at least 2; ``null`` removes the sample cap.
 
 Results and resume
 ^^^^^^^^^^^^^^^^^^
