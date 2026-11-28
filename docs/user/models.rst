@@ -88,8 +88,10 @@ TerraFM
      kwargs:
        checkpoint_path: checkpoints/TerraFM-B.pth
    datasets: [m-eurosat]
+   input:
+     bands: all
 
-The presets default to dataset z-scoring. With ``--normalization model``, the wrapper converts Sentinel-2 inputs to DN and linear-power Sentinel-1 inputs to dB, then applies TerraFM's ``(x - (mean - 2 * std)) / (4 * std)`` scaling. ``model.kwargs.native_stats`` selects ``pretrain`` statistics (default) or ``dataset`` statistics for that scaling. With ``pretrain`` statistics, Sentinel-1 bands must declare unit ``db`` or ``linear_power``; other SAR inputs raise an error. The 12-band Sentinel-2 order follows Major-TOM L2A, excluding B10; this ordering is assumed rather than documented upstream. Each preset processes one modality, and checkpoint loading rejects missing or mismatched weights.
+The Sentinel-2 stems take the 12-band order described below, so the example selects ``bands: all``; with the default ``rgb`` selection, feature extraction fails with a missing-band error. The presets default to dataset z-scoring. With ``--normalization model``, the wrapper converts Sentinel-2 inputs to DN and linear-power Sentinel-1 inputs to dB, then applies TerraFM's ``(x - (mean - 2 * std)) / (4 * std)`` scaling. ``model.kwargs.native_stats`` selects ``pretrain`` statistics (default) or ``dataset`` statistics for that scaling. With ``pretrain`` statistics, Sentinel-1 bands must declare unit ``db`` or ``linear_power``; other SAR inputs raise an error. The 12-band Sentinel-2 order follows Major-TOM L2A, excluding B10; this ordering is assumed rather than documented upstream. Each preset processes one modality, and checkpoint loading rejects missing or mismatched weights.
 
 SMARTIES
 ^^^^^^^^
@@ -247,8 +249,8 @@ extraction. Nonfinite inputs are rejected, and float32 overflow raises a
 descriptive error. The model never resizes inputs: normal benchmark runs
 inherit ``input.image_size: 224`` and bilinear interpolation.
 
-timm — ImageNet-pretrained CNNs and ViTs
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+timm — pretrained CNNs and ViTs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :class:`~geo_eval_harness.models.TimmPatchBenchModel`.  Configs under
 :file:`src/geo_eval_harness/conf/model/timm/` cover ResNet, ConvNeXt,
@@ -470,7 +472,7 @@ The ``version`` parameter selects the weight family:
    (default ``dataset``). Each model receives the corresponding internal strategy through
    :class:`~geo_eval_harness.models.BenchModel`; use ``model`` for
    wrappers that declare pretrained input units / statistics, or ``none``
-   when a backbone owns all normalization internally.
+   when a backbone owns all normalization internally. OlmoEarth normalizes each sensor itself, as described next: ``--normalization`` does not change its inputs, and its result rows record ``model_native``.
 
    GeoBench delivers Landsat imagery (e.g. ``m-forestnet``) as uint8
    [0, 255], a scale OlmoEarth's pretrained Landsat statistics (fit on real
@@ -495,7 +497,7 @@ The ``version`` parameter selects the weight family:
    inherit the built-in default. To force a specific size, pass
    ``--image-size 224`` or use ``--image-size none`` for native resolution.
    Explicit run YAML also overrides the preset. The effective size is recorded in the CSV and
-   in the resume cache key.
+   in the resume cache key. Most OlmoEarth presets also set ``model.kwargs.min_image_size: 64``, so the wrapper bilinearly upsamples any tile side shorter than 64 px to 64 px.
 
    OlmoEarth's position encodings take the ground resolution of the input pixels, ``input_res``: 10 m for Sentinel-2 and Sentinel-1, 30 m for Landsat and 1 m for aerial imagery, unless ``model.kwargs.input_res`` sets the resolution of the native pixels. A run that resizes tiles multiplies it by the tile side before the resize over the resized side, so 512 px Sentinel-2 tiles resized to 224 px are encoded at about 22.9 m. The side is read from the first training tile, and tiles that are not square before the resize are rejected; evaluate those with ``--image-size none``.
 
@@ -556,8 +558,7 @@ calls that block through a custom method.  The fusion blocks ``model.model.block
 1536-channel sub-patch output through ``dense_tap``.
 
 AnySat's hub code imports a top-level ``src`` package, and so does UniverSat's.  The two
-models therefore cannot be loaded in the same process.  Presets refuse datasets in AnySat's
-pretraining data (TreeSatAI, FLAIR) and sub-metre SAR, for which AnySat has no projector.
+models therefore cannot be loaded in the same process.  Presets refuse TreeSatAI and FLAIR, which are in AnySat's pretraining data; sub-metre SAR, for which AnySat has no projector; and ``m-pv4ger`` and ``m-brick-kiln``, which have no verified AnySat mapping.
 
 UniverSat
 ^^^^^^^^^
@@ -674,8 +675,7 @@ hosting weights, and submitting a PR.
 
    * **Do not put** ``bands`` **in the model YAML.**  The runner reads the
      current dataset's :class:`~geo_eval_harness.datasets.BandSpec` list
-     and injects it into the constructor automatically.  Adding ``bands`` to
-     the YAML causes a ``TypeError`` (duplicate keyword argument).
+     and injects it into the constructor automatically, replacing any ``bands`` entry under ``kwargs``.
    * Forward the constructor's ``normalization`` argument to ``BenchModel``. Wrappers that always normalize internally declare ``handles_own_normalization = True``; see :doc:`eval_own_model` for the complete pattern.
 
 For segmentation models, also pick the

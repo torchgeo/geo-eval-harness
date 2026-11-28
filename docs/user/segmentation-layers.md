@@ -105,7 +105,7 @@ Config: `layers: ["features.36", "features.27", "features.18", "features.9"]`
 
 Note: VGG19 has more conv layers per stage than VGG16, so the MaxPool indices differ.
 
-### EfficientNet (efficientnet_b0, b1, b2, b3)
+### EfficientNet (efficientnet_b0, b1, b2, b3, b4)
 
 | Layer | Spatial size | Channels (b0) |
 |---|---|---|
@@ -116,7 +116,7 @@ Note: VGG19 has more conv layers per stage than VGG16, so the MaxPool indices di
 
 Config: `layers: ["blocks.6", "blocks.5", "blocks.3", "blocks.1"]`
 
-**Note:** `blocks.4`, `blocks.5`, and `blocks.6` all operate at 7×7 (EfficientNet uses multiple MBConv stages at the same stride). We include `blocks.5` to get 4 layers, though it shares spatial size with `blocks.6`. If 3 distinct pyramid levels are preferred, use `["blocks.6", "blocks.3", "blocks.1"]`.
+**Note:** `blocks.5` and `blocks.6` both operate at 7×7 (EfficientNet uses multiple MBConv stages at the same stride). We include `blocks.5` to get 4 layers, though it shares spatial size with `blocks.6`. If 3 distinct pyramid levels are preferred, use `["blocks.6", "blocks.3", "blocks.1"]`.
 
 ### ConvNeXt (convnext_tiny, small, base, large; tiny/small/base/large_dinov3)
 
@@ -153,7 +153,7 @@ Config: `layers: ["blocks.6", "blocks.5", "blocks.3", "blocks.1"]`
 
 Config: `layers: ["blocks.5", "blocks.4", "blocks.2", "blocks.1"]`
 
-Note: MobileNetV3-Small only has 6 blocks (0–5), unlike the Large variant which has 7 (0–6). The shallowest useful stage is 28×28 (no 56×56 stage).
+Note: MobileNetV3-Small only has 6 blocks (0–5), unlike the Large variant which has 7 (0–6). The shallowest configured stage is 28×28 (`blocks.1`); the 56×56 `blocks.0` is not used.
 
 ### RegNet (regnetx_002, regnetx_008, regnety_002, regnety_008)
 
