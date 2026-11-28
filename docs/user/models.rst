@@ -128,7 +128,7 @@ Upstream downstream evaluations compute percentiles per dataset instead, which `
 SatMAE++
 ^^^^^^^^
 
-The ``satmaepp/rgb_vit_l`` preset runs the ViT-L/16 encoder pretrained on fMoW-RGB by `Noman et al. (CVPR 2024) <https://github.com/techmn/satmae_pp>`_. The wrapper orders channels as BGR for the OpenCV-trained checkpoint. With model normalization it stretches Sentinel-2 DN to display RGB and standardizes with the fMoW-RGB statistics.
+The ``satmaepp/rgb_vit_l`` preset runs the ViT-L/16 encoder pretrained on fMoW-RGB by `Noman et al. (CVPR 2024) <https://github.com/techmn/satmae_pp>`_. The wrapper orders channels as BGR for the OpenCV-trained checkpoint. With model normalization it stretches Sentinel-2 DN and reflectance to display RGB and standardizes with the fMoW-RGB statistics.
 
 .. code-block:: console
 
@@ -547,7 +547,7 @@ any other size at forward time.  ``--image-size none`` is therefore not supporte
 Remote-sensing CLIP vision encoders
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-:class:`~geo_eval_harness.models.CLIPVisionBench` loads a pinned, SHA-256-verified vision tower into timm. To use a local copy, set ``model.kwargs.checkpoint_path``. The default input is RGB at 224 pixels with OpenAI CLIP normalization. Sentinel-2 DN inputs use a display stretch that saturates at 3558 DN.
+:class:`~geo_eval_harness.models.CLIPVisionBench` loads a pinned, SHA-256-verified vision tower into timm. To use a local copy, set ``model.kwargs.checkpoint_path``. The default input is RGB at 224 pixels with OpenAI CLIP normalization. Sentinel-2 DN and reflectance inputs use a display stretch that saturates at 3558 DN (reflectance 0.3558).
 
 .. code-block:: console
 

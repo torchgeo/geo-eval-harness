@@ -15,6 +15,8 @@ Unreleased
 
 * Landsat-Bench classification datasets ``eurosat-l``, ``eurosat-l-spatial``, ``bigearthnet-l``, and ``lc100-l`` provide seven Landsat 8 surface-reflectance bands.
 
+* CLIP and SatMAE++ RGB model normalization stretches Sentinel-2 reflectance inputs (``so2sat``, ``m-so2sat``, ``burn_scars``) like DN inputs instead of passing dark, unstretched reflectance to the encoder.
+
 * ``output.per_class_iou: true`` adds one ``IoU_class_<index>`` row per class next to each segmentation ``mIoU`` row.
 
 * New torchgeo presets cover the Sentinel-1 and Sentinel-2 DeCUR, FG-MAE, CLOSP, GeoCLOSP, and SoftCon checkpoints, the Sentinel-2 SeCo-Eco checkpoint, and the Satlas multi-image multispectral checkpoints. The ViT presets use the new ``TorchGeoViTBench`` wrapper.
