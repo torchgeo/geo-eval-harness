@@ -69,6 +69,7 @@ output:
   file: null
   resume: false
   epoch_metrics: null
+  per_class_iou: false
 profile:
   enabled: false
   n_warmup: 3

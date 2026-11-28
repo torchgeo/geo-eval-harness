@@ -71,7 +71,7 @@ Method values
 ============================= ==================================================================================
 ``method``                    Meaning
 ============================= ==================================================================================
-``knn5`` / ``knn5-std``       KNN-5 classification (multilabel KNN for ``m-bigearthnet``); ``-std`` is appended
+``knn5`` / ``knn5-std``       KNN-5 classification (multilabel KNN for multi-hot labels); ``-std`` is appended
                               when ``classification.feature_standardize`` is enabled. -> ``results/models/``
 ``linear`` / ``linear-std``   L-BFGS logistic regression with C-sweep on the validation set; ``-std`` is appended
                               when ``classification.feature_standardize`` is enabled. -> ``results/models/``
@@ -97,12 +97,10 @@ Column                 Description
 ====================== ============================================================
 ``dataset``            Dataset CLI name (e.g. ``m-eurosat``).
 ``method``             Probe or measurement name; see `Method values`_.
-``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``,
-                       ``id_<estimator>_<split>`` for intrinsic-dimension rows,
-                       or ``spectrum_<metric>_<split>`` for feature-spectrum rows).
+``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``, ``id_<estimator>_<split>`` for intrinsic-dimension rows, ``spectrum_<metric>_<split>`` for feature-spectrum rows, ``IoU_class_<index>`` for per-class IoU rows, or the measurement name on ``profile`` rows, such as ``gflops``).
 ``metric_value``       Point estimate.
-``ci_lower``           Bootstrap CI lower bound (0.0 when not applicable).
-``ci_upper``           Bootstrap CI upper bound (0.0 when not applicable).
+``ci_lower``           Bootstrap CI lower bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
+``ci_upper``           Bootstrap CI upper bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
 ``feature_dim``        Embedding dimension produced by the backbone.
 ``best_c``             Best ``C`` from the logistic-regression sweep
                        (linear probe only, otherwise ``None``).
@@ -118,7 +116,7 @@ Column                 Description
 ``image_size``         Input resize size (``None`` if no resizing).
 ``interpolation``      Resize interpolation mode.
 ``partition``          Dataset training partition, such as ``default`` or ``full``.
-``bands``              ``rgb`` / ``all`` / a sorted comma-joined list.
+``bands``              ``rgb`` / ``all`` / a comma-joined list in ``input.bands`` order.
 ``num_classes``        Dataset label count. It is also part of the resume key so
                        label-schema changes cannot reuse stale rows.
 ``config_hash``        SHA-256 fingerprint of the resolved model, preprocessing,
@@ -167,7 +165,7 @@ Column                       Value on a segmentation row
 ``adaptation``               ``frozen``, ``lora`` (``lora_rank`` set) or ``full``
                              (``full_finetune``).
 ``decoder``                  ``segmentation.head`` (``upernet``, ``unet``, ...).
-``neck``                     ``segmentation.neck`` (``none`` or ``vit``).
+``neck``                     ``segmentation.neck`` (``none``, ``vit``, or ``vit_fine``).
 ``upsampler``                ``segmentation.upsampler`` (``none`` or ``anyup``).
 ``epochs``                   ``segmentation.epochs``, the configured maximum.
 ``head_lr``                  ``segmentation.learning_rate``.
@@ -237,7 +235,7 @@ skips any combination that already has a matching row.  Since profile and
 intrinsic-dim rows may live in their own files (see above), resume reads
 all three files -- ``results/models/<name>.csv``,
 ``results/profiles/<name>.csv``, and ``results/intrinsic_dim/<name>.csv``
--- and unions their completed-metric keys.  The de-dup key is:
+-- and unions their completed-metric keys.  The resume key is:
 
 .. code-block:: python
 
