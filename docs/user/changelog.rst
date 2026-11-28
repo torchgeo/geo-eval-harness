@@ -4,7 +4,7 @@ Changelog
 Unreleased
 ----------
 
-* The base installation includes ``torchid>=0.7.0`` for intrinsic-dimension estimates. Enable them with ``intrinsic_dim.enabled: true``.
+* The base installation includes ``torchid>=0.7.0`` for intrinsic-dimension estimates, and the ``id`` extra is removed. Enable them with ``intrinsic_dim.enabled: true``.
 
 * ``geo-eval-harness run`` defaults to ``--device auto``, preferring the current CUDA device, then MPS, then CPU.
 
@@ -12,6 +12,14 @@ Unreleased
 * Inference profiling supports Apple GPUs with ``--device mps`` in ``profile``, ``flops``, and image runs.
 
 * KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` argument, and the ``cosine`` and ``ip`` metrics now apply on CPU as well as GPU.
+
+* Landsat-Bench classification datasets ``eurosat-l``, ``eurosat-l-spatial``, ``bigearthnet-l``, and ``lc100-l`` provide seven Landsat 8 surface-reflectance bands.
+
+* ``output.per_class_iou: true`` adds one ``IoU_class_<index>`` row per class next to each segmentation ``mIoU`` row.
+
+* New torchgeo presets cover the Sentinel-1 and Sentinel-2 DeCUR, FG-MAE, CLOSP, GeoCLOSP, and SoftCon checkpoints, the Sentinel-2 SeCo-Eco checkpoint, and the Satlas multi-image multispectral checkpoints. The ViT presets use the new ``TorchGeoViTBench`` wrapper.
+
+* ``flops`` chooses its default inputs from the model: Sentinel-1 checkpoints use VV and VH from Kuro Siwo, fixed multispectral checkpoints use all CloudSen12 bands, and RGB-only modalities use RGB. Segmentation uses the selected inputs unless ``--seg-band-configs`` is set.
 
 0.5.0 (2026-11-23)
 ------------------
