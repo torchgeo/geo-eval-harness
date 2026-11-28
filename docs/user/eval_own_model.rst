@@ -71,7 +71,7 @@ Pick the strategy that matches how your backbone was trained:
    * - ``model``
      - The exact pretraining input scale is published and you can declare it
        explicitly.  The framework converts the dataset's sensor unit to the
-       backbone's expected unit, then applies any declared per-channel
+       backbone's expected unit, then applies the declared per-channel
        mean/std.
 
      - Declare ``expected_input_unit`` using ``InputUnit`` from ``geo_eval_harness.models``, plus matching ``pretrain_mean`` and ``pretrain_std``, or implement the wrapper's explicit model-native normalizer. Select ``--normalization model``; declaring the attributes alone does not change the default.
@@ -103,16 +103,11 @@ dataset-level metadata that is available:
    * - Field
      - Meaning
    * - ``wavelength_um``
-     - Centre wavelength in micrometres (``None`` for non-optical bands such as
-       SAR backscatter or DEM elevation).  Use this to drive wavelength-aware
-       embeddings (e.g. DOFA).
+     - Centre wavelength in micrometres, or ``None`` where the dataset declares none (always for SAR and elevation bands). Use this to drive wavelength-aware embeddings (e.g. DOFA).
    * - ``sensor``
-     - Sensor family string — ``"s2"``, ``"landsat"``, ``"sar"``, ``"aerial"``,
-       ``"planet"``, ``"worldview"``.  Use this for sensor-conditional routing
-       or to detect unsupported modalities at construction time.
+     - Sensor family string, such as ``"s2"``, ``"landsat"``, ``"aerial"``, ``"planet"``, or ``"worldview"``. Spellings differ between datasets: radar is ``"s1"``, ``"s1_asc"``, ``"s1_desc"``, or ``"sar"``, and elevation is ``"dem"`` or ``"elevation"``. Use this for sensor-conditional routing or to detect unsupported modalities at construction time.
    * - ``name``
-     - Canonical short band name — ``"red"``, ``"nir"``, ``"vv"``, ``"b02"``.
-       Use this when your backbone expects bands in a named order.
+     - Short band name, such as ``"red"``, ``"nir"``, ``"vv"``, or ``"b02"``. Names follow each dataset: Sentinel-2 blue is ``"blue"`` in ``m-eurosat`` and ``"b02"`` in ``benv2``. Use this when your backbone expects bands in a named order.
 
 Extract the metadata you need from ``bands`` in ``__init__``, then use it in ``_forward_patch_features``. For example, after replacing the backbone placeholder:
 
@@ -135,7 +130,7 @@ Extract the metadata you need from ``bands`` in ``__init__``, then use it in ``_
            super().__init__(bands=bands, normalization=normalization, **kwargs)
 
            # Each model instance receives the bands selected for its dataset.
-           self.wavelengths = [b.wavelength_um for b in bands]  # Missing for radar and elevation bands.
+           self.wavelengths = [b.wavelength_um for b in bands]  # None where the dataset declares no wavelength.
            self.sensors = [b.sensor for b in bands]             # e.g. "s2", "landsat"
            self.band_names = [b.name for b in bands]            # e.g. "red", "nir"
 
@@ -170,8 +165,7 @@ Only ``kwargs`` are passed as constructor options, and an option the constructor
 
    **Do not put** ``bands`` **in the YAML.** The pipeline selects the current dataset's :class:`~geo_eval_harness.datasets.BandSpec` objects at runtime. Configure normalization through ``input.normalization`` or ``--normalization``, not by overriding the model constructor in the preset.
 
-If your class is not importable from the default Python path, add the
-parent directory to ``PYTHONPATH`` before running:
+The installed ``geo-eval-harness`` command does not import from the working directory, so add the directory holding :file:`new_model.py` to ``PYTHONPATH`` before running:
 
 .. code-block:: console
 
