@@ -1,7 +1,7 @@
 Datasets
 ========
 
-``geo-eval-harness`` supports two generations of GeoBench datasets — V1 and V2 — plus wrappers around torchgeo's standalone EuroSAT, NWPU-RESISC45, and UC Merced datasets, AID and Infra-Bench CLS (Hugging Face), HOTOSM building segmentation (Hugging Face), OpenEarthMap-SAR segmentation, the Open Cities AI Challenge building segmentation set, LoveDA land-cover segmentation (torchgeo), a LEVIR-CD post-image segmentation proxy, Sen1Floods11 hand-labelled flood-water segmentation (Sentinel-1 or Sentinel-2), BRIGHT post-event SAR building damage segmentation (Hugging Face), OSCD post-image change segmentation (torchgeo), and PLANTEUR multi-temporal crop-type segmentation (Hugging Face, including leave-one-island-out splits). All datasets share the :class:`~geo_eval_harness.datasets.BenchDataset` interface and are registered by name so they can be selected without importing every loader.
+``geo-eval-harness`` supports two generations of GeoBench datasets — V1 and V2 — plus wrappers around torchgeo's standalone EuroSAT, NWPU-RESISC45, and UC Merced datasets, AID and Infra-Bench CLS (Hugging Face), the Landsat-Bench EuroSAT-L, BigEarthNet-L, and LC100-L classification datasets (Hugging Face), HOTOSM building segmentation (Hugging Face), OpenEarthMap-SAR segmentation, the Open Cities AI Challenge building segmentation set, LoveDA land-cover segmentation (torchgeo), a LEVIR-CD post-image segmentation proxy, Sen1Floods11 hand-labelled flood-water segmentation (Sentinel-1 or Sentinel-2), BRIGHT post-event SAR building damage segmentation (Hugging Face), OSCD post-image change segmentation (torchgeo), and PLANTEUR multi-temporal crop-type segmentation (Hugging Face, including leave-one-island-out splits). All datasets share the :class:`~geo_eval_harness.datasets.BenchDataset` interface and are registered by name so they can be selected without importing every loader.
 
 Commands that use ``docs/examples/`` paths run from the repository root. With an installed package, save the example YAML locally and pass that path to ``--config``.
 
@@ -220,10 +220,7 @@ The Sentinel-1 rasters mark no data with -9999 (stored wrapped as 55537) in part
 
 ``vv_vh`` is a dummy band: the VV/VH quotient of the dB values truncated to an integer, which is 0 for 97.7% of training pixels and carries almost no information. ``--bands all`` includes it. To leave it out, list the bands by name, for example ``--bands vv,vh`` for Sentinel-1 alone or ``--bands nir,green,blue,red,b02,b03,b04,b08,b05,b06,b07,b8a,b11,b12,b01,b09,vv,vh`` for every other band. It remains available for models that require a third SAR channel.
 
-V2 datasets are stored as a single ``.tortilla`` file each, hosted under
-``aialliance/<name>`` on the Hugging Face Hub. Each ``.tortilla`` file carries per-sample metadata in a Parquet footer, readable with ``tacoreader.load(path)``. The available columns, such as ``lon``, ``lat``, or ``country``, are defined by the upstream GeoBench V2 release and vary by dataset. Download the selected datasets
-before running a benchmark, for example with
-``geo-eval-harness download geobench_v2 --datasets benv2,burn_scars``.
+V2 datasets are stored as ``.tortilla`` files hosted under ``aialliance/<name>`` on the Hugging Face Hub. Each ``.tortilla`` file carries per-sample metadata in a Parquet footer, readable with ``tacoreader.load(path)``. The available columns, such as ``lon``, ``lat``, or ``country``, are defined by the upstream GeoBench V2 release and vary by dataset. Download the selected datasets before running a benchmark, for example with ``geo-eval-harness download geobench_v2 --datasets benv2,burn_scars``.
 
 .. note::
 
@@ -235,15 +232,13 @@ before running a benchmark, for example with
      **multilabel** scene tags, S2 Level-2A DN.
      ``benv2`` (V2) — BigEarthNet v2.0 with 19-class multilabel and
      stacked S1 + S2.
-   * ``m-so2sat`` (V1) — 18-band stack including LCZ context.
+   * ``m-so2sat`` (V1) — 8 S1 + 10 S2 bands.
      ``so2sat`` (V2) — 10 S2 + 2 S1 bands stored at reflectance scale.
    * ``m-forestnet`` (V1) — Landsat-8 6-band uint8.
      ``forestnet`` (V2) — the same Landsat-8 chips and split, repackaged
      by GeoBench V2; the only pair here with identical data.
 
-   The leaderboard prefixes panel titles with ``GeoBench V1`` /
-   ``GeoBench V2`` so V1 and V2 results are never compared on the same
-   axis.
+   The :doc:`results explorer <results-explorer>` and :doc:`ranking explorer <ranking_explorer>` label each of these datasets with its GeoBench version.
 
 GeoBench V2 — segmentation
 --------------------------
@@ -255,7 +250,7 @@ CLI name             #cls   bands notes                                        C
 ``caffe``            4      3     grayscale SAR repeated as red/green/blue     :class:`~geo_eval_harness.datasets.CaFFe`
 ``cloudsen12``       4      12                                                 :class:`~geo_eval_harness.datasets.CloudSEN12`
 ``dynamic_earthnet`` 7      16    Planet + Sentinel-2; needs a Planet band     :class:`~geo_eval_harness.datasets.DynamicEarthNet`
-``flair2``           13     5     aerial + Sentinel-2                          :class:`~geo_eval_harness.datasets.FLAIR2`
+``flair2``           13     5     aerial RGB + NIR + elevation                 :class:`~geo_eval_harness.datasets.FLAIR2`
 ``fotw``             3      4     Fields of the World; unknown (3) ignored     :class:`~geo_eval_harness.datasets.FieldsOfTheWorld`
 ``kuro_siwo``        4      3     SAR ``vv`` / ``vh`` + DEM (no RGB triplet)   :class:`~geo_eval_harness.datasets.KuroSiwo`
 ``pastis``           20     16    Sentinel-2 + Sentinel-1 (multi-modal)        :class:`~geo_eval_harness.datasets.PASTIS`
@@ -501,7 +496,7 @@ The chips and their train/val/test assignment are fixed in the packaged ``open_c
 
 The default training partition is a fixed 10,000-chip subset: the sorted first 10,000 entries of ``numpy.random.default_rng(0).permutation(76818)``. This is exactly the ``train-n10000-s0`` subset of the training-budget study, independent of the training seed. The packaged ``open_cities_train_10k.csv.gz`` pins the train rows and chip IDs with a SHA-256 checksum; loading also checks chip identities against the full index. ``scripts/generate_open_cities_subset.py`` reproduces the manifest. ``--partition full`` restores all 76,818 training chips; validation and test remain complete for both partitions.
 
-``geo-eval-harness download open_cities`` fetches the 31 scenes and their label GeoJSONs (about 34 GB) from source.coop and verifies them against packaged SHA-256 checksums. The imagery is kept byte-identical. The download then rasterises one mask GeoTIFF per scene on the same pixel grid, with 0 for background, 1 for building, and 255 where the image is transparent or black, which the loss and metrics ignore. Normalization statistics exclude these nodata pixels.
+``geo-eval-harness download open_cities`` fetches the 31 scenes and their label GeoJSONs (about 34 GB) from source.coop and verifies them against packaged SHA-256 checksums. The imagery is kept byte-identical. The download then rasterises the indexed chips of each scene into a mask GeoTIFF on the same pixel grid, with 0 for background, 1 for building, and 255 where the image is transparent or black, which the loss and metrics ignore. Normalization statistics exclude these nodata pixels.
 
 A label audit against Google and Microsoft building footprints found the tier-1 labels well aligned with the imagery, while the Dar es Salaam scenes miss about 5% of buildings. In addition, Monrovia scenes ``207cc7`` and ``401175`` are stored in UTM zone 36N instead of 29N, so their ground pixels are not square. Labels are ODbL 1.0; the imagery is CC BY 4.0 or ODbL depending on the scene.
 
@@ -593,9 +588,7 @@ Model compatibility
   ``num_channels``.
 * :class:`~geo_eval_harness.models.RCFBench` and
   :class:`~geo_eval_harness.models.ImageStatsBench` are band-agnostic.
-* The torchgeo RGB-only wrappers hold fixed-channel pretrained weights
-  and don't currently adapt to non-RGB inputs — see
-  `#16 <https://github.com/torchgeo/geo-eval-harness/issues/16>`__.
+* The torchgeo ResNet, Swin, and EarthLoc wrappers adapt an RGB checkpoint's input convolution to the selected band count. Sentinel-1 and Sentinel-2 checkpoints select their pretraining bands by name, and Scale-MAE requires ``red``, ``green``, ``blue`` in that order.
 * :class:`~geo_eval_harness.models.TorchGeoDOFABench` resolves one wavelength per selected band from ``BandSpec`` metadata or known optical band names, with a placeholder for SAR. Unknown bands require an explicit ``wavelengths`` constructor argument.
 
 Data partitions
