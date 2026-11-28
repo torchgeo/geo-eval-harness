@@ -89,10 +89,7 @@ Weights
 
 * Pretrained weights must be **publicly accessible without authentication**.
   `HuggingFace Hub <https://huggingface.co/models>`_ is the preferred host.
-* The model must load after a fresh ``pip install 'geo-eval-harness[<newextra>]'``
-  with no manual file placement.  Use
-  `huggingface_hub.hf_hub_download <https://huggingface.co/docs/huggingface_hub/>`_
-  or an equivalent auto-download call inside your ``__init__``.
+* The model must load after a fresh ``pip install 'geo-eval-harness[<newextra>]'`` with no manual file placement. Download Hugging Face weights inside ``__init__`` with ``geo_eval_harness.hub.fetch_pinned_file``, passing a full commit hash and the file's SHA-256 digest, as :file:`src/geo_eval_harness/models/smarties.py` does. Verify weights from any other host against a SHA-256 digest before loading them.
 * The weights URL must appear in the PR description so reviewers can verify
   provenance.
 
