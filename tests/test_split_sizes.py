@@ -1,5 +1,7 @@
 """Check reference split sizes against available datasets; skip missing data."""
 
+from pathlib import Path
+
 import pytest
 
 from geo_eval_harness.datasets import get_bench_dataset_class
@@ -77,3 +79,18 @@ def test_split_sizes(dataset_name: str) -> None:
     assert actual == expected, (
         f"{dataset_name}: split sizes diverge from reference. expected={expected}, got={actual}"
     )
+
+
+def test_require_dataset_data_looks_where_each_loader_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for directory in ("aid", "geobenchv2/caffe", "classification_v1.0_wds/m-eurosat"):
+        (tmp_path / "data" / directory).mkdir(parents=True)
+    for name in ("aid", "caffe", "m-eurosat"):
+        try:
+            require_dataset_data(name)
+        except pytest.skip.Exception as error:  # allow-except: a skip is the regression under test
+            pytest.fail(str(error))
+    with pytest.raises(pytest.skip.Exception, match="kuro_siwo"):
+        require_dataset_data("kuro_siwo")

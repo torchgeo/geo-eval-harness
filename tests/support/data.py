@@ -19,41 +19,19 @@ from rasterio.io import MemoryFile
 from rasterio.transform import Affine
 
 from geo_eval_harness.datasets import get_bench_dataset_class
+from geo_eval_harness.datasets.geobench_v1 import V1_ROOT, V1_SHARDED_ROOT
+from geo_eval_harness.datasets.geobench_v2 import V2_ROOT
 
 
 def require_dataset_data(name: str) -> None:
     """Skip absent optional real data, never an incompatible existing cache."""
-    if name.startswith("m-"):
-        paths = [
-            Path("data/classification_v1.0") / name,
-            Path("data/classification_v1.0_wds") / name,
-        ]
-    elif name in ("eurosat", "eurosat-spatial"):
-        paths = [Path("data/eurosat")]
-    elif name in ("eurosat-l", "eurosat-l-spatial"):
-        paths = [Path("data/eurosat-l")]
-    elif name in (
-        "resisc45",
-        "ucmerced",
-        "bigearthnet-l",
-        "lc100-l",
-        "hotosm_buildings",
-        "openearthmap-sar",
-        "open_cities",
-        "loveda",
-        "levir-cd-post",
-        "bright-post-sar",
-        "oscd-post",
-    ):
-        paths = [Path("data") / name]
-    elif name == "infrabench-cls":
-        paths = [Path("data/infrabench_cls")]
-    elif name.startswith("sen1floods11"):
-        paths = [Path("data/sen1floods11")]
-    elif name.startswith("planteur"):
-        paths = [Path("data/planteur")]
+    root = get_bench_dataset_class(name).data_root()
+    if root == V1_ROOT:
+        paths = [V1_ROOT / name, V1_SHARDED_ROOT / name]
+    elif root == V2_ROOT:
+        paths = [V2_ROOT / name]
     else:
-        paths = [Path("data/geobenchv2") / name]
+        paths = [root]
     if not any(path.exists() for path in paths):
         pytest.skip(f"{name} data not supplied; expected one of {paths}")
 
