@@ -85,6 +85,11 @@ SatMAE++
 .. autoclass:: SatMAEPPBench
 .. autoclass:: SatMAEPPSentinelBench
 
+SkySense
+^^^^^^^^
+
+.. autoclass:: SkySenseHRBench
+
 EoS-FM
 ^^^^^^
 

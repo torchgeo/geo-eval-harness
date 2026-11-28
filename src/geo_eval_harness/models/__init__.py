@@ -25,6 +25,7 @@ from .segmentation_heads import (
     UPerNetHead,
     ViTNeck,
 )
+from .skysense import SkySenseHRBench
 from .smarties import SmartiesBench
 from .terrafm import TerraFMBench
 from .terratorch_models import (
@@ -71,6 +72,7 @@ __all__: list[str] = [
     "SAM3Encoder",
     "SatMAEPPBench",
     "SatMAEPPSentinelBench",
+    "SkySenseHRBench",
     "SmartiesBench",
     "TerraFMBench",
     "TerraTorchClayBench",

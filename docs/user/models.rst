@@ -102,6 +102,17 @@ The encoder takes B8A before B08. For missing coastal aerosol (B01) and water va
 
 Classification uses the 320-dimensional normalized, global-average-pooled embedding. Segmentation uses the four resolution stages. Set ``--image-size none`` to evaluate at the dataset's native resolution.
 
+SkySense HR
+^^^^^^^^^^^
+
+:class:`~geo_eval_harness.models.SkySenseHRBench` (preset ``skysense/hr``) wraps the 655M-parameter Swin Transformer V2-Huge RGB encoder from `SkySense <https://github.com/Jack-bo1220/SkySense>`_ (CVPR 2024).
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model skysense/hr --dataset m-eurosat
+
+The official checkpoints are released through a Notion page for non-commercial research use only. The wrapper downloads the safetensors weights from `BiliSakura/SkySense-transformers <https://huggingface.co/BiliSakura/SkySense-transformers>`_ at a pinned commit, verifies their SHA-256 digest (or a local ``model.kwargs.checkpoint_path`` copy), and loads them into a native Swin V2 backbone without ``trust_remote_code``; the upstream non-commercial terms still apply to the weights. Embeddings mean-pool the final 2816-channel feature map, and segmentation reads the four multi-scale stage outputs (``layers.3`` through ``layers.0``). Inputs default to 256 px so the last stage fills its 8×8 window without padding; ``--normalization model`` scales RGB inputs to display ``[0, 1]`` and applies ImageNet statistics.
+
 SMARTIES
 ^^^^^^^^
 
