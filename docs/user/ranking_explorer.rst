@@ -35,11 +35,11 @@ The fixed methodology and coverage rules are:
 * On RGB-only datasets, an explicit ``bands=rgb`` request takes priority over an otherwise matching ``bands=all`` request. Matching includes pooling, normalization, seed, resolution, and the other result identity fields; scores never decide this choice. Both requests remain in the result files.
 * A model is ranked only with a complete row across the eligible datasets in
   its ``(task, probe, bands)`` view.
-* The generator uses complete ``model_native`` results when available and otherwise uses complete ``bandspec_zscore`` results; it never combines the two. A model that records only ``identity`` results, because it applies no normalization, is ranked on those. ``imagestats_handcrafted_control`` repeats ImageStats for the handcrafted sweep and is never ranked.
+* ``m-pv4ger`` and ``m-brick-kiln`` are excluded from all ranking views.
+* The generator uses complete ``model_native`` results when available and otherwise uses complete ``bandspec_zscore`` results; it never combines the two. A model that records only ``identity`` results, because it applies no normalization, is ranked on those. ``imagestats_handcrafted_control`` repeats ImageStats for the handcrafted sweep and is never ranked, and neither are the OlmoEarth ablations named ``olmoearth_v1_nano_lsat_*``, ``olmoearth_v1_nano_naip_*``, and ``olmoearth_v1_nano_sar_*``.
 * Models without a complete row are named below the table.
 * TerraMind RGB views use its RGB configuration, including on RGB-only datasets requested with ``bands=all``. Its SAR and optical configurations remain separate outside segmentation Native views.
-* Exception: segmentation **Native bands** views (below) rank each model on the
-  datasets it has.
+* Exception: segmentation **Native bands** views (below) rank each model on the datasets it has and choose between ``model_native`` and ``bandspec_zscore`` results per dataset.
 
 Segmentation views are built from the setup columns of each result row (see
 :ref:`segmentation-setup-columns`):
@@ -54,8 +54,8 @@ Segmentation views are built from the setup columns of each result row (see
 * **Bands** adds **Native bands** for segmentation: each model is ranked on its
   own input bands per dataset (RGB, multispectral or SAR), so models that mix
   modalities across datasets keep one row. Per-modality configurations of one
-  model are merged (``NATIVE_MODEL_ALIASES``: DEO Swin RGB/S2, TerraFM S1/S2);
-  where two of them, or two band lists, cover a dataset, the better seed mean
+  model are merged (``NATIVE_MODEL_ALIASES``: DEO Swin RGB/S2, TerraFM S1/S2, TerraMind S1/S2);
+  where several results cover a dataset (two of them, two band lists, or two normalizations), a ``model_native`` result counts first, then the better seed mean
   counts. Coverage is relaxed: a model is ranked on the datasets it has, and a
   Datasets column shows how many. Average rank ranks the models that have a
   dataset among themselves (ties share the best rank) and averages each model's
