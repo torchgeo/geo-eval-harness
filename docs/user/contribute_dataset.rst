@@ -48,6 +48,7 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
        name = "my_dataset"
        task = "classification"        # or "segmentation"
        num_classes = 10
+       class_names: ClassVar[tuple[str, ...]] = (...)
        multilabel = False
        supports_partitions = False
        bands: ClassVar[list[BandSpec]] = [...]  # Supply measured BandSpecs.
@@ -73,6 +74,7 @@ Required class-level attributes:
 * ``name`` — unique string identifier used by the dataset registry and CLI
 * ``task`` — ``"classification"`` or ``"segmentation"``
 * ``num_classes`` — integer label count
+* ``class_names`` — for classification datasets, a tuple of ``num_classes`` distinct class names indexed by label
 * ``bands`` — list of :class:`~geo_eval_harness.datasets.BandSpec` objects
   supplying per-channel sensor / wavelength / normalisation stats.  See
   `Compute the band statistics`_ — these must be measured, not copied.
@@ -111,12 +113,7 @@ built.  How you honour that subset depends on the upstream loader:
 * **The loader accepts bands.** Forward them and you are done —
   :class:`~geo_eval_harness.datasets.EuroSAT` passes ``source_name`` codes
   straight to :class:`torchgeo.datasets.EuroSAT`.
-* **The loader does not.** Most torchgeo classification datasets are
-  fixed-channel ``ImageFolder`` wrappers with no band argument at all, so the
-  subset has to be applied in *your* wrapper, as a transform that indexes the
-  channel axis.  :class:`~geo_eval_harness.datasets.RESISC45` is the worked
-  example: see ``_make_band_select`` and the ``Compose`` call in
-  :file:`src/geo_eval_harness/datasets/resisc45.py`.
+* **The loader does not.** Most torchgeo classification datasets are fixed-channel ``ImageFolder`` wrappers with no band argument at all, so the subset has to be applied in *your* wrapper, as a transform that indexes the channel axis. Pass your transform through ``select_bands`` from :file:`src/geo_eval_harness/datasets/_transforms.py`, as :class:`~geo_eval_harness.datasets.RESISC45` does.
 
 Two details matter in the second case.  Compose your selection **before** the
 ``transform`` the caller handed you — that argument is the resize built by
@@ -160,6 +157,8 @@ This entry enables loading, CLI listing/details, and run selection. Its task mus
 
 The registry stores strings rather than imported classes so metadata queries stay cheap. ``get_bench_dataset_class`` imports only the requested wrapper.
 
+If every band is ``red``, ``green``, or ``blue``, also add the name to ``RGB_ONLY_DATASETS`` in :file:`scripts/regen_leaderboard.py`; :file:`tests/test_regen_leaderboard_smoke.py` compares that set with the registry.
+
 **2. Export the class** from :file:`src/geo_eval_harness/datasets/__init__.py` by adding an alphabetically sorted ``__all__`` entry:
 
 .. code-block:: python
@@ -173,12 +172,10 @@ Dataset class imports are derived from ``_REGISTRY_SPEC`` and load lazily throug
 
 **3. Wire up the download.** Which files you touch depends on the family:
 
-* **GeoBench V2** — add the name → upstream class mapping to ``_V2_REGISTRY``
-  in :file:`src/geo_eval_harness/datasets/geobench_v2.py`.
-  ``DEFAULT_V2_DATASETS`` is derived from that registry automatically.
-* **A standalone torchgeo wrapper** — add a ``download_<name>`` helper in :file:`src/geo_eval_harness/download.py`, include its name in ``TORCHGEO_DATASETS``, and route it in ``download_datasets``. ``DOWNLOADABLE_DATASETS`` is derived from the family lists. ``download_resisc45`` is the reference implementation. For a different download backend, extend the same explicit name validation and dispatch rather than adding parser-specific choices.
+* **GeoBench V2** — add the name → upstream class mapping to ``_V2_REGISTRY`` and the full ``aialliance/<name>`` commit hash to ``V2_REVISIONS`` in :file:`src/geo_eval_harness/datasets/geobench_v2.py`, and a ``<digest>  <name>/<file>`` line for each ``.tortilla`` file to :file:`src/geo_eval_harness/checksums/geobench_v2.sha256`. The download rejects a dataset without a pinned commit and any ``.tortilla`` file without a listed digest. ``DEFAULT_V2_DATASETS`` is derived from ``_V2_REGISTRY``.
+* **A standalone dataset** — add a ``download_<name>`` helper to :file:`src/geo_eval_harness/download.py`, writing any hyphen in the name as an underscore, and add the name to ``TORCHGEO_DATASETS`` for a torchgeo downloader or ``DIRECT_DATASETS`` for any other source; ``download_datasets`` calls the helper by that name. ``DOWNLOADABLE_DATASETS`` is derived from the family lists. ``download_resisc45`` and ``download_aid`` are the torchgeo and pinned Hugging Face reference implementations. Also add the name to the standalone set in ``download_command`` in :file:`src/geo_eval_harness/datasets/loading.py`, or its missing-data hint points to ``download geobench_v2``.
 
-The CLI delegates through :file:`src/geo_eval_harness/commands/_download.py`. Also verify the missing-data hint produced by ``download_command`` in ``datasets/loading.py`` points to a working download invocation. Downloading somewhere other than ``data/`` does not change the loader's fixed paths.
+The CLI delegates through :file:`src/geo_eval_harness/commands/_download.py`. Downloading somewhere other than ``data/`` does not change the loader's fixed paths.
 
 **4. Add the expected split sizes** to ``EXPECTED_SIZES`` in
 :file:`tests/test_split_sizes.py`.  Those cases are marked
