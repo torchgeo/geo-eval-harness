@@ -113,6 +113,18 @@ SkySense HR
 
 The official checkpoints are released through a Notion page for non-commercial research use only. The wrapper downloads the safetensors weights from `BiliSakura/SkySense-transformers <https://huggingface.co/BiliSakura/SkySense-transformers>`_ at a pinned commit, verifies their SHA-256 digest (or a local ``model.kwargs.checkpoint_path`` copy), and loads them into a native Swin V2 backbone without ``trust_remote_code``; the upstream non-commercial terms still apply to the weights. Embeddings mean-pool the final 2816-channel feature map, and segmentation reads the four multi-scale stage outputs (``layers.3`` through ``layers.0``). Inputs default to 256 px so the last stage fills its 8×8 window without padding; ``--normalization model`` scales RGB inputs to display ``[0, 1]`` and applies ImageNet statistics.
 
+CrossEarth-SAR
+^^^^^^^^^^^^^^
+
+:class:`~geo_eval_harness.models.CrossEarthSARBench` wraps the physics-guided sparse Mixture-of-Experts ViT encoders from `CrossEarth-SAR <https://github.com/VisionXLab/CrossEarth-SAR>`_ (`arXiv:2603.12008 <https://arxiv.org/abs/2603.12008>`_). Presets ``crossearth_sar/vit_s`` (6 experts), ``crossearth_sar/vit_b`` (6 experts), and ``crossearth_sar/vit_l`` (5 experts) download backbone-only safetensors weights from `isaaccorley/CrossEarth-SAR <https://huggingface.co/isaaccorley/CrossEarth-SAR>`_ (extracted from the CrossEarth-SAR-200K checkpoints in `conquer997/CrossEarth-SAR <https://huggingface.co/conquer997/CrossEarth-SAR>`_) at a pinned commit and verify their SHA-256 digests before loading without ``mmseg`` or ``mmengine``.
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model crossearth_sar/vit_s --dataset sen1floods11-s1
+   $ geo-eval-harness run --model crossearth_sar/vit_b --dataset openearthmap-sar --normalization model
+
+The presets select all bands and extract 1 to 3 SAR channels (sensors ``s1``, ``sar``, ``s1_asc``, ``s1_desc``, or 3-channel grayscale SAR such as ``caffe`` and ``bright-post-sar-rgb``), expanding single-band SAR to ``[x, x, x]`` and dual-polarization inputs to ``[vv, vh, (vv + vh) / 2]``. Non-SAR datasets and >3-band SAR selections raise ``BandCompatibilityError``. With ``--normalization model``, 8-bit ``[0, 255]`` and ``[0, 1]`` SAR intensity inputs scale to ``[0, 1]`` with ImageNet statistics; dB, linear-power, and signed SAR inputs require ``--normalization dataset``. Embeddings apply final LayerNorm and patch-mean pooling (``pool: mean``, ``cls``, or ``both``); segmentation hooks intermediate transformer blocks (``blocks.11/8/5/2`` for ViT-S/B and ``blocks.23/15/11/7`` for ViT-L) and LoRA adapts dense attention projections.
+
 SMARTIES
 ^^^^^^^^
 

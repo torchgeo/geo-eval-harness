@@ -90,6 +90,11 @@ SkySense
 
 .. autoclass:: SkySenseHRBench
 
+CrossEarth-SAR
+^^^^^^^^^^^^^^
+
+.. autoclass:: CrossEarthSARBench
+
 EoS-FM
 ^^^^^^
 

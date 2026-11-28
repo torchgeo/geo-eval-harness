@@ -160,6 +160,9 @@ def test_apply_lora_names_the_extra_when_peft_is_missing(
 
 
 _MULTISPECTRAL_INPUTS = {
+    "crossearth_sar/vit_s": ("kuro_siwo", "all"),
+    "crossearth_sar/vit_b": ("kuro_siwo", "all"),
+    "crossearth_sar/vit_l": ("kuro_siwo", "all"),
     "mmearth/convnextv2_atto": ("m-eurosat", "all"),
     "terratorch/terramind_v1_base": ("burn_scars", "all"),
     "terratorch/terramind_v1_base_s1": ("sen1floods11-s1", "all"),

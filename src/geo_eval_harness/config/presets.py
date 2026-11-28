@@ -58,7 +58,7 @@ class ModelPreset(PresetDefaults):
 
     name: str
     target: str
-    flops_band_config: Literal["rgb", "all"] | None = None
+    flops_band_config: Literal["rgb", "all", "sar"] | None = None
     seed_from_run: bool = False
     supports_model_normalization: StrictBool | None = None
     supported_datasets: list[StrictStr] | None = Field(default=None, min_length=1)
