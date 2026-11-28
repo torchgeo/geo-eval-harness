@@ -63,13 +63,17 @@ Date-aware wrappers may override ``BenchModel.forward_batch(images, *, doy=None)
    kwargs:
      pretrained: true
 
-**4. Declare optional dependencies** in :file:`pyproject.toml` if your model
-requires packages beyond ``[project.dependencies]``:
+**4. Declare optional dependencies** in :file:`pyproject.toml` if your model requires packages beyond ``[project.dependencies]``. Add the extra beside the existing ``optional-dependencies`` keys under ``[project]``, and list it in ``optional-dependencies.all``:
 
 .. code-block:: toml
 
-   [project.optional-dependencies]
-   newmodel = ["newpackage>=1.0"]
+   optional-dependencies.all = [
+     # Keep the existing extras.
+     "geo-eval-harness[newmodel]",
+   ]
+   optional-dependencies.newmodel = [
+     "newpackage>=1.0",
+   ]
 
 Install the extra locally to confirm it resolves:
 
