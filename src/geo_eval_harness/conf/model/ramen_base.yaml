@@ -1,0 +1,34 @@
+name: ramen_base
+target: geo_eval_harness.models.RamenBench
+# RAMEN standardizes inputs with per-dataset statistics and publishes no pretraining statistics.
+supports_model_normalization: false
+# Tiles keep their native size; resized runs scale input_gsd to preserve ground extent.
+# Default 10 m input -> 40 m token grid matches RAMEN's PANGAEA Sentinel-2/1 recipe; larger or
+# non-10 m datasets adjust input_gsd/target_gsd to stay near a 32 x 32 token grid.
+kwargs:
+  input_gsd: 10.0
+  target_gsd: 40.0
+input:
+  image_size: null
+segmentation:
+  lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
+  layers: [norm, blocks.7, blocks.5, blocks.3]
+dataset_overrides:
+  so2sat: {kwargs: {target_gsd: 20.0}}
+  m-so2sat: {kwargs: {target_gsd: 20.0}}
+  fotw: {kwargs: {target_gsd: 80.0}}
+  oscd-post: {kwargs: {target_gsd: 80.0}}
+  cloudsen12: {kwargs: {target_gsd: 160.0}}
+  sen1floods11-s2: {kwargs: {target_gsd: 160.0}}
+  sen1floods11-s1: {kwargs: {target_gsd: 160.0}}
+  burn_scars: {kwargs: {input_gsd: 30.0, target_gsd: 480.0}}
+  eurosat-l: {kwargs: {input_gsd: 30.0}}
+  eurosat-l-spatial: {kwargs: {input_gsd: 30.0}}
+  bigearthnet-l: {kwargs: {input_gsd: 30.0}}
+  lc100-l: {kwargs: {input_gsd: 30.0, target_gsd: 210.0}}
+  forestnet: {kwargs: {input_gsd: 15.0, target_gsd: 160.0}}
+  m-forestnet: {kwargs: {input_gsd: 15.0, target_gsd: 160.0}}
+  ucmerced: {kwargs: {input_gsd: 0.3048, target_gsd: 3.0}}
+  loveda: {kwargs: {input_gsd: 0.3, target_gsd: 10.0}}
+  hotosm_buildings: {kwargs: {input_gsd: 0.3, target_gsd: 3.0}}
+  levir-cd-post: {kwargs: {input_gsd: 0.5, target_gsd: 4.0}}

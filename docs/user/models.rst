@@ -694,6 +694,24 @@ cloud segmentation on Sentinel-2 (``cloudsen12``) and ETCI 2021 Sentinel-1 flood
 that is not in the benchmark.  The code is licensed CC BY-NC-SA 4.0 and the
 weights CC BY-SA 4.0, as stated on GitHub and Hugging Face respectively.
 
+RAMEN
+^^^^^
+
+:class:`~geo_eval_harness.models.RamenBench` wraps RAMEN (ViT-B; `Houdré et al., CVPR 2026 <https://arxiv.org/abs/2512.05025>`_), a resolution-adjustable encoder pretrained by masked autoencoding on FLAIR-HUB, WorldStrat, and MMEarth. The preset is ``ramen_base``. The encoder is reimplemented from `nicolashoudre/RAMEN <https://github.com/nicolashoudre/RAMEN>`_ at a pinned commit, because upstream ships it inside a PANGAEA fork rather than as a library. Weights come from a pinned commit of `nicolashoudre/RAMEN <https://huggingface.co/nicolashoudre/RAMEN>`_ on Hugging Face and are checked against their SHA-256 digest.
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model ramen_base --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model ramen_base --dataset sen1floods11-s1 --bands all
+
+RAMEN has no patch embedding. It projects every pixel to a token from its channels' wavelengths or polarisations, resamples that feature map from ``input_gsd`` to ``target_gsd``, and attends over one token per pixel of the resampled grid for each modality. The wrapper adapts each input as follows:
+
+* It groups channels by sensor into modalities. Sentinel-2 bands take the wavelengths of RAMEN's pretraining config by canonical name, and other optical bands use their declared ``wavelength_um``. Sentinel-1 VV, VH, HV, and HH in dB use the radar projector's ascending vectors (``s1``, ``sar``, ``s1_asc``) or descending ones (``s1_desc``), including PASTIS ``_asc``/``_desc`` band names. SAR in linear power or without a declared unit, derived SAR bands, elevation, and optical bands without a wavelength raise ``BandCompatibilityError``.
+* Tiles keep their native size (``input.image_size: null``); resized runs scale ``input_gsd`` to preserve each tile's ground extent. ``input_gsd`` defaults to 10 m, and the preset overrides non-10 m datasets (HLS, Landsat, UC Merced, LoveDA, HOTOSM, LEVIR-CD); set ``model.kwargs.input_gsd`` for other non-10 m datasets. FLAIR-HUB, which overlaps FLAIR #2, is part of RAMEN's pretraining data.
+* ``target_gsd`` sets the token grid to ``int(side * input_gsd / target_gsd)`` per side (40 m by default, raised for larger tiles to stay near 32 x 32 tokens). ``max_tokens`` (4,096) rejects larger grids.
+
+Classification embeddings average each modality's final normed tokens and concatenate modalities (width ``768 * M``). Segmentation hooks ``norm`` and intermediate ``blocks.<i>`` (``norm``, ``blocks.7``, ``blocks.5``, ``blocks.3`` by default, matching upstream's ``output_layers``) reshaped to ``[B, M * 768, h, w]`` via ``tokens_to_grid``. Model normalization is not offered, since RAMEN standardizes inputs with per-dataset statistics in pretraining and evaluation.
+
 Adding a new model
 ------------------
 
