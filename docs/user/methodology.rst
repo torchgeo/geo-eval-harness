@@ -88,16 +88,12 @@ The reported metrics are:
        The ``d_eff <= 1`` convention is 0 because no direction can dominate
        another.
 
-The same deterministic ``max_samples`` cap and seed used for intrinsic
-dimension are applied before centering. Non-finite inputs, fewer than two
-samples, and zero total variance raise an error rather than producing a
-plausible-looking diagnostic.
+The same deterministic ``max_samples`` cap and seed used for intrinsic dimension are applied before centering. Non-finite inputs and fewer than two samples raise an error rather than producing a plausible-looking diagnostic. Features with zero total variance are written as NaN rows with a warning.
 
 KNN (k=5)
 ---------
 
-**Method name:** ``knn5``.  A non-parametric baseline that measures how
-well the feature space clusters by class.
+**Method name:** ``knn<k>`` (``knn5`` by default).  A non-parametric baseline that measures how well the feature space clusters by class.
 
 Procedure
 ^^^^^^^^^
@@ -117,10 +113,8 @@ Key details
 * The runner uses the requested ``knn_k`` without tuning it.
 * No validation use — the validation split is extracted but ignored.
 * Neighbours come from exact brute-force L2 search in PyTorch, which runs on CPU or GPU.
-* Feature vectors are cast to ``float32`` and labels to ``int64`` before
-  indexing.
-* Embeddings are used as-is unless ``classification.feature_standardize``
-  is set (method name ``knn5-std``).
+* Feature vectors are cast to ``float32``.
+* Embeddings are used as-is unless ``classification.feature_standardize`` is set (method name ``knn<k>-std``).
 
 Linear probe (logistic regression)
 ----------------------------------
@@ -152,6 +146,8 @@ implementation matching scikit-learn's objective scaling:
    \mathrm{loss} \;=\; \frac{1}{n}\,\mathrm{CrossEntropy}
                        \;+\; \frac{1}{n}\cdot\frac{1}{2C}\,\|W\|^2
 
+Multi-label datasets fit one sigmoid output per class with binary cross-entropy averaged over samples and classes, and the penalty's ``1/n`` factor becomes ``1/(n × num_classes)``.
+
 * **Architecture:** a single ``nn.Linear(K, num_classes)`` (weight + bias).
 * **Solver (sweep):** L-BFGS with strong-Wolfe line search,
   ``max_iter=2000``, ``tol=1e-6``.
@@ -173,8 +169,8 @@ Hyperparameters
    * - Parameter
      - Default
      - Description
-   * - ``classification.linear`` range
-     - ``[-6, 4, 40]``
+   * - ``classification.linear.c_log10_start``, ``c_log10_stop``, ``c_count``
+     - ``-6``, ``4``, ``40``
      - log₁₀ start, stop, and number of ``C`` values
    * - ``classification.linear.refit_train_val``
      - ``true``
@@ -231,8 +227,7 @@ before classification, testing whether the backbone captures
 complementary information at different depths.
 
 1. Per layer: ``Conv2d(C, hidden_dim, 1×1, bias=False) → BatchNorm2d → SiLU``.
-2. Bilinearly upsample all projected maps to the largest spatial
-   resolution among them (minimum 16×16).
+2. Bilinearly upsample all projected maps to the largest spatial resolution among them.
 3. Concatenate along the channel dimension to
    ``(B, hidden_dim × num_layers, H, W)``.
 4. ``Conv2d(hidden_dim × num_layers, num_classes, 1×1)`` to produce
@@ -249,10 +244,9 @@ literature.
 1. Layers must be supplied in **coarse-to-fine** order (deepest /
    lowest-resolution first, e.g. ``["layer4", "layer3", "layer2", "layer1"]``
    for a ResNet).
-2. Each layer is projected to ``hidden_dim`` channels via a lateral 1×1 conv.
-3. **Top-down pathway:** starting from the coarsest scale, each level is
-   upsampled 2× and added to the next finer lateral output.
-4. Each merged level is refined with a 3×3 conv.
+2. Each layer passes through ``BatchNorm2d`` and is projected to ``hidden_dim`` channels via a lateral 1×1 conv.
+3. **Top-down pathway:** starting from the coarsest scale, each level is resized to the next finer level's resolution and added to that lateral output.
+4. Each merged level is refined with ``3×3 conv → BatchNorm2d → ReLU``.
 5. All refined levels are upsampled to the finest spatial resolution,
    concatenated, and passed through a 1×1 conv to per-pixel class logits.
 6. Logits are bilinearly upsampled to the input resolution.
@@ -293,10 +287,7 @@ Training & evaluation (all heads)
   are excluded from both loss and metric computation.
 * **Schedule:** cosine decay to 1e-6 by default
   (``segmentation.scheduler``); ``none`` disables.
-* **Metric:** mean Intersection-over-Union (mIoU) via
-  ``torchmetrics.MulticlassJaccardIndex``.  Frequency-weighted IoU plus
-  Boundary IoU and macro precision / recall / F1 are also reported in the result row
-  (see :doc:`results-format`).
+* **Metric:** mean Intersection-over-Union (mIoU) via ``torchmetrics.classification.MulticlassJaccardIndex``.  Frequency-weighted IoU plus Boundary IoU and macro precision / recall / F1 are also reported in the result row (see :doc:`results-format`).
 * **Uncertainty:** 95% bootstrap confidence intervals resample held-out
   images and recompute dataset-level mIoU from their aggregated confusion
   matrices.
@@ -458,9 +449,7 @@ Feature caching
        autocast upcasts during the head forward pass.
    * - ``amp``
      - ``fp16``
-     - CUDA float16 autocast for the backbone and head.  ``off`` runs in
-       float32 for backbones that overflow float16 (requires
-       ``cache_dtype: float32`` with cached features).
+     - CUDA float16 autocast for the head, and for the backbone when features are not cached; cached features are extracted in float32.  ``off`` runs in float32 for backbones that overflow float16 (requires ``cache_dtype: float32`` with cached features).
 
 Common configuration
 --------------------
