@@ -368,7 +368,7 @@ class UniverSatBenchModel(BenchModel):
         patch_size: Patch size in metres passed to ``encode`` (default 10, i.e.
             one token per Sentinel-2 pixel -- matches UniverSat's own
             ``scale_base=1`` GeoBench recipe for its one 10 m-GSD S2 dataset,
-            m-brick-kiln; https://github.com/gastruc/UniverSat's other GeoBench
+            m-brick-kiln; UniverSat's other GeoBench
             configs tune this per dataset GSD and have no S2 classification
             entry to match otherwise).
         output_grid: Side ``G`` of the ``GxG`` token grid. ``None`` (default)
