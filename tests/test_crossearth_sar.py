@@ -47,6 +47,8 @@ def test_presets_declare_sar_flops_and_checksums() -> None:
         assert config.input.band_configs == config.segmentation.band_configs == ["all"]
         assert preset.supports_model_normalization is True
         assert spec.filename in checksums
+        segmentation = load_model_preset(ModelConfig(name=f"crossearth_sar/{variant}")).segmentation
+        assert (segmentation.amp, segmentation.cache_dtype) == ("off", "float32")
 
     bands = OpenEarthMapSAR().bands
     with pytest.raises(ValueError, match="Unknown CrossEarth-SAR variant"):
