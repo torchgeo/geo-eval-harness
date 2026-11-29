@@ -33,6 +33,7 @@ from .base import BandSpec, BenchDataset, aerial_rgb_bands
 BASE_URL = "https://data.source.coop/open-cities/ai-challenge/train_tier_1"
 # source.coop answers 403 to Python's default urllib User-Agent.
 USER_AGENT = "geo-eval-harness"
+# Masks are written as GeoTIFF blocks of this size, which must be a multiple of 16.
 CHIP_SIZE = 512
 IGNORE_INDEX = 255
 # The alpha band is JPEG-compressed, so nodata edges carry alpha 1-127; four Zanzibar
@@ -112,9 +113,7 @@ def upstream_url(relative: str) -> str:
     return f"{BASE_URL}/{city}/{folder}/{filename}"
 
 
-def build_scene_mask(
-    image_path: Path, label_path: Path, windows: pd.DataFrame, chip_size: int = CHIP_SIZE
-) -> Path:
+def build_scene_mask(image_path: Path, label_path: Path, windows: pd.DataFrame) -> Path:
     """Write ``<scene>_mask.tif`` next to the image, filling only the indexed windows.
 
     The mask shares the image's grid. Values: 0 background, 1 building, and
@@ -125,7 +124,6 @@ def build_scene_mask(
         image_path: Upstream RGBA scene GeoTIFF.
         label_path: The scene's label GeoJSON.
         windows: Index rows with ``col_off`` and ``row_off`` for this scene.
-        chip_size: Window size in pixels; must be a multiple of 16.
 
     Returns:
         Path of the written mask.
@@ -145,17 +143,17 @@ def build_scene_mask(
             "transform": src.transform,
             "nodata": IGNORE_INDEX,
             "tiled": True,
-            "blockxsize": chip_size,
-            "blockysize": chip_size,
+            "blockxsize": CHIP_SIZE,
+            "blockysize": CHIP_SIZE,
             "compress": "deflate",
             "sparse_ok": True,
         }
         with rasterio.open(tmp, "w", **profile) as dst:
             for col_off, row_off in zip(windows.col_off, windows.row_off, strict=True):
-                window = Window(col_off, row_off, chip_size, chip_size)
+                window = Window(col_off, row_off, CHIP_SIZE, CHIP_SIZE)
                 transform = src.window_transform(window)
                 hits = tree.query(shapely.box(*rasterio.windows.bounds(window, src.transform)))
-                mask = np.zeros((chip_size, chip_size), dtype=np.uint8)
+                mask = np.zeros((CHIP_SIZE, CHIP_SIZE), dtype=np.uint8)
                 if len(hits):
                     mask = rasterize(
                         ((geom, 1) for geom in geoms[hits]),
@@ -173,17 +171,12 @@ class _OpenCitiesSplit(Dataset):
     """Native-resolution chips read by window from the scene and mask GeoTIFFs."""
 
     def __init__(
-        self,
-        root: Path,
-        index: pd.DataFrame,
-        transform: Callable[[dict], dict] | None,
-        chip_size: int = CHIP_SIZE,
+        self, root: Path, index: pd.DataFrame, transform: Callable[[dict], dict] | None
     ) -> None:
         self.root = root
         self.scenes = index.city.str.cat(index.scene, sep="/").to_numpy()
         self.offsets = index[["col_off", "row_off"]].to_numpy()
         self.transform = transform
-        self.chip_size = chip_size
         self._handles: dict[str, rasterio.DatasetReader] = {}
         self._pid = os.getpid()
         for scene in np.unique(self.scenes):
@@ -212,7 +205,7 @@ class _OpenCitiesSplit(Dataset):
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         scene = self.scenes[index]
         col_off, row_off = self.offsets[index]
-        window = Window(col_off, row_off, self.chip_size, self.chip_size)
+        window = Window(col_off, row_off, CHIP_SIZE, CHIP_SIZE)
         image = self._open(self.root / f"{scene}.tif").read((1, 2, 3), window=window)
         mask = self._open(self.root / f"{scene}_mask.tif").read(1, window=window)
         sample = {
