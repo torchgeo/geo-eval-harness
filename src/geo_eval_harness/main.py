@@ -134,22 +134,6 @@ class SegmentationOutcome(NamedTuple):
     class_ious: list[float] | None = None
 
 
-def _expand_dataset_list(names: str | Sequence[str]) -> list[str]:
-    """Expand dataset names to a flat list.
-
-    Args:
-        names: Dataset name(s) — ``"all"``, comma-separated string, or sequence.
-
-    Returns:
-        List of individual dataset name strings.
-    """
-    if isinstance(names, str):
-        if names == "all":
-            return list_datasets()
-        return [n.strip() for n in names.split(",") if n.strip()]
-    return list_datasets() if list(names) == ["all"] else list(names)
-
-
 def embed_split(
     model: BenchModel,
     dataloader: DataLoader,
@@ -1318,7 +1302,7 @@ def main(cfg: RunConfig, *, strict: bool = False) -> None:
             update={"runtime": cfg.runtime.model_copy(update={"device": str(device)})}
         )
     torch.set_float32_matmul_precision(cfg.runtime.matmul_precision)
-    dataset_names = _expand_dataset_list(cfg.datasets)
+    dataset_names = list_datasets() if cfg.datasets == ["all"] else cfg.datasets
 
     output_paths: dict[OutputKind, str] = {
         kind: _resolve_output_path(cfg, kind)
