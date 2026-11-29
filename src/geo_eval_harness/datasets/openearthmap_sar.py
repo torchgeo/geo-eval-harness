@@ -95,8 +95,7 @@ class OpenEarthMapSAR(BenchDataset):
     @classmethod
     def split_filenames(cls, split: str) -> list[str]:
         """Return the official membership in numeric order."""
-        if split not in cls.split_sizes:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        cls.check_split(split)
         prefix = cls.split_prefixes[split]
         return [f"{prefix}_{index:03d}.tif" for index in range(1, cls.split_sizes[split] + 1)]
 

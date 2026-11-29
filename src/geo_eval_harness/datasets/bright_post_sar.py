@@ -85,8 +85,7 @@ class BRIGHTPostSAR(BenchDataset):
     @classmethod
     def split_ids(cls, split: str) -> list[str]:
         """Return the packaged, sorted tile ids (``<event>_<8 digits>``) of one split."""
-        if split not in cls.split_sizes:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        cls.check_split(split)
         splits = files("geo_eval_harness").joinpath("datasets", "splits", "bright-post-sar")
         return splits.joinpath(f"{split}.txt").read_text().split()
 

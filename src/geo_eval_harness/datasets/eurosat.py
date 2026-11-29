@@ -79,8 +79,7 @@ class EuroSAT(BenchDataset):
     ) -> Dataset:
         """Return the wrapped torchgeo dataset (``_tg_class``) for the split."""
         del partition
-        if split not in ("train", "val", "test"):
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        split = self.check_split(split)
         band_codes = tuple(spec.source_name for spec in self.select_band_specs(bands))
         return self._tg_class(
             root=str(self.data_root()),

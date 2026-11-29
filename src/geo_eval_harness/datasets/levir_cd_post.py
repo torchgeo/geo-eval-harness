@@ -125,7 +125,7 @@ class LEVIRCDPost(BenchDataset):
         """Return raw float32 post-image tiles and int64 binary change masks."""
         if partition != "default":
             raise ValueError("LEVIR-CD post supports only the default partition")
-        indices = [self.bands.index(spec) for spec in self.select_band_specs(bands)]
+        indices = self.band_indices(bands)
         return LEVIRCDPostTiles(
             self.split_paths(self.data_root(), split),
             select_bands(indices, len(self.bands), transform),
