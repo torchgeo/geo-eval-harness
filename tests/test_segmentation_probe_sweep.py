@@ -1,6 +1,7 @@
 """Linear-probe protocol: vectorised lr x wd sweep heads and train-fit feature standardization."""
 
 import math
+from collections.abc import Callable
 
 import pytest
 import torch
@@ -320,3 +321,22 @@ def test_protocol_config_rejects_orphan_options() -> None:
             feature_standardize=True, full_finetune=True, backbone_learning_rate=1e-4
         )
     assert SegmentationConfig(sweep_weight_decays=[0]).sweep_grid == []
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: PatchLinearHead([8], NUM_CLASSES),
+        lambda: SweepPatchLinearHead([8], NUM_CLASSES, n_heads=2),
+    ],
+)
+def test_patch_heads_reject_unusable_patch_geometry(build: Callable[[], nn.Module]) -> None:
+    head = build()
+    name = type(head).__name__
+    with pytest.raises(ValueError, match=f"{name} requires square patch geometry"):
+        head([torch.zeros(1, 8, 4, 8)], 64, 64)
+    with pytest.raises(ValueError, match="Patch size must be positive, got 0"):
+        head([torch.zeros(1, 8, 64, 64)], 4, 4)
+    head([torch.zeros(1, 8, 4, 4)], 64, 64)
+    with pytest.raises(ValueError, match=f"{name} was initialized for patch_size=16"):
+        head([torch.zeros(1, 8, 8, 8)], 64, 64)
