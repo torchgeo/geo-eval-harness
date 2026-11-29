@@ -166,48 +166,38 @@ def evaluate_knn(
 
     x_train, y_train = train.features, train.labels
     x_test, y_test = test.features, test.labels
-    seed = cfg.runtime.seed
-    n_bootstrap, verbose = cfg.classification.bootstrap_samples, cfg.runtime.verbose
+    seed, n_bootstrap = cfg.runtime.seed, cfg.classification.bootstrap_samples
     calibration_n_bins = cfg.classification.calibration.n_bins_knn
     n_bins = calibration_n_bins if calibration_n_bins is not None else n_neighbors + 1
     multi_label = y_train.ndim == 2
     clf = KNNClassifier(n_neighbors=n_neighbors, device=device)
     clf.fit(x_train, y_train)
 
+    logger.info(
+        "[KNN] Fit k=%s (train=%s, test=%s, boot=%s)",
+        n_neighbors,
+        len(x_train),
+        len(x_test),
+        n_bootstrap,
+    )
+    y_scores = clf.predict_proba(x_test)
     if multi_label:
-        if verbose:
-            logger.info("[KNN] Fit KNN5 multilabel (train=%s, test=%s)", len(x_train), len(x_test))
-        y_scores = clf.predict_proba(x_test)
         metric, lo, hi = bootstrap_map(y_test, y_scores, n_boot=n_bootstrap, seed=seed)
-        if verbose:
-            logger.info("[KNN] Test micro_mAP=%.4f (CI %.4f-%.4f)", metric, lo, hi)
     else:
-        if verbose:
-            logger.info(
-                "[KNN] Fit KNN5 (train=%s, test=%s, boot=%s)",
-                len(x_train),
-                len(x_test),
-                n_bootstrap,
-            )
         preds = clf.predict(x_test)
-        y_scores = clf.predict_proba(x_test)
         metric, lo, hi = bootstrap_accuracy(y_test, preds, n_boot=n_bootstrap, seed=seed)
-        if verbose:
-            logger.info("[KNN] Test accuracy=%.4f (CI %.4f-%.4f)", metric, lo, hi)
+    logger.info("[KNN] Test score=%.4f (CI %.4f-%.4f)", metric, lo, hi)
 
     calibration = compute_calibration_metrics(
         y_test, y_scores, multi_label=multi_label, n_bins=n_bins
     )
-
-    if verbose:
-        logger.info(
-            "[KNN] Calibration (n_bins=%s) ECE=%.4f RMS-CE=%.4f MCE=%.4f",
-            n_bins,
-            calibration["ece"],
-            calibration["rms_ce"],
-            calibration["mce"],
-        )
-
+    logger.info(
+        "[KNN] Calibration (n_bins=%s) ECE=%.4f RMS-CE=%.4f MCE=%.4f",
+        n_bins,
+        calibration["ece"],
+        calibration["rms_ce"],
+        calibration["mce"],
+    )
     return metric, lo, hi, calibration, n_bins
 
 
@@ -231,14 +221,13 @@ def select_logistic_c(
     label_tag = "LogReg-ML" if multi_label else "LogReg"
     best_c: float | None = None
     best_val_score = -1.0
-    if verbose:
-        logger.info(
-            "[%s] C sweep start over %s values (train=%s, val=%s)",
-            label_tag,
-            len(c_values),
-            len(x_train),
-            len(x_val),
-        )
+    logger.info(
+        "[%s] C sweep start over %s values (train=%s, val=%s)",
+        label_tag,
+        len(c_values),
+        len(x_train),
+        len(x_val),
+    )
 
     for idx, c in enumerate(tqdm(c_values, desc="C values", disable=not verbose)):
         model = LogisticRegression(
@@ -260,7 +249,7 @@ def select_logistic_c(
             val_pred = model.predict(x_val)
             val_metric = accuracy_score(y_val, val_pred)
 
-        if verbose and (idx < 10 or idx % 50 == 0):
+        if idx < 10 or idx % 50 == 0:
             logger.info("[%s] C=%.4g val_score=%.4f", label_tag, c, val_metric)
         if val_metric > best_val_score:
             best_val_score = val_metric
@@ -271,9 +260,7 @@ def select_logistic_c(
             f"Every candidate C in {list(c_values)} produced a non-finite val score; "
             "features are unusable for a linear probe at any regularization strength tried."
         )
-    if verbose:
-        logger.info("[%s] Best C=%.4g val_score=%.4f", label_tag, best_c, best_val_score)
-
+    logger.info("[%s] Best C=%.4g val_score=%.4f", label_tag, best_c, best_val_score)
     return best_c
 
 
@@ -372,7 +359,6 @@ def evaluate_logistic(
     """
     x_train, y_train = splits.train.features, splits.train.labels
     x_val, y_val = splits.val.features, splits.val.labels
-    verbose = cfg.runtime.verbose
     merge_val = cfg.classification.linear.refit_train_val
     calibration_cfg = cfg.classification.calibration
     calibration_n_bins = calibration_cfg.n_bins_linear
@@ -412,34 +398,33 @@ def evaluate_logistic(
             label_tag,
         )
 
-    if verbose:
+    logger.info(
+        "[%s] Test score=%.4f (CI %.4f-%.4f) using C=%.4g; train_final=%s test=%s",
+        label_tag,
+        metric,
+        lo,
+        hi,
+        best_c,
+        len(final.features),
+        len(splits.test.features),
+    )
+    logger.info(
+        "[%s] Calibration (n_bins=%s) ECE=%.4f RMS-CE=%.4f MCE=%.4f",
+        label_tag,
+        calibration_n_bins,
+        calibration["ece"],
+        calibration["rms_ce"],
+        calibration["mce"],
+    )
+    if calibration_ts["temperature"] is not None:
         logger.info(
-            "[%s] Test score=%.4f (CI %.4f-%.4f) using C=%.4g; train_final=%s test=%s",
+            "[%s] Post-TS T=%.3f ECE=%.4f RMS-CE=%.4f MCE=%.4f",
             label_tag,
-            metric,
-            lo,
-            hi,
-            best_c,
-            len(final.features),
-            len(splits.test.features),
+            calibration_ts["temperature"],
+            calibration_ts["ece_ts"],
+            calibration_ts["rms_ce_ts"],
+            calibration_ts["mce_ts"],
         )
-        logger.info(
-            "[%s] Calibration (n_bins=%s) ECE=%.4f RMS-CE=%.4f MCE=%.4f",
-            label_tag,
-            calibration_n_bins,
-            calibration["ece"],
-            calibration["rms_ce"],
-            calibration["mce"],
-        )
-        if calibration_ts["temperature"] is not None:
-            logger.info(
-                "[%s] Post-TS T=%.3f ECE=%.4f RMS-CE=%.4f MCE=%.4f",
-                label_tag,
-                calibration_ts["temperature"],
-                calibration_ts["ece_ts"],
-                calibration_ts["rms_ce_ts"],
-                calibration_ts["mce_ts"],
-            )
     return metric, lo, hi, float(best_c), calibration, calibration_ts
 
 
@@ -530,14 +515,13 @@ def evaluate_intrinsic_dim(
             logger.warning("[intrinsic-dim] unknown split '%s', skipping", split_name)
             continue
         X = splits[split_name]
-        if cfg.runtime.verbose:
-            logger.info(
-                "[intrinsic-dim] split=%s X%s estimators=%s device=%s",
-                split_name,
-                X.shape,
-                id_cfg.estimators,
-                id_cfg.device or cfg.runtime.device,
-            )
+        logger.info(
+            "[intrinsic-dim] split=%s X%s estimators=%s device=%s",
+            split_name,
+            X.shape,
+            id_cfg.estimators,
+            id_cfg.device or cfg.runtime.device,
+        )
         values = intrinsic_dim_metrics(X, split_name, cfg, common_meta, only_metrics)
         rows.extend(
             EvaluationResult(
@@ -1206,8 +1190,7 @@ def run_dataset(
     few_shot_hash = few_shot_config_hash(cfg, model_cfg, task=ds_cls.task)
     plan = plan_dataset_run(cfg, ds_cls, common_meta, completed, few_shot_hash=few_shot_hash)
     if plan.skip_dataset:
-        if cfg.runtime.verbose:
-            logger.info("[%s] Resume preflight: all requested work already complete", ds_name)
+        logger.info("[%s] Resume preflight: all requested work already complete", ds_name)
         return
 
     torch.manual_seed(cfg.runtime.seed)
