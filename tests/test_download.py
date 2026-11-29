@@ -25,6 +25,7 @@ from geo_eval_harness.datasets import (
 )
 from geo_eval_harness.datasets.geobench_v1 import _V1Dataset
 from geo_eval_harness.datasets.geobench_v2 import V2_REVISIONS, list_v2_datasets, v2_checksums
+from geo_eval_harness.datasets.loading import collection_datasets, download_name
 from geo_eval_harness.download import (
     DEFAULT_V2_DATASETS,
     download_datasets,
@@ -418,6 +419,13 @@ def test_download_ucmerced_verifies_checksums_for_every_split(tmp_path: Path) ->
         mock.call(root=str(out / "ucmerced"), split=split, download=True, checksum=True)
         for split in ("train", "val", "test")
     ]
+
+
+def test_every_registered_download_target_has_a_downloader() -> None:
+    assert set(collection_datasets("geobench_v2")) == set(DEFAULT_V2_DATASETS)
+    assert {download_name(name) for name in list_datasets()} <= set(download.DOWNLOADABLE_DATASETS)
+    for target in download.STANDALONE_DATASETS:
+        assert callable(getattr(download, f"download_{target.replace('-', '_')}"))
 
 
 def test_download_datasets_dispatches_only_selected_names(tmp_path: Path) -> None:

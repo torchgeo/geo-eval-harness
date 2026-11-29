@@ -145,15 +145,13 @@ It accumulates in float64 over the train split and prints a ``bands = [...]`` bl
 Register and configure
 ----------------------
 
-**1. Register the class** by adding an entry to ``_REGISTRY_SPEC`` in
-:file:`src/geo_eval_harness/datasets/loading.py`, mapping the dataset name to
-its ``(submodule, class_name, task)``:
+**1. Register the class** by adding a ``DatasetEntry`` to ``_REGISTRY_SPEC`` in :file:`src/geo_eval_harness/datasets/loading.py`, mapping the dataset name to its submodule, class name, task, and the ``geo-eval-harness download`` target that provides its files:
 
 .. code-block:: python
 
-   "my_dataset": ("my_dataset", "MyDataset", "classification"),
+   "my_dataset": DatasetEntry("my_dataset", "MyDataset", "classification", "my_dataset"),
 
-This entry enables loading, CLI listing/details, and run selection. Its task must be ``"classification"`` or ``"segmentation"`` and match the wrapper's ``task``. ``list_datasets()`` and ``get_dataset_task(name)`` read the registry without importing dataset wrappers. Dataset selection uses this registry.
+This entry enables loading, CLI listing/details, run selection, and download routing. Its task must be ``"classification"`` or ``"segmentation"`` and match the wrapper's ``task``. Its download target is ``"geobench_v2"`` for a GeoBench V2 dataset, the dataset's own name for a standalone dataset, or the name of another dataset whose download provides its files, as ``eurosat-spatial`` names ``eurosat``. ``list_datasets()`` and ``get_dataset_task(name)`` read the registry without importing dataset wrappers. Dataset selection uses this registry.
 
 The registry stores strings rather than imported classes so metadata queries stay cheap. ``get_bench_dataset_class`` imports only the requested wrapper.
 
@@ -173,7 +171,7 @@ Dataset class imports are derived from ``_REGISTRY_SPEC`` and load lazily throug
 **3. Wire up the download.** Which files you touch depends on the family:
 
 * **GeoBench V2** — add the name → upstream class mapping to ``_V2_REGISTRY`` and the full ``aialliance/<name>`` commit hash to ``V2_REVISIONS`` in :file:`src/geo_eval_harness/datasets/geobench_v2.py`, and a ``<digest>  <name>/<file>`` line for each ``.tortilla`` file to :file:`src/geo_eval_harness/checksums/geobench_v2.sha256`. The download rejects a dataset without a pinned commit and any ``.tortilla`` file without a listed digest. ``DEFAULT_V2_DATASETS`` is derived from ``_V2_REGISTRY``.
-* **A standalone dataset** — add a ``download_<name>`` helper to :file:`src/geo_eval_harness/download.py`, writing any hyphen in the name as an underscore, and add the name to ``TORCHGEO_DATASETS`` for a torchgeo downloader or ``DIRECT_DATASETS`` for any other source; ``download_datasets`` calls the helper by that name. ``DOWNLOADABLE_DATASETS`` is derived from the family lists. ``download_resisc45`` and ``download_aid`` are the torchgeo and pinned Hugging Face reference implementations. Also add the name to the standalone set in ``download_command`` in :file:`src/geo_eval_harness/datasets/loading.py`, or its missing-data hint points to ``download geobench_v2``.
+* **A standalone dataset** — add a ``download_<name>`` helper to :file:`src/geo_eval_harness/download.py`, writing any hyphen in the name as an underscore; ``download_datasets`` calls the helper by that name. ``DOWNLOADABLE_DATASETS`` and the missing-data hint from ``download_command`` are derived from the download targets in ``_REGISTRY_SPEC``. ``download_resisc45`` and ``download_aid`` are the torchgeo and pinned Hugging Face reference implementations.
 
 The CLI delegates through :file:`src/geo_eval_harness/commands/_download.py`. Downloading somewhere other than ``data/`` does not change the loader's fixed paths.
 

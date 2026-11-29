@@ -5,7 +5,7 @@ Wrapper modules and torch load only when needed; listing datasets does not impor
 
 import logging
 from importlib import import_module
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from ..errors import MissingDatasetError
 from .base import BenchDataset
@@ -19,63 +19,92 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# Store (submodule, class name, task) so catalogs need no wrapper imports.
-_REGISTRY_SPEC: dict[str, tuple[str, str, Literal["classification", "segmentation"]]] = {
-    # V1 classification
-    "m-eurosat": ("m_eurosat", "MEurosat", "classification"),
-    "m-forestnet": ("m_forestnet", "MForestnet", "classification"),
-    "m-so2sat": ("m_so2sat", "MSo2Sat", "classification"),
-    "m-pv4ger": ("m_pv4ger", "MPv4ger", "classification"),
-    "m-brick-kiln": ("m_brick_kiln", "MBrickKiln", "classification"),
-    "m-bigearthnet": ("m_bigearthnet", "MBigEarthNet", "classification"),
-    # V2 classification
-    "benv2": ("benv2", "BENV2", "classification"),
-    "treesatai": ("treesatai", "TreeSatAI", "classification"),
-    "so2sat": ("so2sat", "So2Sat", "classification"),
-    "forestnet": ("forestnet", "Forestnet", "classification"),
-    # V2 segmentation
-    "caffe": ("caffe", "CaFFe", "segmentation"),
-    "burn_scars": ("burn_scars", "BurnScars", "segmentation"),
-    "cloudsen12": ("cloudsen12", "CloudSEN12", "segmentation"),
-    "dynamic_earthnet": ("dynamic_earthnet", "DynamicEarthNet", "segmentation"),
-    "flair2": ("flair2", "FLAIR2", "segmentation"),
-    "fotw": ("fotw", "FieldsOfTheWorld", "segmentation"),
-    "kuro_siwo": ("kuro_siwo", "KuroSiwo", "segmentation"),
-    "pastis": ("pastis", "PASTIS", "segmentation"),
-    "spacenet2": ("spacenet2", "SpaceNet2", "segmentation"),
-    "spacenet7": ("spacenet7", "SpaceNet7", "segmentation"),
-    # torchgeo datasets
-    "eurosat": ("eurosat", "EuroSAT", "classification"),
-    "eurosat-spatial": ("eurosat", "EuroSATSpatial", "classification"),
-    "resisc45": ("resisc45", "RESISC45", "classification"),
-    "ucmerced": ("ucmerced", "UCMerced", "classification"),
-    # other classification
-    "eurosat-sar": ("eurosat_sar", "EuroSATSAR", "classification"),
-    "eurosat-sar-spatial": ("eurosat_sar", "EuroSATSARSpatial", "classification"),
-    "aid": ("aid", "AID", "classification"),
-    "infrabench-cls": ("infrabench_cls", "InfraBenchCLS", "classification"),
-    "eurosat-l": ("landsatbench", "EuroSATL", "classification"),
-    "eurosat-l-spatial": ("landsatbench", "EuroSATLSpatial", "classification"),
-    "bigearthnet-l": ("landsatbench", "BigEarthNetL", "classification"),
-    "lc100-l": ("landsatbench", "LC100L", "classification"),
-    # other segmentation
-    "hotosm_buildings": ("hotosm_buildings", "HOTOSMBuildings", "segmentation"),
-    "openearthmap-sar": ("openearthmap_sar", "OpenEarthMapSAR", "segmentation"),
-    "open_cities": ("open_cities", "OpenCities", "segmentation"),
-    "loveda": ("loveda", "LoveDA", "segmentation"),
-    "levir-cd-post": ("levir_cd_post", "LEVIRCDPost", "segmentation"),
-    "sen1floods11-s1": ("sen1floods11", "Sen1Floods11S1", "segmentation"),
-    "sen1floods11-s2": ("sen1floods11", "Sen1Floods11S2", "segmentation"),
-    "bright-post-sar": ("bright_post_sar", "BRIGHTPostSAR", "segmentation"),
-    "oscd-post": ("oscd_post", "OSCDPost", "segmentation"),
-    "bright-post-sar-rgb": ("bright_post_sar", "BRIGHTPostSARRGB", "segmentation"),
-    "planteur": ("planteur", "PLANTEUR", "segmentation"),
-    "planteur_loio_guadeloupe": ("planteur", "PLANTEURLOIOGuadeloupe", "segmentation"),
-    "planteur_loio_martinique": ("planteur", "PLANTEURLOIOMartinique", "segmentation"),
-    "planteur_loio_guyane": ("planteur", "PLANTEURLOIOGuyane", "segmentation"),
-    "planteur_loio_reunion": ("planteur", "PLANTEURLOIOReunion", "segmentation"),
-    "planteur_loio_mayotte": ("planteur", "PLANTEURLOIOMayotte", "segmentation"),
+#: ``geo-eval-harness download`` targets whose members are selected with ``--datasets``.
+COLLECTIONS: tuple[str, ...] = ("geobench_v1", "geobench_v2")
+
+
+class DatasetEntry(NamedTuple):
+    """One registered dataset, described by strings so catalogs need no wrapper imports.
+
+    Attributes:
+        module: Submodule of this package that defines the wrapper.
+        class_name: Name of the :class:`BenchDataset` subclass in that module.
+        task: Task the wrapper declares.
+        download: ``geo-eval-harness download`` target that provides the files: a name in
+            :data:`COLLECTIONS`, or a standalone dataset name, which can be another dataset
+            whose download provides the files.
+    """
+
+    module: str
+    class_name: str
+    task: Literal["classification", "segmentation"]
+    download: str
+
+
+# Standalone downloads requested together run in row order.
+# fmt: off
+_REGISTRY_SPEC: dict[str, DatasetEntry] = {
+    # GeoBench V1
+    "m-eurosat": DatasetEntry("m_eurosat", "MEurosat", "classification", "geobench_v1"),
+    "m-forestnet": DatasetEntry("m_forestnet", "MForestnet", "classification", "geobench_v1"),
+    "m-so2sat": DatasetEntry("m_so2sat", "MSo2Sat", "classification", "geobench_v1"),
+    "m-pv4ger": DatasetEntry("m_pv4ger", "MPv4ger", "classification", "geobench_v1"),
+    "m-brick-kiln": DatasetEntry("m_brick_kiln", "MBrickKiln", "classification", "geobench_v1"),
+    "m-bigearthnet": DatasetEntry("m_bigearthnet", "MBigEarthNet", "classification", "geobench_v1"),
+    # GeoBench V2
+    "benv2": DatasetEntry("benv2", "BENV2", "classification", "geobench_v2"),
+    "treesatai": DatasetEntry("treesatai", "TreeSatAI", "classification", "geobench_v2"),
+    "so2sat": DatasetEntry("so2sat", "So2Sat", "classification", "geobench_v2"),
+    "forestnet": DatasetEntry("forestnet", "Forestnet", "classification", "geobench_v2"),
+    "caffe": DatasetEntry("caffe", "CaFFe", "segmentation", "geobench_v2"),
+    "burn_scars": DatasetEntry("burn_scars", "BurnScars", "segmentation", "geobench_v2"),
+    "cloudsen12": DatasetEntry("cloudsen12", "CloudSEN12", "segmentation", "geobench_v2"),
+    "dynamic_earthnet": DatasetEntry("dynamic_earthnet", "DynamicEarthNet", "segmentation", "geobench_v2"),
+    "flair2": DatasetEntry("flair2", "FLAIR2", "segmentation", "geobench_v2"),
+    "fotw": DatasetEntry("fotw", "FieldsOfTheWorld", "segmentation", "geobench_v2"),
+    "kuro_siwo": DatasetEntry("kuro_siwo", "KuroSiwo", "segmentation", "geobench_v2"),
+    "pastis": DatasetEntry("pastis", "PASTIS", "segmentation", "geobench_v2"),
+    "spacenet2": DatasetEntry("spacenet2", "SpaceNet2", "segmentation", "geobench_v2"),
+    "spacenet7": DatasetEntry("spacenet7", "SpaceNet7", "segmentation", "geobench_v2"),
+    # torchgeo downloaders
+    "eurosat": DatasetEntry("eurosat", "EuroSAT", "classification", "eurosat"),
+    "eurosat-spatial": DatasetEntry("eurosat", "EuroSATSpatial", "classification", "eurosat"),
+    "resisc45": DatasetEntry("resisc45", "RESISC45", "classification", "resisc45"),
+    "ucmerced": DatasetEntry("ucmerced", "UCMerced", "classification", "ucmerced"),
+    "loveda": DatasetEntry("loveda", "LoveDA", "segmentation", "loveda"),
+    "levir-cd-post": DatasetEntry("levir_cd_post", "LEVIRCDPost", "segmentation", "levir-cd-post"),
+    "oscd-post": DatasetEntry("oscd_post", "OSCDPost", "segmentation", "oscd-post"),
+    # other sources
+    "aid": DatasetEntry("aid", "AID", "classification", "aid"),
+    "eurosat-sar": DatasetEntry("eurosat_sar", "EuroSATSAR", "classification", "eurosat-sar"),
+    "eurosat-sar-spatial": DatasetEntry("eurosat_sar", "EuroSATSARSpatial", "classification", "eurosat-sar"),
+    "infrabench-cls": DatasetEntry("infrabench_cls", "InfraBenchCLS", "classification", "infrabench-cls"),
+    "eurosat-l": DatasetEntry("landsatbench", "EuroSATL", "classification", "eurosat-l"),
+    "eurosat-l-spatial": DatasetEntry("landsatbench", "EuroSATLSpatial", "classification", "eurosat-l"),
+    "bigearthnet-l": DatasetEntry("landsatbench", "BigEarthNetL", "classification", "bigearthnet-l"),
+    "lc100-l": DatasetEntry("landsatbench", "LC100L", "classification", "lc100-l"),
+    "hotosm_buildings": DatasetEntry("hotosm_buildings", "HOTOSMBuildings", "segmentation", "hotosm_buildings"),
+    "openearthmap-sar": DatasetEntry("openearthmap_sar", "OpenEarthMapSAR", "segmentation", "openearthmap-sar"),
+    "open_cities": DatasetEntry("open_cities", "OpenCities", "segmentation", "open_cities"),
+    "bright-post-sar": DatasetEntry("bright_post_sar", "BRIGHTPostSAR", "segmentation", "bright-post-sar"),
+    "bright-post-sar-rgb": DatasetEntry("bright_post_sar", "BRIGHTPostSARRGB", "segmentation", "bright-post-sar"),
+    "planteur": DatasetEntry("planteur", "PLANTEUR", "segmentation", "planteur"),
+    "planteur_loio_guadeloupe": DatasetEntry("planteur", "PLANTEURLOIOGuadeloupe", "segmentation", "planteur"),
+    "planteur_loio_martinique": DatasetEntry("planteur", "PLANTEURLOIOMartinique", "segmentation", "planteur"),
+    "planteur_loio_guyane": DatasetEntry("planteur", "PLANTEURLOIOGuyane", "segmentation", "planteur"),
+    "planteur_loio_reunion": DatasetEntry("planteur", "PLANTEURLOIOReunion", "segmentation", "planteur"),
+    "planteur_loio_mayotte": DatasetEntry("planteur", "PLANTEURLOIOMayotte", "segmentation", "planteur"),
+    "sen1floods11-s1": DatasetEntry("sen1floods11", "Sen1Floods11S1", "segmentation", "sen1floods11-s1"),
+    "sen1floods11-s2": DatasetEntry("sen1floods11", "Sen1Floods11S2", "segmentation", "sen1floods11-s2"),
 }
+# fmt: on
+
+
+def _entry(name: str) -> DatasetEntry:
+    if name not in _REGISTRY_SPEC:
+        available = ", ".join(sorted(_REGISTRY_SPEC))
+        raise KeyError(f"Unknown dataset '{name}'. Available: {available}")
+    return _REGISTRY_SPEC[name]
 
 
 def get_bench_dataset_class(name: str) -> type[BenchDataset]:
@@ -90,14 +119,13 @@ def get_bench_dataset_class(name: str) -> type[BenchDataset]:
     Raises:
         KeyError: If *name* is not in the registry.
     """
-    if name not in _REGISTRY_SPEC:
-        available = ", ".join(sorted(_REGISTRY_SPEC))
-        raise KeyError(f"Unknown dataset '{name}'. Available: {available}")
-    module_name, class_name, _ = _REGISTRY_SPEC[name]
-    cls: type[BenchDataset] = getattr(import_module(f".{module_name}", __package__), class_name)
+    entry = _entry(name)
+    cls: type[BenchDataset] = getattr(
+        import_module(f".{entry.module}", __package__), entry.class_name
+    )
     if cls.name != name:
         raise RuntimeError(
-            f"Registry mismatch: entry '{name}' resolved to {class_name} "
+            f"Registry mismatch: entry '{name}' resolved to {entry.class_name} "
             f"whose declared name is '{cls.name}'."
         )
     return cls
@@ -114,48 +142,38 @@ def get_dataset_task(name: str) -> Literal["classification", "segmentation"]:
     Raises:
         KeyError: If *name* is not in the registry.
     """
-    return _REGISTRY_SPEC[name][2]
+    return _REGISTRY_SPEC[name].task
 
 
 def download_name(name: str) -> str:
     """Return the dataset name whose download provides *name*."""
-    if name == "bright-post-sar-rgb":
-        return "bright-post-sar"
-    if name in {"eurosat-spatial", "eurosat-l-spatial", "eurosat-sar-spatial"}:
-        return name.removesuffix("-spatial")
-    if name.startswith("planteur_loio_") and name in _REGISTRY_SPEC:
-        return "planteur"
-    return name
+    entry = _REGISTRY_SPEC.get(name)
+    if entry is None or entry.download in COLLECTIONS:
+        return name
+    return entry.download
 
 
 def download_command(name: str) -> str:
-    """Return the command that downloads one registered dataset."""
-    name = download_name(name)
-    if name.startswith("m-"):
-        return f"geo-eval-harness download geobench_v1 --datasets {name}"
-    if name in {
-        "eurosat",
-        "eurosat-sar",
-        "resisc45",
-        "ucmerced",
-        "aid",
-        "infrabench-cls",
-        "eurosat-l",
-        "bigearthnet-l",
-        "lc100-l",
-        "hotosm_buildings",
-        "openearthmap-sar",
-        "open_cities",
-        "loveda",
-        "levir-cd-post",
-        "sen1floods11-s1",
-        "sen1floods11-s2",
-        "bright-post-sar",
-        "oscd-post",
-        "planteur",
-    }:
-        return f"geo-eval-harness download {name}"
-    return f"geo-eval-harness download geobench_v2 --datasets {name}"
+    """Return the command that downloads one registered dataset.
+
+    Raises:
+        KeyError: If *name* is not in the registry.
+    """
+    target = _entry(name).download
+    if target in COLLECTIONS:
+        return f"geo-eval-harness download {target} --datasets {name}"
+    return f"geo-eval-harness download {target}"
+
+
+def collection_datasets(collection: str) -> tuple[str, ...]:
+    """Return the datasets one of :data:`COLLECTIONS` provides, in registry order."""
+    return tuple(name for name, entry in _REGISTRY_SPEC.items() if entry.download == collection)
+
+
+def standalone_downloads() -> tuple[str, ...]:
+    """Return each download target outside :data:`COLLECTIONS` once, in registry order."""
+    targets = (entry.download for entry in _REGISTRY_SPEC.values())
+    return tuple(dict.fromkeys(target for target in targets if target not in COLLECTIONS))
 
 
 class _ResizeTransform:

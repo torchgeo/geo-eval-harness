@@ -60,7 +60,7 @@ def registered_dataset(
     monkeypatch.setitem(
         loading._REGISTRY_SPEC,
         TinyDataset.name,
-        ("_catalog_test", "TinyDataset", TinyDataset.task),
+        loading.DatasetEntry("_catalog_test", "TinyDataset", TinyDataset.task, TinyDataset.name),
     )
     return TinyDataset
 
@@ -188,8 +188,10 @@ def test_catalog_queries_do_not_import_wrappers_or_ml() -> None:
 import json
 import sys
 from geo_eval_harness.cli import main
-from geo_eval_harness.datasets.loading import _REGISTRY_SPEC
-_REGISTRY_SPEC['catalog-test'] = ('_unimportable', 'TinyDataset', 'segmentation')
+from geo_eval_harness.datasets.loading import _REGISTRY_SPEC, DatasetEntry
+_REGISTRY_SPEC['catalog-test'] = DatasetEntry(
+    '_unimportable', 'TinyDataset', 'segmentation', 'catalog-test'
+)
 for arguments in json.loads(sys.argv[1]):
     print('query:', arguments, file=sys.stderr, flush=True)
     try:
@@ -199,8 +201,8 @@ for arguments in json.loads(sys.argv[1]):
     assert not {'torch', 'torchgeo', 'timm', 'numpy', 'pandas', 'geobench_v2'} & sys.modules.keys()
     assert not any(name.startswith('geo_eval_harness.models') for name in sys.modules)
     assert not any(
-        f'geo_eval_harness.datasets.{spec[0]}' in sys.modules
-        for spec in _REGISTRY_SPEC.values()
+        f'geo_eval_harness.datasets.{entry.module}' in sys.modules
+        for entry in _REGISTRY_SPEC.values()
     )
 """
     result = subprocess.run(
