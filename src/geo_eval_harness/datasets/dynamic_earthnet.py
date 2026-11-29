@@ -20,10 +20,11 @@ class DynamicEarthNet(_V2Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        BandSpec("planet", "b", "b", mean=664.423, std=639.946, min=10, max=10051),
-        BandSpec("planet", "g", "g", mean=929.265, std=805.98, min=17, max=10039),
-        BandSpec("planet", "r", "r", mean=1031.28, std=1072.23, min=9, max=10057),
-        BandSpec("planet", "nir", "nir", mean=2605.98, std=1182.39, min=14, max=9998),
+        # Planet Fusion is calibrated to Sentinel-2 band passes, so these use Sentinel-2 centres.
+        BandSpec("planet", "b", "b", mean=664.423, std=639.946, min=10, max=10051, wavelength_um=0.49),
+        BandSpec("planet", "g", "g", mean=929.265, std=805.98, min=17, max=10039, wavelength_um=0.56),
+        BandSpec("planet", "r", "r", mean=1031.28, std=1072.23, min=9, max=10057, wavelength_um=0.665),
+        BandSpec("planet", "nir", "nir", mean=2605.98, std=1182.39, min=14, max=9998, wavelength_um=0.865),
         # The files store B02, B03, B04, B08, B05, B06, B07, B8A, B11, B12, B01, B09, which upstream
         # labels B01..B12; source names are upstream's labels for those channels.
         BandSpec("s2", "b02", "B01", mean=1142.08, std=1588.17, min=0, max=15535, wavelength_um=0.49),

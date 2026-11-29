@@ -24,28 +24,40 @@ _GREEN_UM = (0.515, 0.60)
 _RED_UM = (0.60, 0.70)
 
 
+def _rgb_indices(bands: list[BandSpec], candidates: list[int]) -> list[int] | None:
+    """Return the red, green, and blue indices among ``candidates`` if each window has one band."""
+    windows = (_RED_UM, _GREEN_UM, _BLUE_UM)
+    matches: list[list[int]] = [[], [], []]
+    for i in candidates:
+        wavelength = bands[i].wavelength_um
+        if wavelength is None:
+            continue
+        for found, (lo, hi) in zip(matches, windows, strict=True):
+            if lo <= wavelength < hi:
+                found.append(i)
+    if any(len(found) != 1 for found in matches):
+        return None
+    return [found[0] for found in matches]
+
+
 def _rgb_first_permutation(bands: list[BandSpec]) -> list[int] | None:
     """Return a channel permutation with red/green/blue moved to the front.
 
-    ``None`` if the band list doesn't contain exactly one band in each of
-    the red/green/blue wavelength windows -- e.g. a SAR-only or otherwise
-    non-optical band set, where there is nothing to reorder.
+    The triplet must be the only band in each red/green/blue wavelength window. When several
+    sensors each carry one, such as Planet and Sentinel-2 in DynamicEarthNet, the first sensor in
+    band order supplies it. ``None`` if no single triplet exists -- e.g. a SAR-only band set, or
+    WorldView-3 whose yellow band shares the red window.
     """
-    windows = {"red": _RED_UM, "green": _GREEN_UM, "blue": _BLUE_UM}
-    matches: dict[str, list[int]] = {"red": [], "green": [], "blue": []}
-    for i, band in enumerate(bands):
-        if band.wavelength_um is None:
-            continue
-        for key, (lo, hi) in windows.items():
-            if lo <= band.wavelength_um < hi:
-                matches[key].append(i)
-
-    if any(len(idx) != 1 for idx in matches.values()):
-        return None
-
-    rgb_idx = [matches["red"][0], matches["green"][0], matches["blue"][0]]
-    rest = [i for i in range(len(bands)) if i not in rgb_idx]
-    return rgb_idx + rest
+    sensors = dict.fromkeys(band.sensor for band in bands)
+    groups = [
+        list(range(len(bands))),
+        *([i for i, band in enumerate(bands) if band.sensor == sensor] for sensor in sensors),
+    ]
+    for group in groups:
+        rgb_idx = _rgb_indices(bands, group)
+        if rgb_idx is not None:
+            return rgb_idx + [i for i in range(len(bands)) if i not in rgb_idx]
+    return None
 
 
 def _model_size_kwargs(

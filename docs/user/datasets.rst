@@ -592,6 +592,8 @@ per-modality tensors are concatenated into a single ``image`` key. With ``--time
 Model compatibility
 ^^^^^^^^^^^^^^^^^^^
 
+Every optical band declares its sensor's centre wavelength in ``wavelength_um``; PlanetScope values are approximate across Dove generations. Sentinel-1 and other SAR bands, elevation, and the pseudo-RGB SAR channels of ``caffe`` and ``bright-post-sar-rgb`` have none.
+
 * :doc:`timm <models>` wrappers rebuild the input conv for any
   ``num_channels``.
 * :class:`~geo_eval_harness.models.RCFBench` and
