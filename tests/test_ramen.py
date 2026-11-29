@@ -47,16 +47,14 @@ def test_band_routing_and_order_invariance() -> None:
     bands = (
         _bands(["b02", "b8a", "swir_2"], wavelength_um=0.5)
         + _bands(["red"], sensor="aerial", wavelength_um=0.65)
-        + _bands(["nir"], sensor="landsat")
         + _bands(["vv_asc"], sensor="s1_asc", unit="db")
         + _bands(["vh_desc"], sensor="s1_desc", unit="db")
     )
     assert ramen._route_bands(bands) == [
         ([0, 1, 2], (490.0, 865.0, 2190.0)),
         ([3], (650.0,)),
-        ([4], (842.0,)),
-        ([5], ("asc_vv",)),
-        ([6], ("des_vh",)),
+        ([4], ("asc_vv",)),
+        ([5], ("des_vh",)),
     ]
     names = ["b02", "b03", "b04", "b08"]
     ordered, shuffled = _model(_bands(names)), _model(_bands(names[::-1]))
@@ -73,7 +71,8 @@ def test_band_routing_and_order_invariance() -> None:
         (_bands(["vv"], sensor="s1"), "dB"),
         (_bands(["vv_vh_asc"], sensor="s1_asc", unit="db"), "VV, VH, HV, or HH"),
         (_bands(["dem"], sensor="elevation"), "no mapping"),
-        (_bands(["unknown"], sensor="aerial"), "no wavelength"),
+        (_bands(["unknown"]), "Sentinel-2 wavelength"),
+        (_bands(["red"], sensor="aerial"), "wavelength"),
         (_bands(["b02", "blue"]), "Duplicate RAMEN channel"),
     ],
 )

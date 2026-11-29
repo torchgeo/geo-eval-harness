@@ -59,15 +59,16 @@ def _optical_channel(band: BandSpec) -> float:
     sensor = band.sensor.lower()
     if sensor in _NON_SPECTRAL:
         raise BandCompatibilityError(f"RAMEN has no mapping for {sensor!r} band {band.name!r}.")
-    if sensor != "s2" and band.wavelength_um is not None:
-        return band.wavelength_um * 1000.0
-    # Non-S2 bands without a declared wavelength take the Sentinel-2 band of the same name, as DOFA.
-    name = canonical_band_name(band.name)
-    if name not in _S2_WAVELENGTHS_NM:
+    if sensor == "s2":
+        name = canonical_band_name(band.name)
+        if name not in _S2_WAVELENGTHS_NM:
+            raise BandCompatibilityError(f"RAMEN has no Sentinel-2 wavelength for {band.name!r}.")
+        return _S2_WAVELENGTHS_NM[name]
+    if band.wavelength_um is None:
         raise BandCompatibilityError(
-            f"RAMEN has no wavelength for {band.name!r} ({band.sensor!r})."
+            f"RAMEN needs a centre wavelength for {band.name!r} ({band.sensor!r})."
         )
-    return _S2_WAVELENGTHS_NM[name]
+    return band.wavelength_um * 1000.0
 
 
 def _route_bands(
