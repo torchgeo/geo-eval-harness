@@ -133,6 +133,22 @@ def test_prithvi_feeds_landsat_nir_to_its_narrow_nir_slot(mock_registry: dict[st
     torch.testing.assert_close(model.backbone.last_forward_input, images)
 
 
+@pytest.mark.parametrize(
+    ("wrapper", "kwargs"),
+    [
+        (TerraTorchPrithviBench, {}),
+        (TerraTorchClayBench, {}),
+        (TerraTorchTerraMindBench, {"modality": "RGB"}),
+    ],
+)
+def test_wrong_channel_count_is_rejected(
+    mock_registry: dict[str, Any], wrapper: type, kwargs: dict[str, str]
+) -> None:
+    model = wrapper(bands=_bands(["red", "green", "blue"]), normalization="identity", **kwargs)
+    with pytest.raises(ValueError, match="received 4 channels for 3 bands"):
+        model.forward_patch_features(torch.zeros(1, 4, 224, 224))
+
+
 def test_prithvi_rejects_dataset_with_no_matching_band(mock_registry: dict[str, Any]) -> None:
     bands = _bands(["vv", "vh"], sensor="sar")
     with pytest.raises(ValueError, match="none of the target bands"):

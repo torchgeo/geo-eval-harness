@@ -10,7 +10,7 @@ import torch.nn.functional as F
 
 from geo_eval_harness.datasets.base import BandSpec
 
-from ._band_mapping import BandMappingPolicy, hls_band_specs, map_to_model_bands, select_src_bands
+from ._band_mapping import hls_band_specs, select_src_bands
 from ._input_units import InputUnit, convert_unit, detect_input_unit, sar_db_converter
 from ._normalization import NormalizationStrategy
 from ._optional import TERRATORCH_INSTALL, require_package
@@ -137,7 +137,10 @@ def _reduce_to_vec(out: torch.Tensor | list | tuple, pool: str) -> torch.Tensor:
 
 
 class _TerraTorchBench(BenchModel):
-    """Shared scaffold for TerraTorch backbone wrappers."""
+    """Shared scaffold for TerraTorch backbone wrappers.
+
+    ``band_indices`` are the dataset channels the backbone reads, in its pretrained band order.
+    """
 
     backbone_name: str = ""
 
@@ -145,6 +148,7 @@ class _TerraTorchBench(BenchModel):
         self,
         bands: list[BandSpec],
         *,
+        band_indices: list[int],
         target_size: int | None = 224,
         backbone_kwargs: dict[str, Any] | None = None,
         pool: str = "mean",
@@ -153,6 +157,7 @@ class _TerraTorchBench(BenchModel):
         super().__init__(bands=bands, **kwargs)
         if pool not in VALID_MODES:
             raise ValueError(f"pool={pool!r} not in {VALID_MODES}")
+        self._band_indices = band_indices
         self.target_size = target_size
         self.pool = pool
         self.backbone = _build_backbone(self.backbone_name, **(backbone_kwargs or {}))
@@ -167,12 +172,17 @@ class _TerraTorchBench(BenchModel):
         for p in self._trainable_before_freeze:
             p.requires_grad_(True)
 
-    def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
-        return images
+    def _encode(self, x: torch.Tensor) -> torch.Tensor | list | tuple:
+        return self.backbone(x)
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        x = _maybe_resize(self._prepare_input(images), self.target_size)
-        return _reduce_to_vec(self.backbone(x), pool=self.pool)
+        if images.shape[1] != len(self.bands):
+            raise ValueError(
+                f"{type(self).__name__} received {images.shape[1]} channels for "
+                f"{len(self.bands)} bands."
+            )
+        x = _maybe_resize(images[:, self._band_indices], self.target_size)
+        return _reduce_to_vec(self._encode(x), pool=self.pool)
 
 
 class TerraTorchPrithviBench(_TerraTorchBench):
@@ -211,8 +221,8 @@ class TerraTorchPrithviBench(_TerraTorchBench):
         if len(selected) < len(PRITHVI_BANDS):
             backbone_kwargs["bands"] = [_PRITHVI_HLS_BANDS[name] for name in selected]
         self.backbone_name = backbone_name
-        # model_native normalizes dataset channels before band mapping.
-        # Unused channels keep mean 0 / std 1 until mapping drops them.
+        # model_native normalizes dataset channels before band selection.
+        # Unused channels keep mean 0 / std 1 until selection drops them.
         stats = PRITHVI_PRETRAIN_STATS["v1" if "eo_v1" in backbone_name else "v2"]
         mean = [0.0] * len(bands)
         std = [1.0] * len(bands)
@@ -222,21 +232,12 @@ class TerraTorchPrithviBench(_TerraTorchBench):
         self.pretrain_mean, self.pretrain_std = mean, std
         super().__init__(
             bands=bands,
+            band_indices=indices,
             target_size=target_size,
             backbone_kwargs=backbone_kwargs,
             **kwargs,
         )
         self.model_bands = selected
-        self._hls_bands = hls_bands
-
-    def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
-        mapped, _ = map_to_model_bands(
-            images,
-            self._hls_bands,
-            self.model_bands,
-            policy=BandMappingPolicy(preferred_sensors=("s2",)),
-        )
-        return mapped
 
 
 class TerraTorchClayBench(_TerraTorchBench):
@@ -278,8 +279,8 @@ class TerraTorchClayBench(_TerraTorchBench):
         # Reject incompatible bands before downloading the checkpoint.
         indices, model_bands = select_src_bands(bands, CLAY_BANDS, preferred_sensors=("s2",))
         self.backbone_name = backbone_name
-        # model_native normalizes dataset channels before band mapping.
-        # Unused channels keep mean 0 / std 1 until mapping drops them.
+        # model_native normalizes dataset channels before band selection.
+        # Unused channels keep mean 0 / std 1 until selection drops them.
         mean = [0.0] * len(bands)
         std = [1.0] * len(bands)
         for name, ds_idx in zip(model_bands, indices, strict=True):
@@ -294,6 +295,7 @@ class TerraTorchClayBench(_TerraTorchBench):
             backbone_kwargs[key] = checkpoint_path
         super().__init__(
             bands=bands,
+            band_indices=indices,
             target_size=target_size,
             backbone_kwargs=backbone_kwargs,
             **kwargs,
@@ -308,21 +310,8 @@ class TerraTorchClayBench(_TerraTorchBench):
             ),
         )
 
-    def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
-        mapped, _ = map_to_model_bands(
-            images,
-            self.bands,
-            self.model_bands,
-            policy=BandMappingPolicy(preferred_sensors=("s2",)),
-        )
-        return mapped
-
-    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        x = _maybe_resize(self._prepare_input(images), self.target_size)
-        return _reduce_to_vec(
-            self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd),
-            pool=self.pool,
-        )
+    def _encode(self, x: torch.Tensor) -> torch.Tensor:
+        return self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd)
 
 
 class TerraTorchTerraMindBench(_TerraTorchBench):
@@ -373,13 +362,13 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
         self.backbone_name = backbone_name
         super().__init__(
             bands=bands,
+            band_indices=indices,
             target_size=target_size,
             backbone_kwargs=backbone_kwargs,
             **kwargs,
         )
         self.modality = modality
         self.model_bands = selected
-        self._band_indices = indices
         if self.normalization is NormalizationStrategy.MODEL_NATIVE:
             self._normalizer = self._pretrain_normalizer()
 
@@ -415,12 +404,5 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
 
         return _f
 
-    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        if images.shape[1] != len(self.bands):
-            raise ValueError(
-                f"TerraMind: images has {images.shape[1]} channels but "
-                f"bands has {len(self.bands)} entries."
-            )
-        x = images[:, self._band_indices]
-        x = _maybe_resize(x, self.target_size)
-        return _reduce_to_vec(self.backbone({self.modality: x}), pool=self.pool)
+    def _encode(self, x: torch.Tensor) -> torch.Tensor | list | tuple:
+        return self.backbone({self.modality: x})
