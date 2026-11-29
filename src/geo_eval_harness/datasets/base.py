@@ -68,11 +68,6 @@ class BenchDataset(ABC):
     supports_partitions: bool = False
 
     @property
-    def num_channels(self) -> int:
-        """Total number of spectral bands."""
-        return len(self.bands)
-
-    @property
     def rgb_indices(self) -> list[int]:
         """Indices into :attr:`bands` for the RGB subset."""
         names = [b.name for b in self.bands]
