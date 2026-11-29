@@ -411,7 +411,7 @@ class TerraTorchClayBench(_TerraTorchBench):
         self._sar = sar
         if sar and self.normalization is NormalizationStrategy.MODEL_NATIVE:
             # Convert linear power to dB, then standardize with Clay's Sentinel-1 statistics.
-            to_db = _sar_to_db(self.bands, indices)
+            to_db = sar_db_converter(self.bands, indices)
             n = len(self.bands)
             mean_t = torch.tensor(self.pretrain_mean).view(1, n, 1, 1)
             std_t = torch.tensor(self.pretrain_std).view(1, n, 1, 1)
