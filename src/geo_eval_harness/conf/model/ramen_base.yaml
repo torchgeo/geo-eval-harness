@@ -28,6 +28,9 @@ dataset_overrides:
   lc100-l: {kwargs: {input_gsd: 30.0, target_gsd: 210.0}}
   forestnet: {kwargs: {input_gsd: 15.0, target_gsd: 160.0}}
   m-forestnet: {kwargs: {input_gsd: 15.0, target_gsd: 160.0}}
+  aid: {kwargs: {input_gsd: 1.0, target_gsd: 20.0}}
+  treesatai: {kwargs: {input_gsd: 0.2, target_gsd: 2.0}}
+  m-pv4ger: {kwargs: {input_gsd: 0.1, target_gsd: 1.0}}
   ucmerced: {kwargs: {input_gsd: 0.3048, target_gsd: 3.0}}
   loveda: {kwargs: {input_gsd: 0.3, target_gsd: 10.0}}
   hotosm_buildings: {kwargs: {input_gsd: 0.3, target_gsd: 3.0}}

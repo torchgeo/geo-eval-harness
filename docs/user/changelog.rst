@@ -10,6 +10,8 @@ Unreleased
 
 * timm models move the first sensor's red/green/blue triplet to the front when several sensors carry one, so the pretrained RGB weights see Planet RGB on ``dynamic_earthnet`` ``all`` and aerial RGB, instead of its near-infrared/green/blue order, on ``treesatai`` ``all``.
 
+* ``ramen_base`` adds AID, TreeSatAI, and m-pv4ger GSD overrides that keep their tiles within ``max_tokens``, and non-Sentinel-2 optical bands without a declared wavelength fall back to the Sentinel-2 wavelength of their canonical name.
+
 * The SSL4EO-S12 Sentinel-1 presets (DeCUR, SoftCon, and FG-MAE) set ``clip_sigma: 2.0``, so model normalization scales dB to ``[0, 1]`` over mean ± 2 std as in pretraining instead of applying torchgeo's z-score.
 
 * ``torchgeo/croma_base_s1`` and ``torchgeo/croma_large_s1`` run CROMA's Sentinel-1 radar encoder on VV and VH through a new ``modality: sar`` option of ``TorchGeoCromaBench``.
