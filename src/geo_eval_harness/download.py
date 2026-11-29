@@ -5,6 +5,7 @@ Targets:
 - ``geobench_v1``: JSON-metadata shards under ``<output>/classification_v1.0_wds/``.
 - ``geobench_v2``: datasets from ``aialliance/<name>`` under ``<output>/geobenchv2/``.
 - ``eurosat`` — torchgeo's EuroSAT downloader, into ``<output>/eurosat``.
+- ``eurosat-sar`` — Sentinel-1 imagery and the EuroSAT split lists, into ``<output>/eurosat-sar``.
 - ``resisc45`` — torchgeo's NWPU-RESISC45 downloader, into ``<output>/resisc45``.
 - ``aid`` — pinned ``isaaccorley/aid`` rehost, into ``<output>/aid``.
 - ``eurosat-l`` — pinned ``isaaccorley/eurosat-l``, into ``<output>/eurosat-l``.
@@ -50,6 +51,7 @@ import pandas as pd
 import rasterio
 from rasterio.windows import Window
 from torchgeo.datasets import LEVIRCD, OSCD, RESISC45, EuroSAT, EuroSATSpatial, LoveDA, UCMerced
+from torchgeo.datasets.utils import download_url
 
 from geo_eval_harness.datasets import open_cities
 from geo_eval_harness.datasets._v1_webdataset import download_sharded_root
@@ -122,6 +124,7 @@ TORCHGEO_DATASETS: tuple[str, ...] = (
 )
 DIRECT_DATASETS: tuple[str, ...] = (
     "aid",
+    "eurosat-sar",
     "infrabench-cls",
     "eurosat-l",
     "bigearthnet-l",
@@ -217,6 +220,25 @@ def download_eurosat(output_dir: Path) -> None:
         for split in ("train", "val", "test"):
             dataset_cls(root=str(target), split=split, download=True)
     logger.info("EuroSAT download complete.")
+
+
+def download_eurosat_sar(output_dir: Path) -> None:
+    """Download the EuroSAT-SAR archive and torchgeo's matching EuroSAT split lists."""
+    target = output_dir / "eurosat-sar"
+    checksums = load_checksums("eurosat_sar.sha256")
+    fetch_pinned(
+        "wangyi111/EuroSAT-SAR",
+        "0c8997d72b71af1ff162e33ab0bce265d9430083",
+        target,
+        checksums,
+        allow_patterns=list(checksums),
+    )
+    with zipfile.ZipFile(target / "EuroSAT-SAR.zip") as archive:
+        archive.extractall(target)
+    for split, filename in EuroSAT.split_filenames.items():
+        download_url(
+            EuroSAT.url + filename, target / "EuroSAT-SAR", sha256=EuroSAT.split_sha256s[split]
+        )
 
 
 def download_resisc45(output_dir: Path) -> None:

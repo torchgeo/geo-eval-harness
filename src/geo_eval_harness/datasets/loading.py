@@ -50,6 +50,7 @@ _REGISTRY_SPEC: dict[str, tuple[str, str, Literal["classification", "segmentatio
     "resisc45": ("resisc45", "RESISC45", "classification"),
     "ucmerced": ("ucmerced", "UCMerced", "classification"),
     # other classification
+    "eurosat-sar": ("eurosat_sar", "EuroSATSAR", "classification"),
     "aid": ("aid", "AID", "classification"),
     "infrabench-cls": ("infrabench_cls", "InfraBenchCLS", "classification"),
     "eurosat-l": ("landsatbench", "EuroSATL", "classification"),
@@ -135,6 +136,7 @@ def download_command(name: str) -> str:
         return f"geo-eval-harness download geobench_v1 --datasets {name}"
     if name in {
         "eurosat",
+        "eurosat-sar",
         "resisc45",
         "ucmerced",
         "aid",

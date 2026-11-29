@@ -1,0 +1,88 @@
+"""EuroSAT land-use classification from paired Sentinel-1 patches."""
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import ClassVar
+
+import rasterio
+import torch
+from torch.utils.data import Dataset
+from torchgeo.datasets import EuroSAT as TGEuroSAT
+from torchgeo.datasets.utils import Sample
+
+from .base import BandSpec, BenchDataset
+from .eurosat import EuroSAT
+
+
+class _EuroSATSARSplit(Dataset):
+    """Read the selected polarizations from the GeoTIFFs assigned to one split."""
+
+    def __init__(
+        self, samples: list[tuple[Path, int]], indices: list[int], transform: Callable | None
+    ) -> None:
+        self.samples = samples
+        self.indices = indices
+        self.transform = transform
+
+    def __len__(self) -> int:
+        return len(self.samples)
+
+    def __getitem__(self, index: int) -> Sample:
+        path, label = self.samples[index]
+        with rasterio.open(path) as src:
+            image = torch.from_numpy(src.read(self.indices, out_dtype="float32"))
+        sample = {"image": image, "label": torch.tensor(label)}
+        return self.transform(sample) if self.transform is not None else sample
+
+
+class EuroSATSAR(BenchDataset):
+    """Sentinel-1 VV/VH backscatter in dB for the 27,000 EuroSAT scenes.
+
+    Scene IDs, class indices and train/val/test assignments match :class:`EuroSAT`.
+    """
+
+    name = "eurosat-sar"
+    task = "classification"
+    class_names = EuroSAT.class_names
+    num_classes = len(class_names)
+    split_sizes = EuroSAT.split_sizes
+    rgb_bands: ClassVar[list[str]] = ["vv", "vh"]
+
+    # Native-resolution pixels from the EuroSAT training split.
+    # fmt: off
+    bands: ClassVar[list[BandSpec]] = [
+        BandSpec("s1", "vv", "VV", mean=-11.6803, std=6.1345, min=-57.8512, max=40.1689, unit="db"),
+        BandSpec("s1", "vh", "VH", mean=-18.5612, std=6.3046, min=-96.4256, max=27.5352, unit="db"),
+    ]
+    # fmt: on
+
+    @classmethod
+    def data_root(cls) -> Path:
+        """Return the extracted directory containing the class folders and split lists."""
+        return Path("data/eurosat-sar/EuroSAT-SAR")
+
+    def get_dataset(
+        self,
+        split: str,
+        *,
+        partition: str = "default",
+        bands: tuple[str, ...] | None = None,
+        transform: Callable[[Sample], Sample] | None = None,
+    ) -> Dataset:
+        """Load the named EuroSAT split with bands in the requested order."""
+        if partition != "default":
+            raise ValueError(f"{self.name} supports only the default partition")
+        if split not in TGEuroSAT.split_filenames:
+            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        indices = [self.bands.index(spec) + 1 for spec in self.select_band_specs(bands)]
+        root = self.data_root()
+        samples = []
+        for filename in (root / TGEuroSAT.split_filenames[split]).read_text().splitlines():
+            class_name = filename.split("_", 1)[0]
+            path = root / class_name / Path(filename).with_suffix(".tif")
+            if not path.is_file():
+                raise FileNotFoundError(
+                    f"Missing {path}. Run `geo-eval-harness download eurosat-sar`."
+                )
+            samples.append((path, self.class_names.index(class_name)))
+        return _EuroSATSARSplit(samples, indices, transform)

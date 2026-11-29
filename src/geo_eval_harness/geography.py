@@ -547,6 +547,8 @@ def _extract_files(name: str, workers: int) -> dict | GeoRecord:
         or sorted(directory.glob("data/flood_events/HandLabeled/LabelHand/*.tif"))
         or sorted(directory.glob("post-event/*.tif"))
     )
+    if name == "eurosat-sar":
+        geotiffs = sorted(directory.glob("*/*.tif"))
 
     if tortillas:
         data = _extract_v2(tortillas)
