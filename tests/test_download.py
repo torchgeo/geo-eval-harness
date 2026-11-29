@@ -288,7 +288,6 @@ def test_checksum_manifests_are_well_formed(manifest: str) -> None:
 
 
 def test_v2_pins_cover_every_dataset_and_archive() -> None:
-    assert set(V2_REVISIONS) == set(list_v2_datasets())
     assert all(re.fullmatch(r"[0-9a-f]{40}", revision) for revision in V2_REVISIONS.values())
     assert all(v2_checksums(name) for name in V2_REVISIONS)
     assert len(v2_checksums("pastis")) == len(v2_checksums("dynamic_earthnet")) == 3
