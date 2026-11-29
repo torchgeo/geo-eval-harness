@@ -41,6 +41,7 @@ EXPECTED_SIZES: dict[str, dict[str, int]] = {
     "spacenet7": {"train": 3500, "val": 652, "test": 1152},
     "eurosat": {"train": 16200, "val": 5400, "test": 5400},
     "eurosat-sar": {"train": 16200, "val": 5400, "test": 5400},
+    "eurosat-sar-spatial": {"train": 16200, "val": 5400, "test": 5400},
     "resisc45": {"train": 18900, "val": 6300, "test": 6300},
     "ucmerced": {"train": 1260, "val": 420, "test": 420},
     "eurosat-spatial": {"train": 16200, "val": 5400, "test": 5400},

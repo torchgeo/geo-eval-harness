@@ -51,6 +51,7 @@ _REGISTRY_SPEC: dict[str, tuple[str, str, Literal["classification", "segmentatio
     "ucmerced": ("ucmerced", "UCMerced", "classification"),
     # other classification
     "eurosat-sar": ("eurosat_sar", "EuroSATSAR", "classification"),
+    "eurosat-sar-spatial": ("eurosat_sar", "EuroSATSARSpatial", "classification"),
     "aid": ("aid", "AID", "classification"),
     "infrabench-cls": ("infrabench_cls", "InfraBenchCLS", "classification"),
     "eurosat-l": ("landsatbench", "EuroSATL", "classification"),
@@ -120,10 +121,8 @@ def download_name(name: str) -> str:
     """Return the dataset name whose download provides *name*."""
     if name == "bright-post-sar-rgb":
         return "bright-post-sar"
-    if name == "eurosat-spatial":
-        return "eurosat"
-    if name == "eurosat-l-spatial":
-        return "eurosat-l"
+    if name in {"eurosat-spatial", "eurosat-l-spatial", "eurosat-sar-spatial"}:
+        return name.removesuffix("-spatial")
     if name.startswith("planteur_loio_") and name in _REGISTRY_SPEC:
         return "planteur"
     return name

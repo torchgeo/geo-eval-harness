@@ -83,6 +83,7 @@ NO_GEO: dict[str, str] = {
 GEO_ALIAS: dict[str, str] = {
     "bright-post-sar-rgb": "bright-post-sar",
     "eurosat-l-spatial": "eurosat-l",
+    "eurosat-sar-spatial": "eurosat-sar",
     "eurosat-spatial": "m-eurosat",
     "eurosat": "m-eurosat",
     "sen1floods11-s2": "sen1floods11-s1",

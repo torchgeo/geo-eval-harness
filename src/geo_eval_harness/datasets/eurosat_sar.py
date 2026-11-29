@@ -8,6 +8,7 @@ import rasterio
 import torch
 from torch.utils.data import Dataset
 from torchgeo.datasets import EuroSAT as TGEuroSAT
+from torchgeo.datasets import EuroSATSpatial as TGEuroSATSpatial
 from torchgeo.datasets.utils import Sample
 
 from .base import BandSpec, BenchDataset
@@ -46,6 +47,7 @@ class EuroSATSAR(BenchDataset):
     class_names = EuroSAT.class_names
     num_classes = len(class_names)
     split_sizes = EuroSAT.split_sizes
+    _split_filenames: ClassVar[dict[str, str]] = TGEuroSAT.split_filenames
     rgb_bands: ClassVar[list[str]] = ["vv", "vh"]
 
     # Native-resolution pixels from the EuroSAT training split.
@@ -72,12 +74,12 @@ class EuroSATSAR(BenchDataset):
         """Load the named EuroSAT split with bands in the requested order."""
         if partition != "default":
             raise ValueError(f"{self.name} supports only the default partition")
-        if split not in TGEuroSAT.split_filenames:
+        if split not in self._split_filenames:
             raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
         indices = [self.bands.index(spec) + 1 for spec in self.select_band_specs(bands)]
         root = self.data_root()
         samples = []
-        for filename in (root / TGEuroSAT.split_filenames[split]).read_text().splitlines():
+        for filename in (root / self._split_filenames[split]).read_text().splitlines():
             class_name = filename.split("_", 1)[0]
             path = root / class_name / Path(filename).with_suffix(".tif")
             if not path.is_file():
@@ -86,3 +88,18 @@ class EuroSATSAR(BenchDataset):
                 )
             samples.append((path, self.class_names.index(class_name)))
         return _EuroSATSARSplit(samples, indices, transform)
+
+
+class EuroSATSARSpatial(EuroSATSAR):
+    """EuroSAT-SAR with the longitude-based splits of :class:`EuroSATSpatial`."""
+
+    name = "eurosat-sar-spatial"
+    _split_filenames = TGEuroSATSpatial.split_filenames
+
+    # Native-resolution pixels from the EuroSAT spatial training split.
+    # fmt: off
+    bands: ClassVar[list[BandSpec]] = [
+        BandSpec("s1", "vv", "VV", mean=-11.2370, std=5.5638, min=-60.7952, max=38.9968, unit="db"),
+        BandSpec("s1", "vh", "VH", mean=-18.0468, std=5.6349, min=-89.9167, max=29.7189, unit="db"),
+    ]
+    # fmt: on

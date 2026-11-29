@@ -235,10 +235,13 @@ def download_eurosat_sar(output_dir: Path) -> None:
     )
     with zipfile.ZipFile(target / "EuroSAT-SAR.zip") as archive:
         archive.extractall(target)
-    for split, filename in EuroSAT.split_filenames.items():
-        download_url(
-            EuroSAT.url + filename, target / "EuroSAT-SAR", sha256=EuroSAT.split_sha256s[split]
-        )
+    for dataset_cls in (EuroSAT, EuroSATSpatial):
+        for split, filename in dataset_cls.split_filenames.items():
+            download_url(
+                dataset_cls.url + filename,
+                target / "EuroSAT-SAR",
+                sha256=dataset_cls.split_sha256s[split],
+            )
 
 
 def download_resisc45(output_dir: Path) -> None:

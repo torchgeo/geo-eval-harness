@@ -455,6 +455,7 @@ def test_download_datasets_deduplicates_names(tmp_path: Path, name: str) -> None
     ("names", "downloader"),
     [
         (["eurosat-spatial", "eurosat"], "eurosat"),
+        (["eurosat-sar-spatial", "eurosat-sar"], "eurosat_sar"),
         (["bright-post-sar-rgb"], "bright_post_sar"),
         (["planteur_loio_mayotte", "planteur_loio_guyane"], "planteur"),
     ],

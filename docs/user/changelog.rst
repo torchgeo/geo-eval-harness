@@ -4,7 +4,7 @@ Changelog
 Unreleased
 ----------
 
-* ``eurosat-sar`` adds Sentinel-1 VV/VH land-use classification on the standard EuroSAT splits.
+* ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
 
 * ``clip/remoteclip_rn50`` defaults to ``pool: mean`` (2048-d averaged features) instead of the 1024-d attention-pooled projection.
 

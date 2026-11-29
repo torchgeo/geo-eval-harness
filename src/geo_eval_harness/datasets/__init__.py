@@ -48,6 +48,7 @@ __all__ = [
     "EuroSATL",
     "EuroSATLSpatial",
     "EuroSATSAR",
+    "EuroSATSARSpatial",
     "EuroSATSpatial",
     "FieldsOfTheWorld",
     "Forestnet",
