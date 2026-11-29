@@ -378,34 +378,21 @@ def evaluate_logistic(
     calibration_n_bins = calibration_cfg.n_bins_linear
     temp_scale = calibration_cfg.temp_scale
     multi_label = y_train.ndim == 2
-    x_train_tensor = torch.from_numpy(x_train)
+    label_tag = "LogReg-ML" if multi_label else "LogReg"
+    label_dtype = torch.float32 if multi_label else torch.long
+    train = FeatureSplit(torch.from_numpy(x_train), torch.from_numpy(y_train).to(label_dtype))
 
-    if multi_label:
-        y_train_tensor = torch.from_numpy(y_train).float()
-        label_tag = "LogReg-ML"
-    else:
-        y_train_tensor = torch.from_numpy(y_train).long()
-        label_tag = "LogReg"
+    best_c = select_logistic_c(train, splits.val, c_values, cfg)
 
-    best_c = select_logistic_c(
-        FeatureSplit(x_train_tensor, y_train_tensor), splits.val, c_values, cfg
-    )
-
+    final = train
     if merge_val:
-        x_final_np = np.concatenate([x_train, x_val], axis=0)
-        y_final_np = np.concatenate([y_train, y_val], axis=0)
-        x_final = torch.from_numpy(x_final_np)
-        y_final = (
-            torch.from_numpy(y_final_np).float()
-            if multi_label
-            else torch.from_numpy(y_final_np).long()
+        final = FeatureSplit(
+            torch.from_numpy(np.concatenate([x_train, x_val], axis=0)),
+            torch.from_numpy(np.concatenate([y_train, y_val], axis=0)).to(label_dtype),
         )
-    else:
-        x_final = x_train_tensor
-        y_final = y_train_tensor
 
     final_model, metric, lo, hi, calibration = fit_and_score_logistic(
-        FeatureSplit(x_final, y_final), splits.test, best_c, cfg
+        final, splits.test, best_c, cfg
     )
 
     calibration_ts: dict[str, float | None] = {
@@ -433,7 +420,7 @@ def evaluate_logistic(
             lo,
             hi,
             best_c,
-            len(x_final),
+            len(final.features),
             len(splits.test.features),
         )
         logger.info(
