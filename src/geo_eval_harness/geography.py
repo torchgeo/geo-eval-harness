@@ -83,6 +83,7 @@ NO_GEO: dict[str, str] = {
 GEO_ALIAS: dict[str, str] = {
     "bright-post-sar-rgb": "bright-post-sar",
     "eurosat-l-spatial": "eurosat-l",
+    "eurosat-sar-spatial": "eurosat-sar",
     "eurosat-spatial": "m-eurosat",
     "eurosat": "m-eurosat",
     "sen1floods11-s2": "sen1floods11-s1",
@@ -547,6 +548,8 @@ def _extract_files(name: str, workers: int) -> dict | GeoRecord:
         or sorted(directory.glob("data/flood_events/HandLabeled/LabelHand/*.tif"))
         or sorted(directory.glob("post-event/*.tif"))
     )
+    if name == "eurosat-sar":
+        geotiffs = sorted(directory.glob("*/*.tif"))
 
     if tortillas:
         data = _extract_v2(tortillas)

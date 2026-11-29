@@ -29,6 +29,9 @@ variables like ``GEOBENCH_ROOT``; if you keep data elsewhere, symlink
    * - ``eurosat``
      - ``data/eurosat/``
      - torchgeo's ``EuroSAT`` and ``EuroSATSpatial`` downloaders
+   * - ``eurosat-sar``, ``eurosat-sar-spatial``
+     - ``data/eurosat-sar/``
+     - Hugging Face ``wangyi111/EuroSAT-SAR`` and torchgeo's EuroSAT split lists
    * - ``resisc45``
      - ``data/resisc45/``
      - torchgeo's ``RESISC45`` downloader
@@ -92,6 +95,7 @@ The :doc:`/api/cli` accepts one or more dataset names. Collection aliases are av
    $ geo-eval-harness download geobench_v2                              # default V2 set
    $ geo-eval-harness download geobench_v2 --datasets benv2,burn_scars  # V2 subset
    $ geo-eval-harness download eurosat                                  # torchgeo EuroSAT
+   $ geo-eval-harness download eurosat-sar                              # Sentinel-1 imagery and both splits
    $ geo-eval-harness download resisc45                                 # torchgeo RESISC45
    $ geo-eval-harness download aid                                      # isaaccorley/aid rehost
    $ geo-eval-harness download infrabench-cls
@@ -268,6 +272,8 @@ CLI name                Class
 ======================= ============================================================================
 ``eurosat``             :class:`~geo_eval_harness.datasets.EuroSAT`  (torchgeo wrapper, random split)
 ``eurosat-spatial``     :class:`~geo_eval_harness.datasets.EuroSATSpatial`  (longitude-based split)
+``eurosat-sar``         :class:`~geo_eval_harness.datasets.EuroSATSAR`  (10-class land use, Sentinel-1)
+``eurosat-sar-spatial`` :class:`~geo_eval_harness.datasets.EuroSATSARSpatial`  (longitude-based split, Sentinel-1)
 ``resisc45``            :class:`~geo_eval_harness.datasets.RESISC45`  (45-class aerial scenes, RGB)
 ``aid``                 :class:`~geo_eval_harness.datasets.AID`  (30-class aerial scenes, RGB)
 ``infrabench-cls``       :class:`~geo_eval_harness.datasets.InfraBenchCLS` (13 infrastructure classes, S2 + S1)
@@ -289,6 +295,8 @@ CLI name                Class
 ``planteur``            :class:`~geo_eval_harness.datasets.PLANTEUR`  (crop-type segmentation, S2 + S1, 12 months)
 ``planteur_loio_*``     ``PLANTEURLOIOGuadeloupe`` … ``PLANTEURLOIOMayotte``  (leave-one-island-out folds)
 ======================= ============================================================================
+
+``eurosat-sar`` pairs each of the 27,000 EuroSAT scenes with a 64 × 64 Sentinel-1 patch. Its scene assignments match ``eurosat``. The ``eurosat-sar-spatial`` variant uses the same patches and follows the longitude-based assignments of ``eurosat-spatial``. Each has 16,200 training, 5,400 validation, and 5,400 test scenes. Both return float32 backscatter in dB, ordered VV then VH, and use their own training scenes for normalization. See the `EuroSAT-SAR dataset card <https://huggingface.co/datasets/wangyi111/EuroSAT-SAR>`_.
 
 ``resisc45`` is 31,500 RGB scenes at 256x256 across 45 classes, on torchgeo's
 published 60/20/20 split.  It is the most-divergent benchmark in the GFM

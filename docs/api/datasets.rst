@@ -113,6 +113,8 @@ torchgeo wrappers
 Other datasets
 --------------
 
+.. autoclass:: EuroSATSAR
+.. autoclass:: EuroSATSARSpatial
 .. autoclass:: InfraBenchCLS
 .. autoclass:: EuroSATL
    :no-show-inheritance:

@@ -33,6 +33,7 @@ The fixed methodology and coverage rules are:
 
 * Classification mean and CLS poolings occupy separate model rows. The recorded ``pool`` determines pooling; missing values fall back to the ``_cls`` preset suffix, then patch mean. CLS rows have a distinct identity even when their source model name is shared with mean rows, and each pooling must independently satisfy coverage and normalization requirements. Segmentation probes read feature maps and carry no pooling.
 * On RGB-only datasets, an explicit ``bands=rgb`` request takes priority over an otherwise matching ``bands=all`` request. Matching includes pooling, normalization, seed, resolution, and the other result identity fields; scores never decide this choice. Both requests remain in the result files.
+* Both EuroSAT-SAR splits use VV and VH for the default ``rgb`` selector. Matching ``vv,vh``, ``all``, and ``rgb`` results share one entry in the Multispectral view, in that order of preference.
 * A model is ranked only with a complete row across the eligible datasets in
   its ``(task, probe, bands)`` view.
 * ``m-pv4ger`` and ``m-brick-kiln`` are excluded from all ranking views.

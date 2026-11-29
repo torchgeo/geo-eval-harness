@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
+
 * ``clip/remoteclip_rn50`` defaults to ``pool: mean`` (2048-d averaged features) instead of the 1024-d attention-pooled projection.
 
 * The base installation includes ``torchid>=0.7.0`` for intrinsic-dimension estimates, and the ``id`` extra is removed. Enable them with ``intrinsic_dim.enabled: true``.
