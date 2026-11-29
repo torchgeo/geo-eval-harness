@@ -39,7 +39,7 @@ def test_bad_labels_and_missing_files_fail(tmp_path: Path, monkeypatch: pytest.M
     with pytest.raises(ValueError, match="labels outside"):
         dataset[0]
     mask_path.unlink()
-    with pytest.raises(FileNotFoundError, match="geo-eval-harness download bright-post-sar"):
+    with pytest.raises(FileNotFoundError, match="train files missing"):
         BRIGHTPostSAR().get_dataset("train")
 
 

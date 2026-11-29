@@ -250,9 +250,6 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         indices = self.band_indices(bands)
         path = self.data_root() / f"{split}.parquet"
         if not path.is_file():
-            raise FileNotFoundError(
-                f"HOTOSM buildings split not found: {path}. "
-                "Run `geo-eval-harness download hotosm_buildings` first."
-            )
+            raise FileNotFoundError(f"HOTOSM buildings split not found: {path}")
         rows = train_subset_rows(path) if split == "train" and partition == "default" else None
         return type(self)(path, select_bands(indices, len(self.bands), transform), rows=rows)

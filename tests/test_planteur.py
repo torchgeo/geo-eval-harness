@@ -138,9 +138,9 @@ def test_pickled_split_reopens_its_arrays(converted: Path) -> None:
     torch.testing.assert_close(restored[0]["image"], expected)
 
 
-def test_missing_split_points_to_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_split_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(FileNotFoundError, match="geo-eval-harness download planteur"):
+    with pytest.raises(FileNotFoundError, match="PLANTEUR split not found"):
         PLANTEUR().get_dataset("train")
 
 

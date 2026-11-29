@@ -79,7 +79,7 @@ class OpenEarthMapSAR(BenchDataset):
             if missing:
                 raise FileNotFoundError(
                     f"OpenEarthMap-SAR: {directory} missing {len(missing)} TIFFs "
-                    f"(e.g. {min(missing)}). Run: geo-eval-harness download openearthmap-sar"
+                    f"(e.g. {min(missing)})"
                 )
             if extra:
                 raise ValueError(f"OpenEarthMap-SAR: unexpected TIFF in {directory}: {min(extra)}")

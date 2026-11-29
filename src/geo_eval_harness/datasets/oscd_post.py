@@ -171,9 +171,7 @@ class OSCDPost(BenchDataset):
             paths = [cls.label_path(root, city)]
             paths += [cls.image_dir(root, city) / f"{b.source_name}.tif" for b in cls.bands]
             if missing := [path for path in paths if not path.is_file()]:
-                raise FileNotFoundError(
-                    f"OSCD: missing {missing[0]}. Run: geo-eval-harness download oscd-post"
-                )
+                raise FileNotFoundError(f"OSCD: missing {missing[0]}")
             height, width = read_window(paths[0]).shape
             size = cls.tile_size
             tiles += [

@@ -68,8 +68,7 @@ class BRIGHTPostSAR(BenchDataset):
         missing = [path for pair in pairs for path in pair if not path.is_file()]
         if missing:
             raise FileNotFoundError(
-                f"BRIGHT: {len(missing)} {split} files missing (e.g. {missing[0]}). "
-                "Run: geo-eval-harness download bright-post-sar"
+                f"BRIGHT: {len(missing)} {split} files missing (e.g. {missing[0]})"
             )
         return pairs
 

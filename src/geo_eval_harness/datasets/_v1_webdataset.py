@@ -98,10 +98,7 @@ class GeoBenchv1Sharded(Dataset):
         super().__init__()
         self.dataset_dir = Path(root) / dataset_name
         if not self.dataset_dir.exists():
-            raise FileNotFoundError(
-                f"Sharded dataset dir not found: {self.dataset_dir}. "
-                f"Run `geo-eval-harness download geobench_v1 --datasets {dataset_name}`."
-            )
+            raise FileNotFoundError(f"Sharded dataset dir not found: {self.dataset_dir}")
 
         self.sample_ids: list[str] = read_split_ids(self.dataset_dir, partition, split)
         self.transform = transform

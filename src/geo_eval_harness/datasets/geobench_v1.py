@@ -47,10 +47,7 @@ class GeoBenchv1(Dataset):
 
         self.dataset_dir = Path(root) / dataset_name
         if not self.dataset_dir.exists():
-            raise FileNotFoundError(
-                f"Dataset directory not found: {self.dataset_dir}. "
-                "Run `geo-eval-harness download geobench_v1`."
-            )
+            raise FileNotFoundError(f"Dataset directory not found: {self.dataset_dir}")
 
         self.sample_ids = read_split_ids(self.dataset_dir, partition, split)
 
@@ -129,10 +126,7 @@ class _V1Dataset(BenchDataset):
                 transform=transform,
             )
         if not hdf5_dir.exists():
-            raise FileNotFoundError(
-                f"GeoBench V1 dataset '{self.name}' is not downloaded. "
-                f"Run `geo-eval-harness download {self.name}` first."
-            )
+            raise FileNotFoundError(f"GeoBench V1 dataset '{self.name}' is not downloaded")
         return GeoBenchv1(
             root=self.data_root(),
             dataset_name=self.name,

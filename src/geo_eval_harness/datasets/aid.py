@@ -82,9 +82,7 @@ class AID(BenchDataset):
         root = self.data_root()
         split_file = root / f"aid-{split}.txt"
         if not split_file.is_file():
-            raise FileNotFoundError(
-                f"AID split file not found: {split_file}. Run `geo-eval-harness download aid` first."
-            )
+            raise FileNotFoundError(f"AID split file not found: {split_file}")
         valid_names = set(split_file.read_text().split())
 
         def is_valid_file(path: str | PathLike[str]) -> bool:

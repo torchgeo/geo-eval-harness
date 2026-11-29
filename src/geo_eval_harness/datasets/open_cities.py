@@ -182,10 +182,7 @@ class _OpenCitiesSplit(Dataset):
         for scene in np.unique(self.scenes):
             for path in (root / f"{scene}.tif", root / f"{scene}_mask.tif"):
                 if not path.is_file():
-                    raise FileNotFoundError(
-                        f"Open Cities file not found: {path}. "
-                        "Run `geo-eval-harness download open_cities` first."
-                    )
+                    raise FileNotFoundError(f"Open Cities file not found: {path}")
 
     def __len__(self) -> int:
         return len(self.scenes)

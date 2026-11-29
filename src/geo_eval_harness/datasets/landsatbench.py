@@ -112,10 +112,7 @@ class _LandsatBenchDataset(BenchDataset):
         root = self.data_root()
         index_path = root / "index.parquet"
         if not index_path.is_file():
-            raise FileNotFoundError(
-                f"{self.name} not found under {root}. "
-                f"Run `geo-eval-harness download {self.data_dir}` first."
-            )
+            raise FileNotFoundError(f"{self.name} not found under {root}")
         df = pd.read_parquet(index_path, columns=["path", self.split_column, "label"])
         split_df = df[df[self.split_column] == split]
         paths = [root / rel for rel in split_df["path"]]

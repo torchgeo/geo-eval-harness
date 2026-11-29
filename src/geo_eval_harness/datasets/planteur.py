@@ -261,9 +261,7 @@ class PLANTEUR(BenchDataset, Dataset):
             )
         path = self.data_root() / f"{split}_mask.npy"
         if not path.is_file():
-            raise FileNotFoundError(
-                f"PLANTEUR split not found: {path}. Run `geo-eval-harness download planteur` first."
-            )
+            raise FileNotFoundError(f"PLANTEUR split not found: {path}")
         indices = self.band_indices(bands)
         months = [int(i * NUM_MONTHS / steps) for i in range(steps)]
         return type(self)(

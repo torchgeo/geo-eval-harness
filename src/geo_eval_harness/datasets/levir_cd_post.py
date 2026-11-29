@@ -101,8 +101,7 @@ class LEVIRCDPost(BenchDataset):
             actual = {path.name for path in (root / kind).glob(f"{split}_*.png")}
             if actual != set(names):
                 raise FileNotFoundError(
-                    f"LEVIR-CD: {root / kind} does not hold exactly {split}_1..{len(names)}.png. "
-                    "Run: geo-eval-harness download levir-cd-post"
+                    f"LEVIR-CD: {root / kind} does not hold exactly {split}_1..{len(names)}.png"
                 )
         return [(root / "B" / name, root / "label" / name) for name in names]
 

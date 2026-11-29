@@ -98,8 +98,7 @@ class LoveDA(BenchDataset):
         dataset.files = [pair for pair in dataset.files if _member(pair["image"]) in members]
         if len(dataset.files) != len(members):
             raise FileNotFoundError(
-                f"LoveDA: {len(members) - len(dataset.files)} {split} tiles are missing under "
-                f"{root}. Run: geo-eval-harness download loveda"
+                f"LoveDA: {len(members) - len(dataset.files)} {split} tiles are missing under {root}"
             )
         return dataset
 

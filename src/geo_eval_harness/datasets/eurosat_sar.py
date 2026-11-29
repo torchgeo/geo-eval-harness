@@ -78,9 +78,7 @@ class EuroSATSAR(BenchDataset):
             class_name = filename.split("_", 1)[0]
             path = root / class_name / Path(filename).with_suffix(".tif")
             if not path.is_file():
-                raise FileNotFoundError(
-                    f"Missing {path}. Run `geo-eval-harness download eurosat-sar`."
-                )
+                raise FileNotFoundError(f"Missing {path}")
             samples.append((path, self.class_names.index(class_name)))
         return _EuroSATSARSplit(samples, band_indices, transform)
 

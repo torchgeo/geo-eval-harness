@@ -118,10 +118,7 @@ class InfraBenchCLS(BenchDataset):
         split_file = root / SPLIT_FILE
         cells = sorted(p for p in root.glob(CELL_GLOB) if p.is_dir())
         if not split_file.is_file() or not cells:
-            raise FileNotFoundError(
-                f"Infra-Bench CLS not found under {root}. "
-                "Run `geo-eval-harness download infrabench-cls` first."
-            )
+            raise FileNotFoundError(f"Infra-Bench CLS not found under {root}")
         table = pd.read_parquet(split_file, columns=["asset_id", "split"])
         assigned = dict(zip(table["asset_id"].astype(str), table["split"], strict=True))
 
