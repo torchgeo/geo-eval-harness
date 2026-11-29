@@ -28,7 +28,7 @@ from geo_eval_harness.hub import fetch_pinned_file
 
 from ._band_mapping import canonical_band_name
 from ._input_units import InputUnit, detect_input_unit
-from ._normalization import NormalizationStrategy, build_normalizer
+from ._normalization import NormalizationStrategy
 from ._pooling import pool_tokens
 from .interface import BenchModel
 from .torchgeo_models import _auto_resize
@@ -395,7 +395,9 @@ class SmartiesBench(BenchModel):
             instead of 224. The released position embedding is that same analytic table at 224,
             so it is recomputed, not interpolated; all learned weights load unchanged. The model
             then accepts only ``img_size`` inputs. ``None`` keeps the 224 behaviour.
-        **kwargs: Forwarded to :class:`BenchModel` (e.g. ``normalization``).
+        normalization: Input-normalization strategy; ``model_native`` selects the ``model``
+            normalization described above.
+        **kwargs: Forwarded to :class:`BenchModel`.
     """
 
     #: Width, depth, heads.
@@ -403,7 +405,6 @@ class SmartiesBench(BenchModel):
         "base": (768, 12, 12),
         "large": (1024, 24, 16),
     }
-    handles_own_normalization = True
     num_prefix_tokens: int = 1
 
     def __init__(  # noqa: PLR0913 - public YAML options
@@ -415,6 +416,7 @@ class SmartiesBench(BenchModel):
         pool: str = "cls",
         s2_level: Literal["l2a", "l1c"] = "l2a",
         img_size: int | None = None,
+        normalization: NormalizationStrategy | str = NormalizationStrategy.BANDSPEC_ZSCORE,
         **kwargs: Any,
     ) -> None:
         if img_size is not None:
@@ -423,15 +425,14 @@ class SmartiesBench(BenchModel):
             raise ValueError(f"Unknown SMARTIES variant {variant!r}; choose base or large.")
         if s2_level not in ("l2a", "l1c"):
             raise ValueError(f"Unknown Sentinel-2 level {s2_level!r}; choose l2a or l1c.")
-        super().__init__(bands=bands, **kwargs)
+        self.handles_own_normalization = normalization == NormalizationStrategy.MODEL_NATIVE
+        super().__init__(bands=bands, normalization=normalization, **kwargs)
         self.variant = variant
         self.pool = pool
         self.s2_level = s2_level
         self.plan = resolve_projection_plan(self.bands)
-        if self.normalization is NormalizationStrategy.MODEL_NATIVE:
+        if self.handles_own_normalization:
             self._normalizer = build_smarties_normalizer(self.bands, self.plan, s2_level)
-        else:
-            self._normalizer = build_normalizer(self.normalization, bands=self.bands)
 
         width, depth, heads = self._VARIANTS[variant]
         self.embed_dim = width
