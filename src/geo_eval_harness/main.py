@@ -990,9 +990,9 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     cal_n_bins_linear = cfg.classification.calibration.n_bins_linear
 
     if not plan.skip_knn:
-        assert plan.knn_device is not None
+        knn_device = cfg.classification.knn_device or cfg.runtime.device
         knn_score, knn_lo, knn_hi, knn_cal, knn_n_bins = evaluate_knn(
-            splits.train, splits.test, cfg, device=plan.knn_device, n_neighbors=knn_k
+            splits.train, splits.test, cfg, device=knn_device, n_neighbors=knn_k
         )
         row = EvaluationResult(
             **common_meta,
@@ -1179,7 +1179,6 @@ def run_dataset(
     completed: ResumeState,
     *,
     strict: bool = False,
-    device: torch.device | None = None,
 ) -> Iterator[tuple[OutputKind, list[dict]]]:
     """Load and evaluate one dataset unless resume marks it complete."""
     ds_cls = get_bench_dataset_class(ds_name)
@@ -1194,13 +1193,6 @@ def run_dataset(
         return
 
     torch.manual_seed(cfg.runtime.seed)
-    if device is not None:
-        cfg = cfg.model_copy(
-            update={"runtime": cfg.runtime.model_copy(update={"device": str(device)})}
-        )
-    if ds_cls.task != "segmentation" and not plan.skip_knn:
-        knn_device = cfg.classification.knn_device
-        plan = replace(plan, knn_device=cfg.runtime.device if knn_device is None else knn_device)
     train_dataset, train_loader, val_loader, test_loader = get_datasets(
         dataset_name=ds_name,
         partition_name=cfg.input.partition,
@@ -1253,11 +1245,8 @@ def load_completed_outputs(cfg: RunConfig, output_paths: Mapping[OutputKind, str
 
 def main(cfg: RunConfig, *, strict: bool = False) -> None:
     """Run the benchmark pipeline for all configured datasets and models."""
-    device = resolve_device(cfg.runtime.device)
-    if cfg.runtime.device == "auto":
-        cfg = cfg.model_copy(
-            update={"runtime": cfg.runtime.model_copy(update={"device": str(device)})}
-        )
+    device = str(resolve_device(cfg.runtime.device))
+    cfg = cfg.model_copy(update={"runtime": cfg.runtime.model_copy(update={"device": device})})
     torch.set_float32_matmul_precision(cfg.runtime.matmul_precision)
     dataset_names = list_datasets() if cfg.datasets == ["all"] else cfg.datasets
 
@@ -1271,7 +1260,7 @@ def main(cfg: RunConfig, *, strict: bool = False) -> None:
 
     completed = load_completed_outputs(cfg, output_paths)
     for ds_name in tqdm(dataset_names, desc="Datasets"):
-        for kind, rows in run_dataset(cfg, ds_name, completed, strict=strict, device=device):
+        for kind, rows in run_dataset(cfg, ds_name, completed, strict=strict):
             append_rows_atomic(output_paths[kind], rows)
 
     logger.info("Benchmark complete. Results appended to %s", ", ".join(distinct_paths))

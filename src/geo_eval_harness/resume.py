@@ -276,7 +276,6 @@ class DatasetRunPlan:
     id_missing_metrics: frozenset[str] = frozenset()
     few_shot_episodes: frozenset[tuple[int, int]] = frozenset()
     few_shot_hash: str = ""
-    knn_device: str | None = None
 
 
 def plan_dataset_run(
