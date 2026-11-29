@@ -266,21 +266,9 @@ class LogisticRegression:
         Returns:
             Probability matrix of shape ``(n_samples, n_classes)``.
         """
-        if not self._fitted or self._model is None or self.classes_ is None:
-            raise RuntimeError("Model has not been fit yet.")
-        if not torch.is_tensor(X):
-            raise TypeError("X must be a torch.Tensor")
-        if X.ndim != 2:
-            raise ValueError(f"X must be 2D (n_samples, n_features); got shape {tuple(X.shape)}")
-        X_tensor = X.to(self.device, dtype=torch.float32, non_blocking=True).contiguous()
-        self._model.eval()
-        with torch.inference_mode():
-            logits = self._model(X_tensor)
-            if self.multi_label:
-                probs = torch.sigmoid(logits).cpu().numpy()
-            else:
-                probs = torch.softmax(logits, dim=1).cpu().numpy()
-        return probs
+        logits = self._logits(X)
+        probs = torch.sigmoid(logits) if self.multi_label else torch.softmax(logits, dim=1)
+        return probs.cpu().numpy()
 
     def decision_function(self, X: Tensor) -> np.ndarray:
         """Compute unnormalized class scores.
@@ -291,6 +279,10 @@ class LogisticRegression:
         Returns:
             Logits array of shape ``(n_samples, n_classes)``.
         """
+        return self._logits(X).cpu().numpy()
+
+    def _logits(self, X: Tensor) -> Tensor:
+        """Return class scores on the model device for a ``(n_samples, n_features)`` matrix."""
         if not self._fitted or self._model is None:
             raise RuntimeError("Model has not been fit yet.")
         if not torch.is_tensor(X):
@@ -300,8 +292,7 @@ class LogisticRegression:
         X_tensor = X.to(self.device, dtype=torch.float32, non_blocking=True).contiguous()
         self._model.eval()
         with torch.inference_mode():
-            logits = self._model(X_tensor).cpu().numpy()
-        return logits
+            return self._model(X_tensor)
 
     def __repr__(self) -> str:  # pragma: no cover
         return (
