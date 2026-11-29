@@ -1009,13 +1009,16 @@ _CROMA_S2_12 = [
 
 
 class TorchGeoCromaBench(_TorchGeoBackboneBench):
-    """CROMA optical-only path: feeds ``s2_encoder`` directly and pools via ``s2_GAP_FFN``.
+    """CROMA single-modality path: one encoder and its GAP-FFN head.
+
+    ``modality: optical`` feeds the 12 Sentinel-2 bands to ``s2_encoder``; ``modality: sar``
+    feeds Sentinel-1 VV and VH to the radar ``s1_encoder``.
 
     CROMA's published preprocessing (github.com/antofuller/CROMA, taken from
     SatMAE/SeCo) is not fixed pretraining constants: it clips each channel to
     ``mean +/- std_multiplier * std`` and rescales that window to ``[0, 1]``.
     ``model_native`` reproduces that using the dataset's own BandSpec stats,
-    which is what the authors compute per dataset.
+    which is what the authors compute per dataset. CROMA's radar inputs are in dB.
 
     Args:
         bands: Ordered :class:`BandSpec` list for the input channels.
@@ -1025,13 +1028,14 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
         auto_resize: Whether to bilinearly resize inputs to ``target_size``.
         target_size: Spatial size used when ``auto_resize`` is enabled.
         std_multiplier: Half-width in standard deviations for ``model_native`` clipping.
+        modality: ``"optical"`` for the Sentinel-2 encoder or ``"sar"`` for the radar encoder.
         **_kwargs: Additional keyword arguments forwarded to ``_TorchGeoBackboneBench``.
     """
 
     weights_input_unit = "reflectance_0_1"
     expected_input_unit = InputUnit.REFLECTANCE_0_1
     # torchgeo's BaseTransformer runs ``x = self_attn(x) + x; x = ffn(x) + x``.
-    residual_branch_layers = r"s2_encoder\.transformer\.layers\.\d+\.[01]"
+    residual_branch_layers = r"s[12]_encoder\.transformer\.layers\.\d+\.[01]"
 
     def __init__(  # noqa: PLR0913 - public YAML options
         self,
@@ -1043,8 +1047,22 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
         auto_resize: bool = True,
         target_size: int | None = 120,
         std_multiplier: float = 2.0,
+        modality: str = "optical",
         **_kwargs: Any,
     ) -> None:
+        if modality not in ("optical", "sar"):
+            raise ValueError(f"CROMA modality must be 'optical' or 'sar', got {modality!r}.")
+        if modality == "sar":
+            if _kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE and {
+                b.unit for b in bands if b.sensor in _SAR_SENSORS
+            } != {"db"}:
+                raise UnsupportedNormalizationError(
+                    "CROMA radar model normalization needs Sentinel-1 bands in dB; "
+                    "use --normalization dataset."
+                )
+            # The radar path does its own scaling, so skip the optical unit conversion.
+            self.weights_input_unit = None
+        self.modality = modality
         self.std_multiplier = std_multiplier
         super().__init__(
             bands=bands,
@@ -1073,6 +1091,15 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
 
         if self.auto_resize and self.target_size:
             images = _auto_resize(images, self.target_size)
+        if self.modality == "sar":
+            x_sar, _ = map_to_model_bands(
+                images,
+                self.bands,
+                ["vv", "vh"],
+                policy=BandMappingPolicy(preferred_sensors=("s1", "sar"), band_fallbacks={}),
+            )
+            encodings = self.backbone.s1_encoder(imgs=x_sar, attn_bias=self.backbone.attn_bias)
+            return self.backbone.s1_GAP_FFN(encodings.mean(dim=1))
         x_opt, _ = map_to_model_bands(
             images, self.bands, _CROMA_S2_12, policy=BandMappingPolicy(preferred_sensors=("s2",))
         )

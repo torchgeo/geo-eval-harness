@@ -396,6 +396,40 @@ def test_torchgeo_croma_reads_sentinel2_bands_from_multi_sensor_datasets(
     assert {specs[index].sensor for index in sources} == {"s2"}
 
 
+def test_torchgeo_croma_sar_reads_vv_vh_into_the_radar_encoder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from geo_eval_harness.datasets.benv2 import BENV2
+    from geo_eval_harness.datasets.kuro_siwo import KuroSiwo
+
+    specs = BENV2.resolve_band_specs("all")
+    sources: list[int] = []
+
+    class _RecordingCroma(nn.Module):
+        attn_bias = None
+
+        def s1_encoder(self, imgs: torch.Tensor, attn_bias: None) -> torch.Tensor:
+            del attn_bias
+            sources.extend(imgs[0, :, 0, 0].int().tolist())
+            return torch.zeros(imgs.shape[0], 4, 8)
+
+        def s1_GAP_FFN(self, x: torch.Tensor) -> torch.Tensor:
+            return x
+
+    _install_tiny_backbone(monkeypatch, _RecordingCroma)
+    model = TorchGeoCromaBench(
+        bands=specs, normalization="identity", auto_resize=False, modality="sar"
+    )
+    channel_index = torch.arange(len(specs), dtype=torch.float32).view(1, -1, 1, 1)
+    model(channel_index.expand(1, -1, 8, 8))
+
+    assert [(specs[i].sensor, specs[i].name) for i in sources] == [("s1", "vv"), ("s1", "vh")]
+    with pytest.raises(UnsupportedNormalizationError, match="dB"):
+        TorchGeoCromaBench(
+            bands=KuroSiwo.resolve_band_specs("all"), normalization="model_native", modality="sar"
+        )
+
+
 def test_torchgeo_croma_pools_optical_tokens_then_applies_head(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

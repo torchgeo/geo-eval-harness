@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* ``torchgeo/croma_base_s1`` and ``torchgeo/croma_large_s1`` run CROMA's Sentinel-1 radar encoder on VV and VH through a new ``modality: sar`` option of ``TorchGeoCromaBench``.
+
 * ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
 
 * CrossEarth-SAR presets run segmentation in float32 (``amp: off``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.

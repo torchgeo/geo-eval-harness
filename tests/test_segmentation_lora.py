@@ -174,6 +174,8 @@ _MULTISPECTRAL_INPUTS = {
     "torchgeo/deo_s2": ("cloudsen12", "all"),
     "torchgeo/croma_base": ("cloudsen12", "all"),
     "torchgeo/croma_large": ("cloudsen12", "all"),
+    "torchgeo/croma_base_s1": ("sen1floods11-s1", "all"),
+    "torchgeo/croma_large_s1": ("kuro_siwo", "all"),
     "universat_base_seg": ("burn_scars", "all"),
     "satmaepp/s2_vit_l": ("m-eurosat", "all"),
     "smarties/base": ("m-eurosat", "all"),
