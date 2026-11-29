@@ -572,17 +572,14 @@ def evaluate_profile(
             )
         )
 
-    rows: list[dict] = []
-    for name, value in metrics.items():
-        if value is None:
-            # None means the measurement is unavailable or exceeded its time budget.
-            continue
-        rows.append(
-            EvaluationResult(
-                **common_meta, method="profile", metric_name=name, metric_value=float(value)
-            ).to_row()
-        )
-    return rows
+    # None means the measurement is unavailable or exceeded its time budget.
+    return [
+        EvaluationResult(
+            **common_meta, method="profile", metric_name=name, metric_value=float(value)
+        ).to_row()
+        for name, value in metrics.items()
+        if value is not None
+    ]
 
 
 def evaluate_segmentation(
@@ -943,7 +940,6 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
 ) -> Iterator[tuple[OutputKind, list[dict]]]:
     """Yield each completed measurement's output kind and rows for immediate persistence."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
-    knn_k = cfg.classification.knn_k
     linear = cfg.classification.linear
     c_values_list = (
         10 ** np.linspace(linear.c_log10_start, linear.c_log10_stop, linear.c_count)
@@ -953,8 +949,6 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     x_train, y_train = embed_split(model, train_loader, device, verbose=True, split="train")
     x_val, y_val = embed_split(model, val_loader, device, verbose=True, split="val")
     x_test, y_test = embed_split(model, test_loader, device, verbose=True, split="test")
-    feature_dim = x_train.shape[1]
-    n_counts = {"train": len(x_train), "val": len(x_val), "test": len(x_test)}
 
     splits = FeatureSplits(
         FeatureSplit(x_train, y_train), FeatureSplit(x_val, y_val), FeatureSplit(x_test, y_test)
@@ -964,17 +958,16 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
         splits = standardize_features(splits)
     common_meta = {
         **common_meta,
-        "feature_dim": feature_dim,
-        "n_train": n_counts["train"],
-        "n_val": n_counts["val"],
-        "n_test": n_counts["test"],
+        "feature_dim": x_train.shape[1],
+        "n_train": len(x_train),
+        "n_val": len(x_val),
+        "n_test": len(x_test),
     }
-    cal_n_bins_linear = cfg.classification.calibration.n_bins_linear
 
     if not plan.skip_knn:
         knn_device = cfg.classification.knn_device or cfg.runtime.device
         knn_score, knn_lo, knn_hi, knn_cal, knn_n_bins = evaluate_knn(
-            splits.train, splits.test, cfg, device=knn_device, n_neighbors=knn_k
+            splits.train, splits.test, cfg, device=knn_device, n_neighbors=cfg.classification.knn_k
         )
         row = EvaluationResult(
             **common_meta,
@@ -1022,7 +1015,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 rms_ce_ts=lin_cal_ts["rms_ce_ts"],
                 mce_ts=lin_cal_ts["mce_ts"],
                 temperature=lin_cal_ts["temperature"],
-                calibration_n_bins=cal_n_bins_linear,
+                calibration_n_bins=cfg.classification.calibration.n_bins_linear,
             ).to_row()
             yield "models", [row]
     few_shot_meta: ResultMetadata = {
@@ -1058,19 +1051,16 @@ def instantiate_dataset_model(
     """Construct the model with bands matching the loaded tensor channels."""
     first = train_dataset[0]
     sample = first["image"]
-    num_channels = sample.shape[-3]
-    normalization = NORMALIZATIONS[cfg.input.normalization]
-    ds_name = bench.name
     bands_list = bench.resolve_band_specs(cfg.input.bands)
-    if len(bands_list) != num_channels:
+    if len(bands_list) != sample.shape[-3]:
         raise ValueError(
-            f"BandSpec count {len(bands_list)} != tensor channel count {num_channels} "
-            f"for dataset {ds_name}; sample-level canonicalization may have changed shape."
+            f"BandSpec count {len(bands_list)} != tensor channel count {sample.shape[-3]} "
+            f"for dataset {bench.name}; sample-level canonicalization may have changed shape."
         )
 
     instantiate_kwargs: dict = {
         "bands": bands_list,
-        "normalization": normalization,
+        "normalization": NORMALIZATIONS[cfg.input.normalization],
     }
     if model_cfg.kwargs.get("mode") == "empirical":
         # Empirical RCF whitens against real patches, so it needs the dataset.
@@ -1082,7 +1072,6 @@ def instantiate_dataset_model(
         **instantiate_kwargs,
     )
     model.to(device).eval()
-
     return model
 
 
@@ -1095,18 +1084,16 @@ def dataset_metadata(
 ) -> ResultMetadata:
     """Collect result metadata before loading data or initializing the model."""
     linear = cfg.classification.linear
-    normalization = recorded_normalization(model_cfg, NORMALIZATIONS[cfg.input.normalization])
-    bands_value = normalize_bands_value(cfg.input.bands)
     return {
         "dataset": ds_name,
         "seed": cfg.runtime.seed,
         "model": model_cfg.target,
         "name": model_cfg.name,
-        "normalization": normalization,
+        "normalization": recorded_normalization(model_cfg, NORMALIZATIONS[cfg.input.normalization]),
         "image_size": cfg.input.image_size,
         "interpolation": cfg.input.interpolation,
         "partition": cfg.input.partition,
-        "bands": bands_value,
+        "bands": normalize_bands_value(cfg.input.bands),
         "num_classes": ds_cls.num_classes,
         "config_hash": config_hash,
         "c_range_start": linear.c_log10_start,
