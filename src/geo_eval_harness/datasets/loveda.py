@@ -63,6 +63,7 @@ class LoveDA(BenchDataset):
     """
 
     name = "loveda"
+    data_dir = "loveda"
     task = "segmentation"
     num_classes = 7
     multilabel = False
@@ -81,11 +82,6 @@ class LoveDA(BenchDataset):
         BandSpec("aerial", "blue", "B", mean=78.9246, std=32.5609, min=0, max=255, wavelength_um=0.45),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/loveda")``; torchgeo's ``Train``/``Val`` layout lies below."""
-        return Path("data") / "loveda"
 
     @classmethod
     def split_members(cls, split: str) -> set[str]:

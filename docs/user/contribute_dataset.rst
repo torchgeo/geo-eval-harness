@@ -36,7 +36,6 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
 .. code-block:: python
 
    from collections.abc import Callable
-   from pathlib import Path
    from typing import ClassVar
 
    from torch import Tensor
@@ -46,6 +45,7 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
 
    class MyDataset(BenchDataset):
        name = "my_dataset"
+       data_dir = "my_dataset"        # files live under data/my_dataset
        task = "classification"        # or "segmentation"
        num_classes = 10
        class_names: ClassVar[tuple[str, ...]] = (...)
@@ -54,10 +54,6 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
        bands: ClassVar[list[BandSpec]] = [...]  # Supply measured BandSpecs.
        rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
        split_sizes: ClassVar[dict[str, int]] = {"train": 5000, "val": 1000, "test": 2000}
-
-       @classmethod
-       def data_root(cls) -> Path:
-           return Path("data/my_dataset")
 
        def get_dataset(
            self,
@@ -72,6 +68,7 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
 Required class-level attributes:
 
 * ``name`` — unique string identifier used by the dataset registry and CLI
+* ``data_dir`` — directory under ``data/`` that holds the dataset's files; ``data_root()`` returns ``data/<data_dir>``
 * ``task`` — ``"classification"`` or ``"segmentation"``
 * ``num_classes`` — integer label count
 * ``class_names`` — for classification datasets, a tuple of ``num_classes`` distinct class names indexed by label

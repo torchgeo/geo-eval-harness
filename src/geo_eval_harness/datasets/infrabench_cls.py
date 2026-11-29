@@ -81,6 +81,7 @@ class InfraBenchCLS(BenchDataset):
     """
 
     name = "infrabench-cls"
+    data_dir = "infrabench_cls"
     task = "classification"
     num_classes = len(CLASS_NAMES)
     class_names = CLASS_NAMES
@@ -103,11 +104,6 @@ class InfraBenchCLS(BenchDataset):
         BandSpec("s1", "vh", "VH", mean=-14.4821, std=5.1196, min=-30, max=10, unit="db"),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/infrabench_cls")``, holding the cells and split file."""
-        return Path("data/infrabench_cls")
 
     def get_dataset(
         self,

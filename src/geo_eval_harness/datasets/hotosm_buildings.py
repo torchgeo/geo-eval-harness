@@ -174,6 +174,7 @@ class HOTOSMBuildings(BenchDataset, Dataset):
     """
 
     name = "hotosm_buildings"
+    data_dir = "hotosm_buildings"
     task = "segmentation"
     num_classes = 2
     multilabel = False
@@ -236,11 +237,6 @@ class HOTOSMBuildings(BenchDataset, Dataset):
             "mask": torch.from_numpy(np.asarray(mask, dtype=np.int64)),
         }
         return sample if self.transform is None else self.transform(sample)
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data") / "hotosm_buildings"``."""
-        return Path("data") / cls.name
 
     def get_dataset(
         self,

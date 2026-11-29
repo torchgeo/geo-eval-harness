@@ -1,7 +1,6 @@
 """EuroSAT and spatially disjoint EuroSAT splits from torchgeo."""
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import ClassVar
 
 from torch.utils.data import Dataset
@@ -23,6 +22,7 @@ class EuroSAT(BenchDataset):
     _tg_class: ClassVar[type[TGEuroSAT]] = TGEuroSAT
 
     name = "eurosat"
+    data_dir = "eurosat"
     task = "classification"
     num_classes = 10
     class_names: ClassVar[tuple[str, ...]] = (
@@ -60,14 +60,6 @@ class EuroSAT(BenchDataset):
         BandSpec("s2", "red_edge_4", "B8A", mean=2594.14, std=1231.59, min=91, max=28000, wavelength_um=0.865),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/eurosat")`` (torchgeo manages its own layout below).
-
-        :class:`EuroSATSpatial` shares the image archive; only split files differ.
-        """
-        return Path("data/eurosat")
 
     def get_dataset(
         self,

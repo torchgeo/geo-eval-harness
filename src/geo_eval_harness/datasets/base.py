@@ -25,10 +25,11 @@ class BenchDataset(ABC):
     """Abstract base class for benchmark datasets.
 
     Subclasses must define the class-level metadata attributes listed below
-    and implement :meth:`get_dataset` and :meth:`data_root`.
+    and implement :meth:`get_dataset`.
 
     Attributes:
         name: Dataset identifier used on the command line (e.g. ``"m-eurosat"``).
+        data_dir: Directory under ``data/`` holding the files, for wrappers outside V1/V2.
         task: ``"classification"`` or ``"segmentation"``.
         num_classes: Number of output classes.
         class_names: Class names indexed by label, declared by classification datasets.
@@ -42,6 +43,7 @@ class BenchDataset(ABC):
     """
 
     name: str
+    data_dir: ClassVar[str]
     task: Literal["classification", "segmentation"]
     num_classes: int
     class_names: ClassVar[tuple[str, ...]]
@@ -63,14 +65,13 @@ class BenchDataset(ABC):
         return [names.index(s) for s in self.rgb_bands if s in names]
 
     @classmethod
-    @abstractmethod
     def data_root(cls) -> Path:
-        """Return the directory the upstream loader expects.
+        """Return the directory the loader reads: ``data/<data_dir>``.
 
-        For V1/V2 wrappers this is the *parent* directory containing per-dataset
-        subdirectories (e.g. ``data/classification_v1.0``); for torchgeo
-        wrappers it is the dataset's own root (e.g. ``data/eurosat``).
+        V1/V2 wrappers override this with the *parent* directory containing per-dataset
+        subdirectories (e.g. ``data/classification_v1.0``).
         """
+        return Path("data") / cls.data_dir
 
     @classmethod
     def select_band_specs(cls, bands: "Iterable[str] | None") -> list[BandSpec]:

@@ -4,7 +4,6 @@
 """UC Merced Land Use classification via torchgeo."""
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import ClassVar
 
 from torch.utils.data import Dataset
@@ -19,6 +18,7 @@ class UCMerced(BenchDataset):
     """UC Merced's 2,100 RGB scenes and published 60/20/20 split."""
 
     name = "ucmerced"
+    data_dir = "ucmerced"
     task = "classification"
     num_classes = 21
     class_names: ClassVar[tuple[str, ...]] = (
@@ -57,11 +57,6 @@ class UCMerced(BenchDataset):
         BandSpec("aerial", "blue", "B", mean=114.2279, std=50.0025, min=0, max=255, wavelength_um=0.45),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/ucmerced")``; torchgeo manages the layout below."""
-        return Path("data/ucmerced")
 
     def get_dataset(
         self,

@@ -80,6 +80,7 @@ class LEVIRCDPost(BenchDataset):
     """
 
     name = "levir-cd-post"
+    data_dir = "levir-cd-post"
     task = "segmentation"
     num_classes = 2
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
@@ -95,11 +96,6 @@ class LEVIRCDPost(BenchDataset):
         BandSpec("aerial", "blue", "B", mean=73.6479, std=36.8244, min=0, max=255, wavelength_um=0.45),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the fixed installation root."""
-        return Path("data") / "levir-cd-post"
 
     @classmethod
     def split_paths(cls, root: Path, split: str) -> list[tuple[Path, Path]]:

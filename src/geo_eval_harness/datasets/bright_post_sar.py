@@ -62,6 +62,7 @@ class BRIGHTPostSAR(BenchDataset):
     """
 
     name = "bright-post-sar"
+    data_dir = "bright-post-sar"
     task = "segmentation"
     num_classes = 4
     multilabel = False
@@ -76,11 +77,6 @@ class BRIGHTPostSAR(BenchDataset):
             "sar", "sar", "sar", mean=56.8231, std=45.8553, min=0, max=255, wavelength_um=None
         ),
     ]
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the fixed installation root."""
-        return Path("data") / "bright-post-sar"
 
     @classmethod
     def split_ids(cls, split: str) -> list[str]:

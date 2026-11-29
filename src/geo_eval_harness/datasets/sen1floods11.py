@@ -99,15 +99,11 @@ class Sen1Floods11Base(BenchDataset):
     correlated. A few val/test chips are entirely ignored.
     """
 
+    data_dir = "sen1floods11"
     task = "segmentation"
     num_classes = 2
     split_sizes: ClassVar[dict[str, int]] = {"train": 252, "val": 89, "test": 90}
     layer: ClassVar[str]
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the release root shared by both sensors."""
-        return Path("data") / "sen1floods11"
 
     @classmethod
     def split_chips(cls, root: Path, split: str) -> list[str]:

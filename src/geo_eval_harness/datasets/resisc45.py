@@ -1,7 +1,6 @@
 """NWPU-RESISC45 aerial scene classification via torchgeo."""
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import ClassVar
 
 from torch.utils.data import Dataset
@@ -30,6 +29,7 @@ class RESISC45(BenchDataset):
     """
 
     name = "resisc45"
+    data_dir = "resisc45"
     task = "classification"
     num_classes = 45
     class_names: ClassVar[tuple[str, ...]] = (
@@ -93,11 +93,6 @@ class RESISC45(BenchDataset):
         BandSpec("aerial", "blue", "B", mean=87.5678, std=47.0631, min=0, max=255, wavelength_um=0.45),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/resisc45")``; torchgeo manages the layout below."""
-        return Path("data/resisc45")
 
     def get_dataset(
         self,

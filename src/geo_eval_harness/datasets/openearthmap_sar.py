@@ -50,6 +50,7 @@ class OpenEarthMapSAR(BenchDataset):
     """Eight-class SAR benchmark with native zero ignored in both loss and metrics."""
 
     name = "openearthmap-sar"
+    data_dir = "openearthmap-sar"
     task = "segmentation"
     num_classes = 8
     multilabel = False
@@ -86,11 +87,6 @@ class OpenEarthMapSAR(BenchDataset):
             else super(OpenEarthMapSAR, cls).select_band_specs([b])[0]
             for b in bands
         ]
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the fixed SAR-only installation root."""
-        return Path("data") / "openearthmap-sar"
 
     @classmethod
     def split_filenames(cls, split: str) -> list[str]:

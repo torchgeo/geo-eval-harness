@@ -120,6 +120,7 @@ class OSCDPost(BenchDataset):
     """
 
     name = "oscd-post"
+    data_dir = "oscd-post"
     task = "segmentation"
     num_classes = 2
     multilabel = False
@@ -152,11 +153,6 @@ class OSCDPost(BenchDataset):
         BandSpec("s2", "b12", "B12", mean=1472.574, std=980.3392, min=0, max=24012, wavelength_um=2.19),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the torchgeo ``OSCD`` root."""
-        return Path("data") / "oscd-post"
 
     @staticmethod
     def image_dir(root: Path, city: str) -> Path:

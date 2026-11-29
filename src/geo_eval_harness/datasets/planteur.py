@@ -150,6 +150,7 @@ class PLANTEUR(BenchDataset, Dataset):
     """
 
     name = "planteur"
+    data_dir = "planteur"
     task = "segmentation"
     num_classes = 8
     multilabel = False
@@ -237,11 +238,6 @@ class PLANTEUR(BenchDataset, Dataset):
             "mask": torch.from_numpy(self._array(split, "mask")[row].astype(np.int64)),
         }
         return sample if self.transform is None else self.transform(sample)
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data") / "planteur"``, shared by every fold."""
-        return Path("data") / "planteur"
 
     def _split_rows(self, split: str) -> list[tuple[str, int]]:
         """Return the converted-array rows of *split*."""

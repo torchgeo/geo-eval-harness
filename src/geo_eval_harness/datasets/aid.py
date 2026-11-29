@@ -23,6 +23,7 @@ class AID(BenchDataset):
     """
 
     name = "aid"
+    data_dir = "aid"
     task = "classification"
     num_classes = 30
     class_names: ClassVar[tuple[str, ...]] = (
@@ -75,11 +76,6 @@ class AID(BenchDataset):
     ]
 
     directory = "AID"
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/aid")``."""
-        return Path("data/aid")
 
     def get_dataset(
         self,

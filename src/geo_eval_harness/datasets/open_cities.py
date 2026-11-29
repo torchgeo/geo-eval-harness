@@ -248,6 +248,7 @@ class OpenCities(BenchDataset):
     """
 
     name = "open_cities"
+    data_dir = "open_cities"
     task = "segmentation"
     num_classes = 2
     multilabel = False
@@ -263,11 +264,6 @@ class OpenCities(BenchDataset):
         BandSpec("aerial", "blue", "B", mean=100.8429, std=52.7224, min=0, max=255, wavelength_um=0.45),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/open_cities")``."""
-        return Path("data/open_cities")
 
     def get_dataset(
         self,

@@ -43,6 +43,7 @@ class EuroSATSAR(BenchDataset):
     """
 
     name = "eurosat-sar"
+    data_dir = "eurosat-sar/EuroSAT-SAR"
     task = "classification"
     class_names = EuroSAT.class_names
     num_classes = len(class_names)
@@ -57,11 +58,6 @@ class EuroSATSAR(BenchDataset):
         BandSpec("s1", "vh", "VH", mean=-18.5612, std=6.3046, min=-96.4256, max=27.5352, unit="db"),
     ]
     # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the extracted directory containing the class folders and split lists."""
-        return Path("data/eurosat-sar/EuroSAT-SAR")
 
     def get_dataset(
         self,

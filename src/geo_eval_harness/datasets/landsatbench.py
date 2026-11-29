@@ -98,12 +98,6 @@ class _LandsatBenchDataset(BenchDataset):
     supports_partitions = False
     tile_size: ClassVar[int]
     split_column: ClassVar[str] = "split"
-    _data_dir: ClassVar[str]
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/<_data_dir>")``."""
-        return Path("data") / cls._data_dir
 
     def get_dataset(
         self,
@@ -121,7 +115,7 @@ class _LandsatBenchDataset(BenchDataset):
         if not index_path.is_file():
             raise FileNotFoundError(
                 f"{self.name} not found under {root}. "
-                f"Run `geo-eval-harness download {self._data_dir}` first."
+                f"Run `geo-eval-harness download {self.data_dir}` first."
             )
         df = pd.read_parquet(index_path, columns=["path", self.split_column, "label"])
         split_df = df[df[self.split_column] == split]
@@ -140,7 +134,7 @@ class EuroSATL(_LandsatBenchDataset):
     """
 
     name = "eurosat-l"
-    _data_dir = "eurosat-l"
+    data_dir = "eurosat-l"
     num_classes = 10
     class_names: ClassVar[tuple[str, ...]] = EuroSAT.class_names
     multilabel = False
@@ -170,7 +164,7 @@ class BigEarthNetL(_LandsatBenchDataset):
     """
 
     name = "bigearthnet-l"
-    _data_dir = "bigearthnet-l"
+    data_dir = "bigearthnet-l"
     num_classes = 19
     class_names: ClassVar[tuple[str, ...]] = tuple(TGBigEarthNet.class_sets[19])
     multilabel = True
@@ -194,7 +188,7 @@ class LC100L(_LandsatBenchDataset):
     """
 
     name = "lc100-l"
-    _data_dir = "lc100-l"
+    data_dir = "lc100-l"
     num_classes = 23
     class_names: ClassVar[tuple[str, ...]] = tuple(CopernicusBenchLC100ClsS3.classes)
     multilabel = True
