@@ -9,7 +9,7 @@ from torchgeo.datasets import NonGeoClassificationDataset
 from torchgeo.datasets.utils import Sample
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 
 class AID(BenchDataset):
@@ -61,17 +61,9 @@ class AID(BenchDataset):
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 6000, "val": 2000, "test": 2000}
 
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec(
-            "aerial", "red", "R", mean=101.4244, std=55.2443, min=0, max=255, wavelength_um=0.65
-        ),
-        BandSpec(
-            "aerial", "green", "G", mean=104.4073, std=49.5928, min=0, max=255, wavelength_um=0.55
-        ),
-        BandSpec(
-            "aerial", "blue", "B", mean=93.9458, std=48.9376, min=0, max=255, wavelength_um=0.45
-        ),
-    ]
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(101.4244, 104.4073, 93.9458), std=(55.2443, 49.5928, 48.9376)
+    )
 
     directory = "AID"
 

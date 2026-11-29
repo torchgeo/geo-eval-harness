@@ -17,7 +17,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 # Benchmark split name -> upstream parquet shard prefix.
 UPSTREAM_SPLITS: dict[str, str] = {"train": "train", "val": "validation", "test": "test"}
@@ -182,17 +182,9 @@ class HOTOSMBuildings(BenchDataset, Dataset):
     supports_partitions = True
 
     # Train-split statistics from scripts/compute_band_statistics.py.
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec(
-            "aerial", "red", "R", mean=109.5668, std=52.4298, min=0, max=255, wavelength_um=0.65
-        ),
-        BandSpec(
-            "aerial", "green", "G", mean=102.0423, std=42.6833, min=0, max=255, wavelength_um=0.55
-        ),
-        BandSpec(
-            "aerial", "blue", "B", mean=87.5501, std=40.7742, min=0, max=255, wavelength_um=0.45
-        ),
-    ]
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(109.5668, 102.0423, 87.5501), std=(52.4298, 42.6833, 40.7742)
+    )
 
     def __init__(
         self,

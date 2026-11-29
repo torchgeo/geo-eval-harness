@@ -14,7 +14,7 @@ from torch.utils.data import Dataset
 from torchgeo.datasets.utils import Sample
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 
 class LEVIRCDPostTiles(Dataset):
@@ -89,13 +89,9 @@ class LEVIRCDPost(BenchDataset):
     raster_size: ClassVar[int] = 1024
     tile_size: ClassVar[int] = 256
     # Train tiles: python scripts/compute_band_statistics.py --dataset levir-cd-post
-    # fmt: off
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec("aerial", "red", "R", mean=88.1083, std=40.1865, min=0, max=255, wavelength_um=0.65),
-        BandSpec("aerial", "green", "G", mean=86.2399, std=38.7566, min=0, max=255, wavelength_um=0.55),
-        BandSpec("aerial", "blue", "B", mean=73.6479, std=36.8244, min=0, max=255, wavelength_um=0.45),
-    ]
-    # fmt: on
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(88.1083, 86.2399, 73.6479), std=(40.1865, 38.7566, 36.8244)
+    )
 
     @classmethod
     def split_paths(cls, root: Path, split: str) -> list[tuple[Path, Path]]:

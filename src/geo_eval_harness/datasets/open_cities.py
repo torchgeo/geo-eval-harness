@@ -28,7 +28,7 @@ from rasterio.windows import Window
 from torch.utils.data import Dataset
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 BASE_URL = "https://data.source.coop/open-cities/ai-challenge/train_tier_1"
 # source.coop answers 403 to Python's default urllib User-Agent.
@@ -256,13 +256,9 @@ class OpenCities(BenchDataset):
     supports_partitions = True
 
     # Train-split statistics from scripts/compute_band_statistics.py --ignore-index 255.
-    # fmt: off
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec("aerial", "red", "R", mean=126.5779, std=49.1320, min=0, max=255, wavelength_um=0.65),
-        BandSpec("aerial", "green", "G", mean=122.1465, std=45.8053, min=0, max=255, wavelength_um=0.55),
-        BandSpec("aerial", "blue", "B", mean=100.8429, std=52.7224, min=0, max=255, wavelength_um=0.45),
-    ]
-    # fmt: on
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(126.5779, 122.1465, 100.8429), std=(49.1320, 45.8053, 52.7224)
+    )
 
     def get_dataset(
         self,

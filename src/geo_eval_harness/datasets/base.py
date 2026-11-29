@@ -18,7 +18,21 @@ if TYPE_CHECKING:
 
     from torch.utils.data import Dataset
 
-__all__ = ["BandSpec", "BenchDataset"]
+__all__ = ["BandSpec", "BenchDataset", "aerial_rgb_bands"]
+
+
+def aerial_rgb_bands(
+    mean: tuple[float, float, float], std: tuple[float, float, float]
+) -> list[BandSpec]:
+    """Return red, green, and blue specs for 8-bit aerial imagery, given train-split statistics.
+
+    The wavelengths are nominal visible-light centers, not measured sensor responses.
+    """
+    channels = (("red", "R", 0.65), ("green", "G", 0.55), ("blue", "B", 0.45))
+    return [
+        BandSpec("aerial", name, source, mean=m, std=s, min=0, max=255, wavelength_um=wavelength)
+        for (name, source, wavelength), m, s in zip(channels, mean, std, strict=True)
+    ]
 
 
 class BenchDataset(ABC):

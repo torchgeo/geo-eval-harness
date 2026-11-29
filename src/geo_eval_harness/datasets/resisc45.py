@@ -7,7 +7,7 @@ from torch.utils.data import Dataset
 from torchgeo.datasets import RESISC45 as TGRESISC45
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 
 class RESISC45(BenchDataset):
@@ -84,13 +84,9 @@ class RESISC45(BenchDataset):
 
     # Train-split statistics in raw 0-255 units; see scripts/compute_band_statistics.py.
     # ``source_name`` identifies the RGB channel, not a band key in the JPEG.
-    # fmt: off
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec("aerial", "red", "R", mean=93.8939, std=51.8492, min=0, max=255, wavelength_um=0.65),
-        BandSpec("aerial", "green", "G", mean=97.1123, std=47.2366, min=0, max=255, wavelength_um=0.55),
-        BandSpec("aerial", "blue", "B", mean=87.5678, std=47.0631, min=0, max=255, wavelength_um=0.45),
-    ]
-    # fmt: on
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(93.8939, 97.1123, 87.5678), std=(51.8492, 47.2366, 47.0631)
+    )
 
     def get_dataset(
         self,

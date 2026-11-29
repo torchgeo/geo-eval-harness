@@ -15,7 +15,7 @@ from torchgeo.datasets import LoveDA as TGLoveDA
 from torchgeo.datasets.utils import Sample
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 
 def carve_official_train(
@@ -73,13 +73,9 @@ class LoveDA(BenchDataset):
     # Train-split statistics in raw 0-255 units over pixels with a valid label (native 0 is
     # near-black padding). ``scripts/compute_band_statistics.py --dataset loveda`` counts all
     # pixels: mean 74.0049/79.6154/76.0393, std 41.2897/36.6897/35.2258.
-    # fmt: off
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec("aerial", "red", "R", mean=76.8131, std=39.4186, min=0, max=255, wavelength_um=0.65),
-        BandSpec("aerial", "green", "G", mean=82.6363, std=33.8757, min=0, max=255, wavelength_um=0.55),
-        BandSpec("aerial", "blue", "B", mean=78.9246, std=32.5609, min=0, max=255, wavelength_um=0.45),
-    ]
-    # fmt: on
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(76.8131, 82.6363, 78.9246), std=(39.4186, 33.8757, 32.5609)
+    )
 
     @classmethod
     def split_members(cls, split: str) -> set[str]:
