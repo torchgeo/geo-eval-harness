@@ -18,7 +18,7 @@ from einops import rearrange
 from geo_eval_harness.bands import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
-from ._band_mapping import BandMappingPolicy, map_to_model_bands, resolve_src_indices
+from ._band_mapping import S2_L2A_BANDS, BandMappingPolicy, map_to_model_bands, resolve_src_indices
 from ._input_units import InputUnit, detect_input_unit, linear_power_to_db, to_s2_dn
 from ._normalization import NormalizationStrategy
 from ._pooling import pool_tokens
@@ -91,21 +91,8 @@ TERRAFM_STD_S1 = [5.8491, 5.8516]
 
 # Sentinel-2 L2A band order is undocumented upstream.  TerraFM pretrains on
 # Major-TOM Core-S2L2A, whose 12 bands are the standard S2 sequence with the
-# cirrus band B10 dropped; this matches the order CROMA uses in this repo.
-TERRAFM_S2_12: tuple[str, ...] = (
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-)
+# cirrus band B10 dropped.
+TERRAFM_S2_12: tuple[str, ...] = S2_L2A_BANDS
 TERRAFM_S1_2: tuple[str, ...] = ("vv", "vh")
 TERRAFM_INPUT_SIZE = 224
 TERRAFM_PATCH_SIZE = 16

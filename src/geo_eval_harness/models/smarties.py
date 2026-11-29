@@ -26,7 +26,7 @@ from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.hub import fetch_pinned_file
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import S2_L2A_BANDS, SAR_ORBIT_SENSORS, canonical_band_name, sar_polarisation
 from ._input_units import InputUnit, detect_input_unit
 from ._normalization import NormalizationStrategy, build_normalizer
 from ._pooling import pool_tokens
@@ -82,22 +82,6 @@ _OPTICAL_EXTRA_PROJECTIONS: dict[str, int] = {
     name: _S2_PROJECTIONS[name] for name in ("nir", "nir_narrow", "swir1", "swir2")
 }
 _SAR_PROJECTIONS: dict[str, int] = {"vv": 15, "vh": 16}
-_SAR_SENSORS = frozenset({"s1", "sar", "s1_asc", "s1_desc"})
-
-_S2_ORDER = (
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-)
 
 
 @dataclass(frozen=True)
@@ -125,7 +109,7 @@ def _stats(
 
 # Values copied from upstream config/pretraining_sensors.yaml (B10 omitted).
 _S2_L1C_STATS = _stats(
-    _S2_ORDER,
+    S2_L2A_BANDS,
     p1=[37.64585208929401, 29.18559466264501, 24.274741671330318, 17.254247202424953,
         19.13979780847942, 22.08922591601165, 22.869959399856562, 19.210916774736788,
         20.55911232659136, 6.0325504256503395, 9.016896751152418, 5.460257426649006],
@@ -140,7 +124,7 @@ _S2_L1C_STATS = _stats(
          0.2460414320230484, 0.2219637632369995, 0.251782089471817, 0.2531779110431671],
 )  # fmt: skip
 _S2_L2A_STATS = _stats(
-    _S2_ORDER,
+    S2_L2A_BANDS,
     p1=[1.0, 27.01892781481322, 45.058626301104624, 12.495476066364853, 5.990619300620652,
         1.0, 1.0793969725828485, 1.0, 1.0, 1.0, 2.3175878903313945, 4.277889404039971],
     p99=[2811.4529362270814, 2604.7705241174135, 2580.36014000968, 2829.486095366986,
@@ -169,12 +153,6 @@ _SAR_STATS = _stats(
     mean=[0.6493455171585083, 0.6035320162773132],
     std=[0.19030459225177765, 0.2288305163383484],
 )
-
-
-def _sar_name(band: BandSpec) -> str:
-    """Return ``vv``/``vh`` for a SAR band, accepting PASTIS-style orbit suffixes."""
-    name = canonical_band_name(band.name)
-    return name.removesuffix("_asc").removesuffix("_desc")
 
 
 @dataclass(frozen=True)
@@ -208,7 +186,7 @@ def resolve_projection_plan(bands: list[BandSpec]) -> _BandPlan:
     if sensor == "s2":
         family: Literal["s2", "sar", "optical"] = "s2"
         table = _S2_PROJECTIONS
-    elif sensor in _SAR_SENSORS:
+    elif sensor in SAR_ORBIT_SENSORS:
         family, table = "sar", _SAR_PROJECTIONS
     else:
         family, table = "optical", {**_RGB_PROJECTIONS, **_OPTICAL_EXTRA_PROJECTIONS}
@@ -217,7 +195,7 @@ def resolve_projection_plan(bands: list[BandSpec]) -> _BandPlan:
     projections: list[int] = []
     names: list[str] = []
     for i, band in enumerate(bands):
-        name = _sar_name(band) if family == "sar" else canonical_band_name(band.name)
+        name = sar_polarisation(band) if family == "sar" else canonical_band_name(band.name)
         if family == "s2" and name in _S2_DROPPED:
             logger.info("SMARTIES drops Sentinel-2 cirrus band %r, as upstream does.", band.name)
             continue

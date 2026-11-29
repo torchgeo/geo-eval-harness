@@ -42,7 +42,7 @@ from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import verify_checksums
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import ELEVATION_SENSORS, SAR_ORBIT_SENSORS, canonical_band_name
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
 
@@ -71,8 +71,6 @@ _S2_CODES = {
 _OPTICAL_CODES = {
     "red": "R", "green": "G", "blue": "B", "nir": "NIR", "swir1": "SWIR1", "swir2": "SWIR2",
 }  # fmt: skip
-_SAR_SENSORS = frozenset({"s1", "sar", "s1_asc", "s1_desc"})
-_ELEVATION = frozenset({"dem", "elevation"})
 
 #: One input channel: an input band index, or ``(operator, left, right)`` for an expression.
 type Channel = int | tuple[str, Channel, Channel]
@@ -195,12 +193,13 @@ def plan_views(bands: list[BandSpec], specialists: list[Specialist]) -> list[Vie
     used = [
         i
         for i, b in enumerate(bands)
-        if b.sensor not in _ELEVATION and canonical_band_name(b.name) not in _ELEVATION
+        if b.sensor not in ELEVATION_SENSORS
+        and canonical_band_name(b.name) not in ELEVATION_SENSORS
     ]
     if not used:
         raise BandCompatibilityError(f"EoS-FM needs an optical or SAR band; got {names}.")
     # Upstream reads optical bands first, then SAR bands.
-    order = sorted(used, key=lambda i: bands[i].sensor in _SAR_SENSORS or _is_sar(names[i]))
+    order = sorted(used, key=lambda i: bands[i].sensor in SAR_ORBIT_SENSORS or _is_sar(names[i]))
     available = [canonical_upstream_band(names[i]) for i in order]
 
     def to_input(channel: Channel) -> Channel:
