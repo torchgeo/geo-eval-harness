@@ -32,6 +32,8 @@ import numpy as np
 import torch
 from torch.utils.data import BatchSampler, DataLoader, Dataset, RandomSampler, SequentialSampler
 
+from . import loading
+
 logger = logging.getLogger(__name__)
 
 SampleCacheMode = Literal["none", "disk", "host", "gpu"]
@@ -50,8 +52,6 @@ def _mask_dtype(masks: torch.Tensor) -> np.dtype:
 
 def _source_digest(dataset: Dataset) -> str:
     """Hash the code that produces samples: the dataset's module and the loading transforms."""
-    from geo_eval_harness.datasets import loading
-
     digest = hashlib.sha256()
     objects = [type(dataset)]
     inner = getattr(dataset, "dataset", None)

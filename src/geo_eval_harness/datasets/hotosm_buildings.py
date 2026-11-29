@@ -4,7 +4,6 @@ import csv
 import gzip
 import hashlib
 import io
-import logging
 from collections.abc import Callable, Iterable
 from importlib import resources
 from pathlib import Path
@@ -19,8 +18,6 @@ from torch.utils.data import Dataset
 
 from ._transforms import select_bands
 from .base import BandSpec, BenchDataset
-
-logger = logging.getLogger(__name__)
 
 # Benchmark split name -> upstream parquet shard prefix.
 UPSTREAM_SPLITS: dict[str, str] = {"train": "train", "val": "validation", "test": "test"}

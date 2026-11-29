@@ -1,6 +1,5 @@
 """GeoBench V2 adapters with raw sensor values and shared wrapper defaults."""
 
-import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -11,8 +10,6 @@ from torch.utils.data import Dataset
 
 from ..hub import load_checksums
 from .base import BenchDataset
-
-logger = logging.getLogger(__name__)
 
 V2_ROOT = Path("data/geobenchv2")
 
@@ -117,7 +114,7 @@ class GeoBenchv2(Dataset):
         dataset_name: str,
         split: str,
         *,
-        band_order: object | None = None,
+        band_order: object,
         transforms: Callable | None = None,
         **kwargs: Any,
     ) -> None:
@@ -143,14 +140,11 @@ class GeoBenchv2(Dataset):
             "root": Path(root) / dataset_name,
             "split": upstream_split,
             "transforms": transforms,
+            "band_order": band_order,
         }
-        if band_order is not None:
-            forward["band_order"] = band_order
         forward.update(kwargs)
 
         self._inner: Dataset = cls(**forward)
-        self.dataset_name = dataset_name
-        self.split = split
 
     def __len__(self) -> int:
         return len(self._inner)  # type: ignore[arg-type]

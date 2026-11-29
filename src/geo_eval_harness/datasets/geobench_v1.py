@@ -45,13 +45,9 @@ class GeoBenchv1(Dataset):
         transform: object = None,
     ) -> None:
         super().__init__()
-        self.root = Path(root)
-        self.dataset_name = dataset_name
-        self.split = split
-        self.partition = partition
         self.transform = transform
 
-        self.dataset_dir = self.root / dataset_name
+        self.dataset_dir = Path(root) / dataset_name
         if not self.dataset_dir.exists():
             raise FileNotFoundError(
                 f"Dataset directory not found: {self.dataset_dir}. "

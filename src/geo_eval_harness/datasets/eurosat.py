@@ -99,4 +99,3 @@ class EuroSATSpatial(EuroSAT):
     _tg_class = TGEuroSATSpatial
 
     name = "eurosat-spatial"
-    split_sizes: ClassVar[dict[str, int]] = {"train": 16200, "val": 5400, "test": 5400}

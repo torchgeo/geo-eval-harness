@@ -55,12 +55,18 @@ from torchgeo.datasets.utils import download_url
 
 from geo_eval_harness.datasets import open_cities
 from geo_eval_harness.datasets._v1_webdataset import download_sharded_root
+from geo_eval_harness.datasets.bright_post_sar import BRIGHTPostSAR
 from geo_eval_harness.datasets.geobench_v2 import V2_REVISIONS, list_v2_datasets, v2_checksums
 from geo_eval_harness.datasets.hotosm_buildings import FILE_ROWS as HOTOSM_FILE_ROWS
 from geo_eval_harness.datasets.hotosm_buildings import UPSTREAM_SPLITS, convert_hotosm_split
 from geo_eval_harness.datasets.infrabench_cls import SPLIT_FILE
+from geo_eval_harness.datasets.levir_cd_post import LEVIRCDPost
 from geo_eval_harness.datasets.loading import download_name
+from geo_eval_harness.datasets.loveda import LoveDA as BenchLoveDA
+from geo_eval_harness.datasets.openearthmap_sar import OpenEarthMapSAR
+from geo_eval_harness.datasets.oscd_post import OSCDPost
 from geo_eval_harness.datasets.planteur import PLANTEUR, convert_planteur
+from geo_eval_harness.datasets.sen1floods11 import Sen1Floods11S1
 from geo_eval_harness.hub import fetch_pinned, load_checksums, sha256_file, verify_checksums
 
 logger = logging.getLogger(__name__)
@@ -482,8 +488,6 @@ def download_loveda(output_dir: Path) -> None:
 
     The unlabelled Test release is not downloaded; benchmark splits are checked at the end.
     """
-    from geo_eval_harness.datasets.loveda import LoveDA as BenchLoveDA
-
     target = Path(output_dir) / "loveda"
     target.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading torchgeo LoveDA -> %s", target)
@@ -496,8 +500,6 @@ def download_loveda(output_dir: Path) -> None:
 
 def download_levir_cd_post(output_dir: Path) -> None:
     """Download torchgeo's MD5-verified LEVIR-CD archives into ``output_dir/levir-cd-post``."""
-    from geo_eval_harness.datasets.levir_cd_post import LEVIRCDPost
-
     target = Path(output_dir) / "levir-cd-post"
     target.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading torchgeo LEVIR-CD -> %s", target)
@@ -509,8 +511,6 @@ def download_levir_cd_post(output_dir: Path) -> None:
 
 def download_oscd_post(output_dir: Path) -> None:
     """Download verified OSCD archives into ``output_dir/oscd-post`` and check the tile splits."""
-    from geo_eval_harness.datasets.oscd_post import OSCDPost
-
     target = Path(output_dir) / "oscd-post"
     target.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading torchgeo OSCD -> %s", target)
@@ -576,8 +576,6 @@ def _verify_sar_archive(path: Path, artifact: SARArchive) -> None:
 
 
 def _extract_sar_archive(path: Path, target: Path, prefixes: tuple[str, ...]) -> None:
-    from geo_eval_harness.datasets.openearthmap_sar import OpenEarthMapSAR
-
     expected = {
         f"{prefix}/{name}"
         for prefix in prefixes
@@ -612,8 +610,6 @@ def _extract_sar_archive(path: Path, target: Path, prefixes: tuple[str, ...]) ->
 
 def download_openearthmap_sar(output_dir: Path) -> None:
     """Install all four checksum-verified releases, repairing from retained ZIPs."""
-    from geo_eval_harness.datasets.openearthmap_sar import OpenEarthMapSAR
-
     target = Path(output_dir) / "openearthmap-sar"
     target.mkdir(parents=True, exist_ok=True)
     for artifact in SAR_ARCHIVES:
@@ -639,8 +635,6 @@ SEN1FLOODS11_URL = "https://storage.googleapis.com/sen1floods11/v1.1"
 
 def download_sen1floods11(output_dir: Path) -> None:
     """Fetch the checksum-listed split CSVs and hand-labelled chips, skipping verified files."""
-    from geo_eval_harness.datasets.sen1floods11 import Sen1Floods11S1
-
     target = Path(output_dir) / "sen1floods11"
 
     def fetch(item: tuple[str, str]) -> None:
@@ -674,8 +668,6 @@ def download_bright_post_sar(output_dir: Path) -> None:
     The ZIPs (3.3 GB) are kept, so a rerun reverifies them and only re-extracts missing or
     truncated TIFFs.
     """
-    from geo_eval_harness.datasets.bright_post_sar import BRIGHTPostSAR
-
     target = Path(output_dir) / "bright-post-sar"
     target.mkdir(parents=True, exist_ok=True)
     checksums = load_checksums("bright_post_sar.sha256")
