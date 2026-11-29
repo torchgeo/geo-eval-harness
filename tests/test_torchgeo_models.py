@@ -1226,7 +1226,7 @@ def test_sigma_clipping_follows_all_checkpoint_normalization_stages() -> None:
             Normalize(mean=[0.0], std=[255.0]), Normalize(mean=[0.5], std=[0.25])
         )
     )
-    normalize = _checkpoint_normalization(weights, "test", skip=0, clip_sigma=2.0)
+    normalize = _checkpoint_normalization(weights, "test", skip=0, clip_sigma=2.0, dn_divisor=None)
     assert normalize is not None
     image = torch.tensor([0.0, 127.5, 255.0]).view(1, 1, 1, 3)
     torch.testing.assert_close(normalize(image).flatten(), torch.tensor([0.0, 0.5, 1.0]))
@@ -1246,3 +1246,11 @@ def test_softcon_scales_and_clips_pretrained_statistics(monkeypatch: pytest.Monk
     torch.testing.assert_close(
         model.normalize_inputs(image)[0, 0, 0], torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0])
     )
+
+
+def test_seco_eco_divides_dn_by_255(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("torchgeo.models.resnet50", lambda weights: _TinySatlasResNet())
+    preset = load_model_preset(ModelConfig(name="torchgeo/resnet50_s2_all_seco_eco"))
+    model = build_model(preset, bands=MEurosat().bands, normalization="model_native")
+    normalized = model.normalize_inputs(torch.full((1, 13, 1, 1), 255.0))
+    torch.testing.assert_close(normalized, torch.ones(1, 12, 1, 1))

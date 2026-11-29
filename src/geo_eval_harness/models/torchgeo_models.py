@@ -180,14 +180,22 @@ _UNIT_EXPECTED_SOURCE: dict[str, InputUnit] = {
 
 
 def _checkpoint_normalization(
-    weights: Any, member: str, skip: int, clip_sigma: float | None
+    weights: Any, member: str, skip: int, clip_sigma: float | None, dn_divisor: float | None
 ) -> nn.Sequential | None:
-    """Select the checkpoint's normalization stages and optional bounded z-score."""
+    """Select the checkpoint's normalization stages and optional bounded z-score.
+
+    ``dn_divisor`` replaces the checkpoint's stages with a single division of the DN values.
+    """
     if isinstance(skip, bool) or not isinstance(skip, int) or skip < 0:
         raise ValueError(f"skip_weight_normalize must be a non-negative integer, got {skip!r}.")
-    if clip_sigma is not None and not (math.isfinite(clip_sigma) and clip_sigma > 0):
-        raise ValueError(f"clip_sigma must be positive and finite, got {clip_sigma!r}.")
-    layers = _extract_normalize_transforms(weights)
+    for name, value in (("clip_sigma", clip_sigma), ("dn_divisor", dn_divisor)):
+        if value is not None and not (math.isfinite(value) and value > 0):
+            raise ValueError(f"{name} must be positive and finite, got {value!r}.")
+    layers = (
+        nn.Sequential(NormalizeV2(mean=[0.0], std=[dn_divisor]))
+        if dn_divisor is not None
+        else _extract_normalize_transforms(weights)
+    )
     if layers is None:
         return None
     if skip > len(layers):
@@ -223,6 +231,7 @@ class _TorchGeoBackboneBench(BenchModel):
         normalization_input_unit: str | None = None,
         skip_weight_normalize: int = 0,
         clip_sigma: float | None = None,
+        dn_divisor: float | None = None,
         factory_kwargs: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
@@ -250,7 +259,7 @@ class _TorchGeoBackboneBench(BenchModel):
         else:
             self.normalization_input_unit = self.weights_input_unit
         self._weights_normalize = _checkpoint_normalization(
-            weights, weights_member, skip_weight_normalize, clip_sigma
+            weights, weights_member, skip_weight_normalize, clip_sigma, dn_divisor
         )
         self.weights = weights
         model_factory = _resolve_torchgeo_factory(factory)

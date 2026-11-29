@@ -394,7 +394,7 @@ RGB-only self-supervised checkpoints from torchgeo's model hub.
 
 SoftCon Sentinel-2 presets use ``clip_sigma: 2.0``. Under ``--normalization model``, the mean maps to 0.5 and values two standard deviations below and above it map to 0 and 1. Values outside that range are clipped.
 
-SeCo-Eco requires all twelve Sentinel-2 L2A bands. Dataset normalization is the preset default and scored highest on EuroSAT. With ``--normalization model``, the checkpoint divides digital numbers by 10,000.
+SeCo-Eco requires all twelve Sentinel-2 L2A bands. With ``--normalization model``, the preset sets ``dn_divisor: 255`` to divide digital numbers by 255, the scale SSL4Eco pretraining used, instead of applying the checkpoint transform's division by 10,000. ``dn_divisor`` replaces a torchgeo checkpoint's ``Normalize`` stages with this single division.
 
 Sentinel-1 GRD checkpoints select VV and VH by name. With ``--normalization model``, the model converts bands declared as linear power to dB before applying the checkpoint's channel statistics.
 

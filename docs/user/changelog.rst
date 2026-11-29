@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* The SeCo-Eco preset divides Sentinel-2 DN by 255 under model normalization through a new ``dn_divisor`` option for torchgeo backbones, matching SSL4Eco pretraining instead of the checkpoint transform's division by 10,000.
+
 * The base installation includes ``torchid>=0.7.0`` for intrinsic-dimension estimates, and the ``id`` extra is removed. Enable them with ``intrinsic_dim.enabled: true``.
 
 * ``geo-eval-harness run`` defaults to ``--device auto``, preferring the current CUDA device, then MPS, then CPU.
