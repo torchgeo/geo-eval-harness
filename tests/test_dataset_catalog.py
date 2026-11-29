@@ -20,7 +20,7 @@ from geo_eval_harness.datasets import (
     list_datasets,
     loading,
 )
-from geo_eval_harness.datasets.geobench_v2 import _V2_REGISTRY
+from geo_eval_harness.datasets.geobench_v2 import _V2_SOURCES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -128,11 +128,11 @@ def test_classification_class_names_match_num_classes(name: str) -> None:
     assert len(set(cls.class_names)) == cls.num_classes
 
 
-@pytest.mark.parametrize("name", sorted(set(_CLASSIFICATION) & set(_V2_REGISTRY)))
+@pytest.mark.parametrize("name", sorted(set(_CLASSIFICATION) & set(_V2_SOURCES)))
 def test_v2_class_names_follow_upstream_label_order(name: str) -> None:
     import geobench_v2.datasets
 
-    upstream = getattr(geobench_v2.datasets, _V2_REGISTRY[name])
+    upstream = getattr(geobench_v2.datasets, _V2_SOURCES[name].upstream_class)
     assert get_bench_dataset_class(name).class_names == tuple(upstream.classes)
 
 
