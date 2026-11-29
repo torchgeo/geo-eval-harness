@@ -56,6 +56,31 @@ class LinearHead(nn.Module):
         return total_logits  # type: ignore[return-value]
 
 
+def _square_patch_size(
+    head: "PatchLinearHead | SweepPatchLinearHead", feat: torch.Tensor, input_h: int, input_w: int
+) -> int:
+    """Return the square patch size that maps the token grid of ``feat`` onto the input.
+
+    The size must match ``head.patch_size`` once the head's first forward pass has set it.
+    """
+    grid_h, grid_w = feat.shape[-2:]
+    patch_h, patch_w = round(input_h / grid_h), round(input_w / grid_w)
+    name = type(head).__name__
+    if patch_h != patch_w:
+        raise ValueError(
+            f"{name} requires square patch geometry. "
+            f"Got input=({input_h}, {input_w}) and grid=({grid_h}, {grid_w})."
+        )
+    if patch_h <= 0:
+        raise ValueError(f"Patch size must be positive, got {patch_h}.")
+    if head.patch_size is not None and head.patch_size != patch_h:
+        raise ValueError(
+            f"{name} was initialized for patch_size={head.patch_size}, "
+            f"but got patch_size={patch_h}."
+        )
+    return patch_h
+
+
 class PatchLinearHead(nn.Module):
     """ViT-specific patch decoder using a per-token linear projection.
 
@@ -78,40 +103,21 @@ class PatchLinearHead(nn.Module):
         self.patch_size: int | None = None
 
     def _ensure_conv(self, patch_size: int, device: torch.device) -> nn.Conv2d:
-        if patch_size <= 0:
-            raise ValueError(f"Patch size must be positive, got {patch_size}.")
-
         if self.conv is None:
             conv = nn.Conv2d(self.in_channels, self.num_classes * patch_size**2, kernel_size=1)
             self.conv = conv.to(device=device, dtype=self.norm.norm.weight.dtype)
             self.patch_size = patch_size
-            return self.conv
-
-        if self.patch_size != patch_size:
-            raise ValueError(
-                f"PatchLinearHead was initialized for patch_size={self.patch_size}, "
-                f"but got patch_size={patch_size}."
-            )
-
-        if self.conv.weight.device != device:
+        elif self.conv.weight.device != device:
             self.conv = self.conv.to(device)
         return self.conv
 
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Project the token grid into pixel logits."""
         feat = features[0]
-        grid_h, grid_w = feat.shape[-2:]
-        patch_h = round(input_h / grid_h)
-        patch_w = round(input_w / grid_w)
-        if patch_h != patch_w:
-            raise ValueError(
-                "PatchLinearHead requires square patch geometry. "
-                f"Got input=({input_h}, {input_w}) and grid=({grid_h}, {grid_w})."
-            )
-
-        conv = self._ensure_conv(patch_h, feat.device)
+        patch_size = _square_patch_size(self, feat, input_h, input_w)
+        conv = self._ensure_conv(patch_size, feat.device)
         logits = conv(self.norm(feat.to(conv.weight.dtype)))
-        logits = F.pixel_shuffle(logits, patch_h)
+        logits = F.pixel_shuffle(logits, patch_size)
         return _resize_bilinear(logits, (input_h, input_w))
 
 
@@ -164,8 +170,6 @@ class SweepPatchLinearHead(nn.Module):
         ]
 
     def _ensure_projection(self, patch_size: int, device: torch.device) -> None:
-        if patch_size <= 0:
-            raise ValueError(f"Patch size must be positive, got {patch_size}.")
         if self.weight is None:
             out = self.num_classes * patch_size**2
             weights = []
@@ -178,23 +182,13 @@ class SweepPatchLinearHead(nn.Module):
                 [nn.Parameter(torch.zeros(out, device=device)) for _ in range(self.n_heads)]
             )
             self.patch_size = patch_size
-        elif self.patch_size != patch_size:
-            raise ValueError(
-                f"SweepPatchLinearHead was initialized for patch_size={self.patch_size}, "
-                f"but got patch_size={patch_size}."
-            )
 
     def forward_all(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Return ``(n_heads, B, C, H, W)`` logits of every head."""
         feat = features[0]
-        bsz, channels, grid_h, grid_w = feat.shape
-        patch_h, patch_w = round(input_h / grid_h), round(input_w / grid_w)
-        if patch_h != patch_w:
-            raise ValueError(
-                "SweepPatchLinearHead requires square patch geometry. "
-                f"Got input=({input_h}, {input_w}) and grid=({grid_h}, {grid_w})."
-            )
-        self._ensure_projection(patch_h, feat.device)
+        bsz, channels, _, _ = feat.shape
+        patch_size = _square_patch_size(self, feat, input_h, input_w)
+        self._ensure_projection(patch_size, feat.device)
         assert self.weight is not None
         assert self.bias is not None
         x_hat = F.layer_norm(feat.float().permute(0, 2, 3, 1), (channels,), eps=self.ln_eps)
@@ -207,7 +201,7 @@ class SweepPatchLinearHead(nn.Module):
         bias_eff = bias + torch.einsum("nod,nd->no", weight, beta)
         logits = torch.einsum("bhwd,nod->nbohw", x_hat, weight_eff)
         logits = logits + bias_eff[:, None, :, None, None].to(logits.dtype)
-        logits = F.pixel_shuffle(logits.flatten(0, 1), patch_h)
+        logits = F.pixel_shuffle(logits.flatten(0, 1), patch_size)
         logits = _resize_bilinear(logits, (input_h, input_w))
         return logits.unflatten(0, (self.n_heads, bsz))
 
