@@ -40,13 +40,10 @@ reused by both KNN and the linear probe.
 
 1. The backbone is placed in ``eval()`` mode and features are extracted under ``torch.inference_mode``.
 2. ``forward_batch`` receives the images and optional day-of-year metadata. Its default implementation calls ``forward_patch_features``, returning embeddings of shape ``(B, K)``.
-3. Dictionary outputs (e.g. DINO-style models) are flattened on the
-   first available key in order: ``"norm"``, ``"global_pool"``,
-   ``"head.global_pool"``.
-4. 3-D outputs ``(B, tokens, K)`` (typical of ViT models) are
+3. 3-D outputs ``(B, tokens, K)`` (typical of ViT models) are
    **mean-pooled** across the token dimension to a single ``(B, K)``
    vector.
-5. Embeddings and labels are concatenated across batches into NumPy
+4. Embeddings and labels are concatenated across batches into NumPy
    arrays for downstream evaluation.
 
 Feature-spectrum diagnostics
