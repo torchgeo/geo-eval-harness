@@ -578,7 +578,7 @@ Remote-sensing CLIP vision encoders
 
 SkyCLIP offers ViT-B/32 and ViT-L/14 under ``clip/skyclip_vit_b32`` and ``clip/skyclip_vit_l14``. The default ``pool: proj`` returns the projected image embedding. ViTs also accept ``cls``, ``mean``, and ``both`` for pre-projection tokens. Set ``model.kwargs.normalize: true`` for unit-length embeddings.
 
-RemoteCLIP provides ``clip/remoteclip_rn50``, ``clip/remoteclip_vit_b32``, and ``clip/remoteclip_vit_l14``. The ResNet preset uses attention pooling for the projection and also accepts ``pool: mean`` for spatially averaged features.
+RemoteCLIP provides ``clip/remoteclip_rn50``, ``clip/remoteclip_vit_b32``, and ``clip/remoteclip_vit_l14``. The ResNet preset uses ``pool: mean``, which averages the 2048-d final feature map and probes better than the attention-pooled projection. Set ``pool: proj`` for the 1024-d CLIP image embedding.
 
 GeoRSCLIP provides ``clip/georsclip_vit_b32``, ``clip/georsclip_vit_l14``, and ``clip/georsclip_vit_h14``. The B/32 and L/14 checkpoints use QuickGELU.
 
