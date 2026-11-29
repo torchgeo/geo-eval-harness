@@ -592,6 +592,32 @@ def test_clay_preset_receives_gsd_scale_from_the_resize(mock_registry: dict[str,
     assert model.gsd == pytest.approx(2.5)
 
 
+def test_clay_v15_preset_uses_native_gsd_of_sub_metre_datasets(
+    mock_registry: dict[str, Any],
+) -> None:
+    """LoVEDA is 0.3 m at 1024 px, so its 512 px input has 0.6 m pixels; an explicit gsd wins."""
+    from geo_eval_harness.config.presets import build_model, resolve_run_config
+    from geo_eval_harness.config.run import validate_run_config
+
+    def gsd(kwargs: dict[str, Any]) -> float:
+        config = validate_run_config(
+            {
+                "model": {"name": "terratorch/clay_v1_5", "kwargs": kwargs},
+                "datasets": ["loveda"],
+                "input": {"image_size": 512},
+            }
+        )
+        _, preset = resolve_run_config(config, "loveda")
+        bands = _bands(["red", "green", "blue"], sensor="aerial")
+        model = build_model(
+            preset, bands=bands, normalization="identity", resized_from=(1024, 1024)
+        )
+        return model.gsd
+
+    assert gsd({}) == pytest.approx(0.6)
+    assert gsd({"gsd": 1.0}) == pytest.approx(2.0)
+
+
 def _sar_bands(unit: str | None, sensor: str = "s1") -> list[BandSpec]:
     return [
         BandSpec(sensor, name, name.upper(), mean=-12.0, std=4.0, min=-60.0, max=20.0, unit=unit)
