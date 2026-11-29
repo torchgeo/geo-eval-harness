@@ -73,13 +73,6 @@ class LogisticRegression:
         if self.random_state is not None:
             torch.manual_seed(self.random_state)
 
-    def _build_model(self, n_features: int, n_classes: int) -> None:
-        model = torch.nn.Linear(n_features, n_classes, bias=True)
-        torch.nn.init.zeros_(model.weight)
-        torch.nn.init.zeros_(model.bias)
-        model.to(self.device)
-        self._model = model
-
     def fit(self, X: Tensor, y: Tensor) -> Self:
         """Fit the logistic regression model on training data.
 
@@ -107,30 +100,25 @@ class LogisticRegression:
             y_tensor = y.to(self.device, dtype=torch.float32, non_blocking=True).contiguous()
             n_classes = y_tensor.shape[1]
             self.classes_ = np.arange(n_classes)
+            criterion: torch.nn.Module = torch.nn.BCEWithLogitsLoss(reduction="mean")
+            # BCE averages over samples and labels; match sklearn's weight-penalty scaling.
+            reg = 0.5 * (1.0 / self.C) / float(n_samples * n_classes)
         else:
             y_tensor = y.to(self.device, dtype=torch.long, non_blocking=True).contiguous()
             unique_classes, y_inv = torch.unique(y_tensor, sorted=True, return_inverse=True)
             self.classes_ = unique_classes.detach().cpu().numpy()
             y_tensor = y_inv
             n_classes = unique_classes.numel()
+            criterion = torch.nn.CrossEntropyLoss(reduction="mean")
+            reg = 0.5 * (1.0 / self.C) / float(n_samples)
 
         if n_samples != y_tensor.shape[0]:
             raise ValueError("X and y length mismatch.")
 
-        self._build_model(n_features, n_classes)
-        assert self._model is not None
-        model = self._model
-
-        if self.multi_label:
-            criterion = torch.nn.BCEWithLogitsLoss(reduction="mean")
-        else:
-            criterion = torch.nn.CrossEntropyLoss(reduction="mean")
-
-        # BCE averages over samples and labels; match sklearn's weight-penalty scaling.
-        if self.multi_label:
-            reg = 0.5 * (1.0 / self.C) / float(n_samples * n_classes)
-        else:
-            reg = 0.5 * (1.0 / self.C) / float(n_samples)
+        model = torch.nn.Linear(n_features, n_classes, bias=True)
+        torch.nn.init.zeros_(model.weight)
+        torch.nn.init.zeros_(model.bias)
+        self._model = model.to(self.device)
 
         if self.solver == "lbfgs":
             self.fit_lbfgs(model, X_tensor, y_tensor, criterion, reg)
