@@ -4,6 +4,7 @@ kwargs:
   factory: vit_large_patch16_224
   weights_class: ViTLarge16_Weights
   weights_member: SENTINEL1_GRD_FGMAE
+  clip_sigma: 2.0
 input:
   bands: all
 segmentation:

@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* The SSL4EO-S12 Sentinel-1 presets (DeCUR, SoftCon, and FG-MAE) set ``clip_sigma: 2.0``, so model normalization scales dB to ``[0, 1]`` over mean ± 2 std as in pretraining instead of applying torchgeo's z-score.
+
 * ``torchgeo/croma_base_s1`` and ``torchgeo/croma_large_s1`` run CROMA's Sentinel-1 radar encoder on VV and VH through a new ``modality: sar`` option of ``TorchGeoCromaBench``.
 
 * ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.

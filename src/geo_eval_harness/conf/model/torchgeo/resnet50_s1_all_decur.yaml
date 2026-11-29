@@ -4,6 +4,7 @@ kwargs:
   factory: resnet50
   weights_class: ResNet50_Weights
   weights_member: SENTINEL1_ALL_DECUR
+  clip_sigma: 2.0
 input:
   bands: all
 segmentation:
