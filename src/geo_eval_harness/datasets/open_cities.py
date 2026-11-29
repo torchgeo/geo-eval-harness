@@ -9,7 +9,6 @@ native grid, into one sparse GeoTIFF per scene. Chips are read by window; nothin
 import gzip
 import hashlib
 import io
-import logging
 import os
 from collections.abc import Callable
 from importlib import resources
@@ -30,8 +29,6 @@ from torch.utils.data import Dataset
 
 from ._transforms import select_bands
 from .base import BandSpec, BenchDataset
-
-logger = logging.getLogger(__name__)
 
 BASE_URL = "https://data.source.coop/open-cities/ai-challenge/train_tier_1"
 # source.coop answers 403 to Python's default urllib User-Agent.

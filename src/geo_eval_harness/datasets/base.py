@@ -7,7 +7,6 @@ Each family fixes its data root under ``data/``, relative to the working directo
 Torch is imported only for type checking so metadata stays available without loading it.
 """
 
-import logging
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal
@@ -20,8 +19,6 @@ if TYPE_CHECKING:
     from torch.utils.data import Dataset
 
 __all__ = ["BandSpec", "BenchDataset"]
-
-logger = logging.getLogger(__name__)
 
 
 class BenchDataset(ABC):

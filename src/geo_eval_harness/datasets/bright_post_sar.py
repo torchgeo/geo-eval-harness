@@ -134,7 +134,6 @@ class BRIGHTPostSAR(BenchDataset):
         specs = self.select_band_specs(bands)
         if specs != self.bands:
             raise ValueError("BRIGHT requires exactly the single sar band")
-        transform = select_bands([0], 1, transform)
         return BRIGHTSegmentationDataset(self.split_paths(self.data_root(), split), transform)
 
 
