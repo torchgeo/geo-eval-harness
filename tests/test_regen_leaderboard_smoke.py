@@ -167,20 +167,29 @@ def test_harmonize_drops_train_only_linear_probes() -> None:
     assert sorted(zip(out["probe"], out["score"], strict=True)) == [("knn5", 0.7), ("linear", 0.9)]
 
 
-def test_rgb_only_requests_prefer_rgb_without_mixing_poolings() -> None:
-    raw = pd.DataFrame(
-        [
-            _row("native_full", "resisc45", "linear", "all", 0.99, "bandspec_zscore")
-            | {"pool": "mean"},
-            _row("native_full", "resisc45", "linear", "rgb", 0.5, "bandspec_zscore")
-            | {"pool": "mean"},
-            _row("native_full", "resisc45", "linear", "all", 0.7, "bandspec_zscore")
-            | {"pool": "cls"},
-        ]
+@pytest.mark.parametrize(
+    ("dataset", "selectors", "view"),
+    [
+        ("resisc45", ("rgb", "all"), "RGB"),
+        ("eurosat-sar", ("vv,vh", "all", "rgb"), "Multispectral"),
+        ("eurosat-sar-spatial", ("all", "rgb"), "Multispectral"),
+    ],
+)
+def test_equivalent_band_selectors_preserve_pooling(
+    dataset: str, selectors: tuple[str, ...], view: str
+) -> None:
+    rows = [
+        _row("native_full", dataset, "linear", bands, 0.5 + i * 0.1, "bandspec_zscore")
+        | {"pool": "mean"}
+        for i, bands in enumerate(selectors)
+    ]
+    rows.append(
+        _row("native_full", dataset, "linear", selectors[-1], 0.7, "bandspec_zscore")
+        | {"pool": "cls"}
     )
-    out = rl.harmonize(raw)
-    assert set(out["bandclass"]) == {"RGB"}
-    selected, excluded = rl.select_view(out, "classification", "linear", "RGB")
+    out = rl.harmonize(pd.DataFrame(rows))
+    assert set(out["bandclass"]) == {view}
+    selected, excluded = rl.select_view(out, "classification", "linear", view)
     assert selected is not None
     assert not excluded
     assert dict(zip(selected["model"], selected["score"], strict=True)) == {

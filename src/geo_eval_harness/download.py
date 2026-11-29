@@ -222,6 +222,18 @@ def download_eurosat(output_dir: Path) -> None:
     logger.info("EuroSAT download complete.")
 
 
+def _extract_missing_tiffs(archive_path: Path) -> None:
+    """Extract missing or truncated TIFFs alongside their verified archive."""
+    target = archive_path.parent
+    with zipfile.ZipFile(archive_path) as archive:
+        for member in archive.infolist():
+            path = target / member.filename
+            if member.filename.endswith(".tif") and not (
+                path.is_file() and path.stat().st_size == member.file_size
+            ):
+                archive.extract(member, target)
+
+
 def download_eurosat_sar(output_dir: Path) -> None:
     """Download the EuroSAT-SAR archive and torchgeo's matching EuroSAT split lists."""
     target = output_dir / "eurosat-sar"
@@ -233,8 +245,7 @@ def download_eurosat_sar(output_dir: Path) -> None:
         checksums,
         allow_patterns=list(checksums),
     )
-    with zipfile.ZipFile(target / "EuroSAT-SAR.zip") as archive:
-        archive.extractall(target)
+    _extract_missing_tiffs(target / "EuroSAT-SAR.zip")
     for dataset_cls in (EuroSAT, EuroSATSpatial):
         for split, filename in dataset_cls.split_filenames.items():
             download_url(
@@ -671,13 +682,7 @@ def download_bright_post_sar(output_dir: Path) -> None:
     logger.info("Downloading %s@%s -> %s", BRIGHT_REPO, BRIGHT_REVISION, target)
     fetch_pinned(BRIGHT_REPO, BRIGHT_REVISION, target, checksums, allow_patterns=list(checksums))
     for name in checksums:
-        with zipfile.ZipFile(target / name) as archive:
-            for member in archive.infolist():
-                path = target / member.filename
-                if member.filename.endswith(".tif") and not (
-                    path.is_file() and path.stat().st_size == member.file_size
-                ):
-                    archive.extract(member, target)
+        _extract_missing_tiffs(target / name)
     for split in BRIGHTPostSAR.split_sizes:
         BRIGHTPostSAR.split_paths(target, split)
     logger.info("BRIGHT post-event SAR download complete.")

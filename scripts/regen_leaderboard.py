@@ -242,6 +242,8 @@ DATASET_DISPLAY = {
     "so2sat": "So2Sat · V2",
     "forestnet": "ForestNet · V2",
     "eurosat-spatial": "EuroSAT spatial",
+    "eurosat-sar": "EuroSAT-SAR",
+    "eurosat-sar-spatial": "EuroSAT-SAR spatial",
     "resisc45": "RESISC45",
     "burn_scars": "Burn Scars · V2",
     "caffe": "CAFFE · V2",
@@ -478,19 +480,18 @@ def _separate_pooling(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _prefer_explicit_rgb(df: pd.DataFrame) -> pd.DataFrame:
-    """Choose RGB requests over equivalent all-band requests on RGB-only datasets."""
+def _resolve_band_aliases(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep the preferred selector for each equivalent classification measurement."""
+    bands = df["bands"]
+    sar = df["dataset"].isin(["eurosat-sar", "eurosat-sar-spatial"])
+    priority = bands.where(df["dataset"].isin(RGB_ONLY_DATASETS)).map({"rgb": 0, "all": 1})
+    priority = priority.where(~sar, bands.map({"vv,vh": 0, "all": 1, "rgb": 2}))
+    priority = priority.where(df["method"].isin(["knn5", "linear"]))
     columns = [column for column in DEDUP_KEY_COLS if column != "bands"]
     keys = df.reindex(columns=columns).apply(lambda column: column.map(_canonical_key_cell))
-    explicit = pd.MultiIndex.from_frame(keys[df["bands"] == "rgb"])
-    duplicate = pd.MultiIndex.from_frame(keys).isin(explicit)
-    redundant = (
-        df["method"].isin(["knn5", "linear"])
-        & df["dataset"].isin(RGB_ONLY_DATASETS)
-        & (df["bands"] == "all")
-        & duplicate
-    )
-    return df[~redundant].copy()
+    best = priority.groupby(pd.MultiIndex.from_frame(keys), sort=False).transform("min")
+    df = df.assign(bands=bands.mask(sar & bands.isin(["rgb", "all"]), "vv,vh"))
+    return df[priority.isna() | (priority == best)]
 
 
 def harmonize(df: pd.DataFrame) -> pd.DataFrame:
@@ -504,7 +505,7 @@ def harmonize(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df = df[~df["dataset"].isin(DROPPED_DATASETS)]
     # Linear views compare probes refit on train plus validation.
-    df = _prefer_explicit_rgb(df[~train_only_linear_rows(df)])
+    df = _resolve_band_aliases(df[~train_only_linear_rows(df)])
     name = df["name"].astype(str)
 
     is_rgb_sweep = df["bands"].astype(str) == "rgb"

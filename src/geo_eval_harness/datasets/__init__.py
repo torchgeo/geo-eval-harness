@@ -25,6 +25,7 @@ from .loading import (
 )
 
 if TYPE_CHECKING:
+    from .eurosat_sar import EuroSATSAR, EuroSATSARSpatial
     from .open_cities import OpenCities
 
 __all__ = [

@@ -19,10 +19,10 @@ class _EuroSATSARSplit(Dataset):
     """Read the selected polarizations from the GeoTIFFs assigned to one split."""
 
     def __init__(
-        self, samples: list[tuple[Path, int]], indices: list[int], transform: Callable | None
+        self, samples: list[tuple[Path, int]], band_indices: list[int], transform: Callable | None
     ) -> None:
         self.samples = samples
-        self.indices = indices
+        self.band_indices = band_indices
         self.transform = transform
 
     def __len__(self) -> int:
@@ -31,7 +31,7 @@ class _EuroSATSARSplit(Dataset):
     def __getitem__(self, index: int) -> Sample:
         path, label = self.samples[index]
         with rasterio.open(path) as src:
-            image = torch.from_numpy(src.read(self.indices, out_dtype="float32"))
+            image = torch.from_numpy(src.read(self.band_indices, out_dtype="float32"))
         sample = {"image": image, "label": torch.tensor(label)}
         return self.transform(sample) if self.transform is not None else sample
 
@@ -76,7 +76,7 @@ class EuroSATSAR(BenchDataset):
             raise ValueError(f"{self.name} supports only the default partition")
         if split not in self._split_filenames:
             raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
-        indices = [self.bands.index(spec) + 1 for spec in self.select_band_specs(bands)]
+        band_indices = [self.bands.index(spec) + 1 for spec in self.select_band_specs(bands)]
         root = self.data_root()
         samples = []
         for filename in (root / self._split_filenames[split]).read_text().splitlines():
@@ -87,7 +87,7 @@ class EuroSATSAR(BenchDataset):
                     f"Missing {path}. Run `geo-eval-harness download eurosat-sar`."
                 )
             samples.append((path, self.class_names.index(class_name)))
-        return _EuroSATSARSplit(samples, indices, transform)
+        return _EuroSATSARSplit(samples, band_indices, transform)
 
 
 class EuroSATSARSpatial(EuroSATSAR):

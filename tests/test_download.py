@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import tarfile
@@ -354,6 +355,29 @@ def test_v2_direct_download_rejects_unknown_name_before_writing(tmp_path: Path) 
         download_geobench_v2_dataset("../unknown", tmp_path)
     snapshot.assert_not_called()
     assert not list(tmp_path.iterdir())
+
+
+def test_eurosat_sar_download_reuses_imagery_across_splits(tmp_path: Path) -> None:
+    target = tmp_path / "eurosat-sar"
+    target.mkdir()
+    scene = Path("EuroSAT-SAR/Forest/Forest_1.tif")
+    with zipfile.ZipFile(target / "EuroSAT-SAR.zip", "w") as archive:
+        archive.writestr(scene.as_posix(), b"pixels")
+    with (
+        mock.patch.object(download, "fetch_pinned"),
+        mock.patch.object(download, "download_url") as fetch,
+    ):
+        download.download_eurosat_sar(tmp_path)
+        assert fetch.call_args_list == [
+            mock.call(
+                dataset.url + filename, target / "EuroSAT-SAR", sha256=dataset.split_sha256s[split]
+            )
+            for dataset in (download.EuroSAT, download.EuroSATSpatial)
+            for split, filename in dataset.split_filenames.items()
+        ]
+        os.utime(target / scene, (1, 1))
+        download_datasets(["eurosat-sar-spatial"], tmp_path)
+        assert (target / scene).stat().st_mtime == 1
 
 
 def test_download_eurosat_creates_target_and_downloads_splits(tmp_path: Path) -> None:
