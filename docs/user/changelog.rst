@@ -35,6 +35,8 @@ Unreleased
 
 * ``extract_features`` pools only tensor model outputs; models that return dictionaries are not supported.
 
+* ``LogisticRegression`` drops its unused ``verbose`` argument.
+
 * KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` and ``metric`` arguments and its ``multi_label`` property; neighbors are always found by Euclidean distance.
 
 * RAMEN ViT-B (``ramen_base``) supports optical and Sentinel-1 dB classification and segmentation with resolution-aware token resampling and SHA-256-verified weights. See :doc:`models`.

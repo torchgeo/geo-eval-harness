@@ -1,6 +1,5 @@
 """Logistic regression (single-label and multi-label) with PyTorch optimizers."""
 
-import logging
 from typing import Self
 
 import numpy as np
@@ -8,8 +7,6 @@ import torch
 from torch import Tensor
 
 from geo_eval_harness.devices import resolve_device
-
-logger = logging.getLogger(__name__)
 
 
 class LogisticRegression:
@@ -35,7 +32,6 @@ class LogisticRegression:
         patience: Consecutive epochs without improvement before stopping (``adam`` only).
         random_state: Optional random seed for initialization and shuffling.
         device: Target device (``None`` for CPU, ``"auto"``, or explicit torch device).
-        verbose: Whether to log training progress.
         multi_label: Whether to fit independent sigmoid BCE heads instead of softmax.
     """
 
@@ -51,7 +47,6 @@ class LogisticRegression:
         random_state: int | None = None,
         device: str | torch.device | None = None,
         *,
-        verbose: bool = False,
         multi_label: bool = False,
     ) -> None:
         if C <= 0:
@@ -68,7 +63,6 @@ class LogisticRegression:
         self.patience = int(patience)
         self.random_state = random_state
         self.device = resolve_device("cpu" if device is None else device)
-        self.verbose = verbose
         self.multi_label = multi_label
 
         self._fitted = False
