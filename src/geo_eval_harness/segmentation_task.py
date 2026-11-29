@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
+from torchmetrics import Metric
 from torchmetrics.classification import (
     MulticlassF1Score,
     MulticlassJaccardIndex,
@@ -195,42 +196,16 @@ class SegmentationSolver:
             else nn.CrossEntropyLoss(ignore_index=self.ignore_index)
         )
 
-        self.metric = MulticlassJaccardIndex(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="macro",
-        )
-        self.metric_fw_iou = MulticlassJaccardIndex(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="weighted",
-        )
-        self.metric_precision = MulticlassPrecision(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="macro",
-        )
-        self.metric_recall = MulticlassRecall(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="macro",
-        )
-        self.metric_f1 = MulticlassF1Score(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="macro",
-        )
-        self.metric_boundary_iou = MulticlassBoundaryIoU(
-            num_classes=self.num_classes, ignore_index=self.ignore_index
-        )
-        self._all_metrics = [
-            self.metric,
-            self.metric_fw_iou,
-            self.metric_precision,
-            self.metric_recall,
-            self.metric_f1,
-            self.metric_boundary_iou,
-        ]
+        metric_args = {"num_classes": num_classes, "ignore_index": ignore_index}
+        self._boundary_iou = MulticlassBoundaryIoU(**metric_args)
+        self._metrics: dict[str, Metric] = {
+            "mIoU": MulticlassJaccardIndex(average="macro", **metric_args),
+            "fw_IoU": MulticlassJaccardIndex(average="weighted", **metric_args),
+            "precision": MulticlassPrecision(average="macro", **metric_args),
+            "recall": MulticlassRecall(average="macro", **metric_args),
+            "f1": MulticlassF1Score(average="macro", **metric_args),
+            "boundary_IoU": self._boundary_iou,
+        }
 
         self.amp = amp
         self.use_amp = amp and device.startswith("cuda") and torch.cuda.is_available()
@@ -691,15 +666,9 @@ class SegmentationSolver:
 
     def _compute_metrics(self) -> "SegMetrics":
         """Compute and return all segmentation metrics."""
-        return {
-            "mIoU": self.metric.compute().item(),
-            "fw_IoU": self.metric_fw_iou.compute().item(),
-            "precision": self.metric_precision.compute().item(),
-            "recall": self.metric_recall.compute().item(),
-            "f1": self.metric_f1.compute().item(),
-            "boundary_IoU": self.metric_boundary_iou.compute().item(),
-            "boundary_IoU_width": float(self.metric_boundary_iou.boundary_width),
-        }
+        metrics = {name: metric.compute().item() for name, metric in self._metrics.items()}
+        metrics["boundary_IoU_width"] = float(self._boundary_iou.boundary_width)
+        return metrics
 
     def _evaluation_batches(
         self, data: DataLoader | GPUTensorCache, batch_size: int
@@ -775,7 +744,7 @@ class SegmentationSolver:
         Every split reports ``loss`` alongside the metrics; training logs only the validation loss.
         """
         self.model.eval()
-        for m in self._all_metrics:
+        for m in self._metrics.values():
             m.reset()
             m.to(self.device)
 
@@ -792,7 +761,7 @@ class SegmentationSolver:
         loss_weight: torch.Tensor | int = 0
         with merge:
             for logits, masks in self._evaluation_batches(data, batch_size):
-                for m in self._all_metrics:
+                for m in self._metrics.values():
                     m.update(logits, masks)
                 weight = self._loss_weight(masks)
                 batch_loss = self.criterion(logits.float(), masks) * weight
