@@ -169,7 +169,6 @@ def test_download_verifies_stacked_splits(
         revision=download.PLANTEUR_REVISION,
         local_dir=root / "upstream",
         allow_patterns=download.PLANTEUR_FILES,
-        cache_dir=None,
     )
     assert (root / "upstream").exists() != digest_matches
     assert (root / "test_s1.npy").is_file()

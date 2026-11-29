@@ -51,7 +51,6 @@ def fetch_pinned(  # noqa: PLR0913 - snapshot_download options stay explicit
     *,
     complete_glob: str | None = None,
     allow_patterns: list[str] | None = None,
-    cache_dir: Path | None = None,
 ) -> None:
     """Download a dataset repository at an exact commit, then verify the listed files.
 
@@ -62,7 +61,6 @@ def fetch_pinned(  # noqa: PLR0913 - snapshot_download options stay explicit
         checksums: Expected digests keyed by path relative to ``local_dir``.
         complete_glob: Pattern of files that must all be listed; see :func:`verify_checksums`.
         allow_patterns: Optional repository paths to download.
-        cache_dir: Optional Hugging Face download cache.
     """
     snapshot_download(
         repo_id=repo_id,
@@ -70,7 +68,6 @@ def fetch_pinned(  # noqa: PLR0913 - snapshot_download options stay explicit
         revision=revision,
         local_dir=local_dir,
         allow_patterns=allow_patterns,
-        cache_dir=cache_dir,
     )
     verify_checksums(local_dir, checksums, complete_glob=complete_glob)
 

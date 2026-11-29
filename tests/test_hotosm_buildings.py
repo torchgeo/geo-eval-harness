@@ -144,7 +144,6 @@ def test_download_converts_pinned_snapshot(tmp_path: Path, monkeypatch: pytest.M
         revision=download.HOTOSM_REVISION,
         local_dir=root / "upstream",
         allow_patterns=["data/*.parquet"],
-        cache_dir=None,
     )
     assert sorted(path.name for path in root.iterdir()) == [
         "test.parquet",

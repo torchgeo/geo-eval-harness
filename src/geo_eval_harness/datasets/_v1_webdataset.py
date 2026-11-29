@@ -13,7 +13,6 @@ Output matches :class:`~geo_eval_harness.datasets.geobench_v1.GeoBenchv1`.
 
 import io
 import logging
-import os
 import tarfile
 from collections.abc import Callable
 from pathlib import Path
@@ -32,18 +31,12 @@ V1_HF_REPO_ID = "calebrob6/geobenchv1-webdataset"
 V1_HF_REVISION = "18c293d3a963c73e8e055a2fef6fca9e029c6e95"
 
 
-def download_sharded_root(
-    sharded_root: Path,
-    datasets: list[str] | None = None,
-    *,
-    cache_dir: str | os.PathLike[str] | None = None,
-) -> None:
+def download_sharded_root(sharded_root: Path, datasets: list[str] | None = None) -> None:
     """Download and verify the selected pickle-free V1 datasets.
 
     Args:
         sharded_root: Destination collection directory.
         datasets: Dataset names, or ``None`` for the full classification suite.
-        cache_dir: Optional Hugging Face download cache.
     """
     checksums = load_checksums("geobench_v1.sha256")
     available = {name.split("/", 1)[0] for name in checksums}
@@ -62,7 +55,6 @@ def download_sharded_root(
         sharded_root,
         {name: digest for name, digest in checksums.items() if name.split("/", 1)[0] in names},
         allow_patterns=[f"{name}/*" for name in names],
-        cache_dir=Path(cache_dir) if cache_dir is not None else None,
     )
     logger.info("GeoBench V1 download complete.")
 
