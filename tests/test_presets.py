@@ -59,6 +59,8 @@ def test_packaged_preset_is_typed_and_omits_schema_defaults(name: str) -> None:
     [
         "torchgeo/croma_base",
         "torchgeo/croma_large",
+        "torchgeo/croma_base_s1",
+        "torchgeo/croma_large_s1",
         "terratorch/clay_v1",
         "terratorch/clay_v1_cls",
         "terratorch/clay_v1_5",
