@@ -33,6 +33,7 @@ from geo_eval_harness.datasets import (
     list_datasets,
 )
 from geo_eval_harness.devices import resolve_device
+from geo_eval_harness.epoch_metrics import EpochMetricsWriter
 from geo_eval_harness.few_shot import few_shot_indices
 from geo_eval_harness.intrinsic_dim import (
     FEATURE_SPECTRUM_METRICS,
@@ -41,6 +42,7 @@ from geo_eval_harness.intrinsic_dim import (
     compute_feature_spectrum,
     compute_intrinsic_dim,
 )
+from geo_eval_harness.knn import KNNClassifier
 from geo_eval_harness.linear import LogisticRegression
 from geo_eval_harness.model_profile import ProfileTiming, measure_cpu_throughput, measure_profile
 from geo_eval_harness.models.interface import BenchModel
@@ -76,7 +78,6 @@ from geo_eval_harness.utils import (
 )
 
 if TYPE_CHECKING:
-    from geo_eval_harness.epoch_metrics import EpochMetricsWriter
     from geo_eval_harness.segmentation_task import EpochRecord, SegMetrics
 
 logger = logging.getLogger(__name__)
@@ -162,8 +163,6 @@ def evaluate_knn(
         Primary metric and bootstrap bounds, calibration (ECE/RMS-CE/MCE), and bin count.
         The default bin count is ``n_neighbors + 1``.
     """
-    from geo_eval_harness.knn import KNNClassifier
-
     x_train, y_train = train.features, train.labels
     x_test, y_test = test.features, test.labels
     seed, n_bootstrap = cfg.runtime.seed, cfg.classification.bootstrap_samples
@@ -769,14 +768,10 @@ def run_segmentation(
     yield [result.to_row() | setup for result in (row, *class_rows)]
 
 
-def _epoch_metrics_writer(
-    cfg: RunConfig, common_meta: ResultMetadata
-) -> "EpochMetricsWriter | None":
+def _epoch_metrics_writer(cfg: RunConfig, common_meta: ResultMetadata) -> EpochMetricsWriter | None:
     """Return a per-epoch JSON Lines writer when ``output.epoch_metrics`` is set."""
     if cfg.output.epoch_metrics is None:
         return None
-    from geo_eval_harness.epoch_metrics import EpochMetricsWriter
-
     identity_keys = ("dataset", "name", "bands", "partition", "image_size", "seed", "config_hash")
     identity = {key: common_meta[key] for key in identity_keys}
     identity["method"] = cfg.segmentation.method
