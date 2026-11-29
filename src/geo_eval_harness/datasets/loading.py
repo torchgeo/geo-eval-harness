@@ -311,21 +311,10 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
             f"Dataset {dataset_name!r} supports only the default partition, got {partition_name!r}."
         )
 
-    if bands == "rgb":
-        bands_tuple: tuple[str, ...] | None = tuple(bench.rgb_bands)
-    elif bands == "all" or bands is None:
-        bands_tuple = None
-    elif isinstance(bands, str):
-        raise ValueError(
-            f"Invalid bands parameter: {bands!r}. Use 'rgb', 'all', None, "
-            "or an iterable of band names."
-        )
-    else:
-        bands_tuple = tuple(bands)
-
+    specs = bench.resolve_band_specs("all" if bands is None else bands)
     transform = _ResizeTransform(image_size, interpolation) if image_size is not None else None
 
-    common: dict = {"bands": bands_tuple, "transform": transform}
+    common: dict = {"bands": tuple(spec.name for spec in specs), "transform": transform}
     if time_steps is not None:
         # Only multi-temporal wrappers accept a time axis.
         common["time_steps"] = time_steps
