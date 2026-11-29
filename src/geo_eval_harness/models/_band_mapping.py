@@ -10,81 +10,29 @@ from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 logger = logging.getLogger(__name__)
 
 
-_RGB_ALIASES = {
-    "red": "red",
-    "r": "red",
-    "b04": "red",
-    "04": "red",
-    "green": "green",
-    "g": "green",
-    "b03": "green",
-    "03": "green",
-    "blue": "blue",
-    "b": "blue",
-    "b02": "blue",
-    "02": "blue",
+#: Other accepted spellings of each canonical band name.
+_BAND_SPELLINGS: dict[str, tuple[str, ...]] = {
+    "red": ("r", "b04", "04"),
+    "green": ("g", "b03", "03"),
+    "blue": ("b", "b02", "02"),
+    "nir": ("b08", "08"),
+    "nir_narrow": ("red_edge_4", "rededge4", "b8a", "8a"),
+    "swir1": ("swir_1", "b11", "11"),
+    "swir2": ("swir_2", "b12", "12"),
+    "coastal": ("b01", "01", "coastal_aerosol"),
+    "rededge1": ("b05", "05", "red_edge_1"),
+    "rededge2": ("b06", "06", "red_edge_2"),
+    "rededge3": ("b07", "07", "red_edge_3"),
+    "watervapor": ("b09", "09", "water_vapour", "water_vapor"),
+    "cirrus": ("b10", "10", "swir_cirrus"),
+    "vv": (),
+    "vh": (),
+    "hh": (),
+    "hv": (),
 }
-
-_NIR_ALIASES = {
-    "nir": "nir",
-    "b08": "nir",
-    "08": "nir",
-    "nir_narrow": "nir_narrow",
-    "red_edge_4": "nir_narrow",
-    "rededge4": "nir_narrow",
-    "b8a": "nir_narrow",
-    "8a": "nir_narrow",
-}
-
-_SWIR_ALIASES = {
-    "swir1": "swir1",
-    "swir_1": "swir1",
-    "b11": "swir1",
-    "11": "swir1",
-    "swir2": "swir2",
-    "swir_2": "swir2",
-    "b12": "swir2",
-    "12": "swir2",
-}
-
-_S2_EXTRA = {
-    "b01": "coastal",
-    "01": "coastal",
-    "coastal": "coastal",
-    "coastal_aerosol": "coastal",
-    "b05": "rededge1",
-    "05": "rededge1",
-    "rededge1": "rededge1",
-    "red_edge_1": "rededge1",
-    "b06": "rededge2",
-    "06": "rededge2",
-    "rededge2": "rededge2",
-    "red_edge_2": "rededge2",
-    "b07": "rededge3",
-    "07": "rededge3",
-    "rededge3": "rededge3",
-    "red_edge_3": "rededge3",
-    "b09": "watervapor",
-    "09": "watervapor",
-    "watervapor": "watervapor",
-    "water_vapour": "watervapor",
-    "water_vapor": "watervapor",
-    "b10": "cirrus",
-    "10": "cirrus",
-    "cirrus": "cirrus",
-    "swir_cirrus": "cirrus",
-}
-
-_SAR = {"vv": "vv", "vh": "vh", "hh": "hh", "hv": "hv"}
-
 _BAND_ALIASES: dict[str, str] = {
-    **_RGB_ALIASES,
-    **_NIR_ALIASES,
-    **_SWIR_ALIASES,
-    **_S2_EXTRA,
-    **_SAR,
+    spelling: name for name, others in _BAND_SPELLINGS.items() for spelling in (name, *others)
 }
-
 
 #: Sentinel-2A MSI center wavelengths in micrometers, from ESA's spectral response data.
 #: Used when a band has no wavelength_um; values for other sensors are approximate.
