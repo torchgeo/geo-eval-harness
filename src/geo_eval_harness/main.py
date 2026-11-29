@@ -2,10 +2,10 @@
 
 import logging
 import os
-from collections.abc import Callable, Iterator, Sequence, Sized
+from collections.abc import Callable, Iterator, Mapping, Sequence, Sized
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict
 
 import numpy as np
 import torch
@@ -76,6 +76,9 @@ if TYPE_CHECKING:
     from geo_eval_harness.segmentation_task import EpochRecord, SegMetrics
 
 logger = logging.getLogger(__name__)
+
+#: Per-model output directory of each kind of result row.
+type OutputKind = Literal["models", "profiles", "intrinsic_dim"]
 
 
 class ResultMetadata(TypedDict):
@@ -718,7 +721,7 @@ def evaluate_segmentation(
     )
 
 
-def _resolve_output_path(cfg: RunConfig, subdirectory: str = "models") -> str:
+def _resolve_output_path(cfg: RunConfig, subdirectory: OutputKind = "models") -> str:
     """Return an explicit file or the model's CSV beneath the shared output root.
 
     An explicit ``output.file`` routes metrics, profile, and intrinsic-dimension
@@ -825,8 +828,8 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     common_meta: ResultMetadata,
     *,
     strict: bool = False,
-) -> Iterator[tuple[list[dict], list[dict], list[dict]]]:
-    """Yield each completed probe or feature measurement for immediate persistence."""
+) -> Iterator[tuple[OutputKind, list[dict]]]:
+    """Yield each completed measurement's output kind and rows for immediate persistence."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
     knn_k = cfg.classification.knn_k
     linear = cfg.classification.linear
@@ -872,7 +875,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
             mce=knn_cal["mce"],
             calibration_n_bins=knn_n_bins,
         ).to_row()
-        yield [row], [], []
+        yield "models", [row]
 
     if not plan.skip_linear:
         try:
@@ -908,7 +911,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 temperature=lin_cal_ts["temperature"],
                 calibration_n_bins=cal_n_bins_linear,
             ).to_row()
-            yield [row], [], []
+            yield "models", [row]
     if not plan.skip_id:
         id_rows = evaluate_intrinsic_dim(
             {"train": x_train, "val": x_val, "test": x_test},
@@ -916,11 +919,11 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
             common_meta,
             only_metrics=plan.id_missing_metrics if cfg.output.resume else None,
         )
-        yield [], id_rows, []
+        yield "intrinsic_dim", id_rows
 
     if not plan.skip_profile:
         profile_rows = evaluate_profile(model, train_loader, cfg, common_meta)
-        yield [], [], profile_rows
+        yield "profiles", profile_rows
 
 
 def instantiate_dataset_model(
@@ -1037,7 +1040,7 @@ def run_dataset(
     *,
     strict: bool = False,
     device: torch.device | None = None,
-) -> Iterator[tuple[list[dict], list[dict], list[dict]]]:
+) -> Iterator[tuple[OutputKind, list[dict]]]:
     """Load and evaluate one dataset unless resume marks it complete."""
     ds_cls = get_bench_dataset_class(ds_name)
 
@@ -1079,40 +1082,30 @@ def run_dataset(
     if ds_cls.task == "segmentation":
         loaders = _cache_segmentation_loaders(cfg, ds_name, loaders)
         for rows in run_segmentation(cfg, model, loaders, common_meta):
-            yield rows, [], []
+            yield "models", rows
         return
-    for rows, id_rows, profile_rows in run_classification(
-        cfg, plan, model, loaders, common_meta, strict=strict
-    ):
-        if cfg.output.resume:
-            id_rows = filter_completed_metric_rows(id_rows, completed.completed_metrics, KEY_COLS)
-            profile_rows = filter_completed_metric_rows(
-                profile_rows, completed.completed_metrics, KEY_COLS
-            )
-        yield rows, id_rows, profile_rows
+    for kind, rows in run_classification(cfg, plan, model, loaders, common_meta, strict=strict):
+        if cfg.output.resume and kind != "models":
+            rows = filter_completed_metric_rows(rows, completed.completed_metrics, KEY_COLS)
+        yield kind, rows
 
 
-def load_completed_outputs(
-    cfg: RunConfig,
-    output_path: str,
-    profile_output_path: str,
-    intrinsic_dim_output_path: str,
-) -> tuple[set[tuple[str, ...]], dict[str, set[tuple[str, ...]]]]:
+def load_completed_outputs(cfg: RunConfig, output_paths: Mapping[OutputKind, str]) -> ResumeState:
     """Read each distinct output once, merging side files only into metric resume keys."""
     completed_runs: set[tuple[str, ...]] = set()
     completed_metrics: dict[str, set[tuple[str, ...]]] = {}
     if cfg.output.resume:
-        for path in {output_path, profile_output_path, intrinsic_dim_output_path}:
+        for path in set(output_paths.values()):
             if not os.path.exists(path):
                 continue
             runs, metrics = load_completed(path)
-            if path == output_path:
+            if path == output_paths["models"]:
                 completed_runs.update(runs)
             for metric_name, keys in metrics.items():
                 completed_metrics.setdefault(metric_name, set()).update(keys)
             logger.info("Resume mode: Found %d existing results in %s", len(runs), path)
 
-    return completed_runs, completed_metrics
+    return ResumeState(completed_runs, completed_metrics)
 
 
 def main(cfg: RunConfig, *, strict: bool = False) -> None:
@@ -1125,23 +1118,16 @@ def main(cfg: RunConfig, *, strict: bool = False) -> None:
     torch.set_float32_matmul_precision(cfg.runtime.matmul_precision)
     dataset_names = _expand_dataset_list(cfg.datasets)
 
-    output_path = _resolve_output_path(cfg)
-    profile_output_path = _resolve_output_path(cfg, "profiles")
-    intrinsic_dim_output_path = _resolve_output_path(cfg, "intrinsic_dim")
-    output_paths = {output_path, profile_output_path, intrinsic_dim_output_path}
-    for path in output_paths:
+    output_paths: dict[OutputKind, str] = {
+        kind: _resolve_output_path(cfg, kind) for kind in ("models", "profiles", "intrinsic_dim")
+    }
+    distinct_paths = sorted(set(output_paths.values()))
+    for path in distinct_paths:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
 
-    completed_runs, completed_metrics = load_completed_outputs(
-        cfg, output_path, profile_output_path, intrinsic_dim_output_path
-    )
-    completed = ResumeState(completed_runs, completed_metrics)
+    completed = load_completed_outputs(cfg, output_paths)
     for ds_name in tqdm(dataset_names, desc="Datasets"):
-        for all_rows, id_out_rows, profile_out_rows in run_dataset(
-            cfg, ds_name, completed, strict=strict, device=device
-        ):
-            append_rows_atomic(output_path, all_rows)
-            append_rows_atomic(intrinsic_dim_output_path, id_out_rows)
-            append_rows_atomic(profile_output_path, profile_out_rows)
+        for kind, rows in run_dataset(cfg, ds_name, completed, strict=strict, device=device):
+            append_rows_atomic(output_paths[kind], rows)
 
-    logger.info("Benchmark complete. Results appended to %s", ", ".join(sorted(output_paths)))
+    logger.info("Benchmark complete. Results appended to %s", ", ".join(distinct_paths))
