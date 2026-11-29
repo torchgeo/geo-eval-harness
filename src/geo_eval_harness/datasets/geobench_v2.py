@@ -117,11 +117,6 @@ class GeoBenchv2(Dataset):
         **kwargs: Any,
     ) -> None:
         super().__init__()
-        if dataset_name not in _V2_SOURCES:
-            raise KeyError(
-                f"Unknown GeoBench V2 dataset '{dataset_name}'. "
-                f"Available: {', '.join(list_v2_datasets())}"
-            )
         # Import GeoBench V2 only when needed to keep CLI startup fast.
         import geobench_v2.datasets as _gb_v2
 
