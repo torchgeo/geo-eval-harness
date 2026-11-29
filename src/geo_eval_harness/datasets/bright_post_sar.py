@@ -79,9 +79,11 @@ class BRIGHTPostSAR(BenchDataset):
             raise ValueError(f"BRIGHT: damage labels outside 0..3 in {path}")
         return mask
 
-    def _tiles(self, split: str, transform: Callable[[Sample], Sample] | None) -> UInt8TilePairs:
-        paths = self.split_paths(self.data_root(), split)
-        return UInt8TilePairs(paths, self.raster_size, self.decode_mask, transform)
+    def channel_copies(self, bands: tuple[str, ...] | None) -> int:
+        """Return how often the SAR channel is served: once, for exactly the ``sar`` band."""
+        if self.select_band_specs(bands) != self.bands:
+            raise ValueError("BRIGHT requires exactly the single sar band")
+        return 1
 
     def get_dataset(
         self,
@@ -94,10 +96,9 @@ class BRIGHTPostSAR(BenchDataset):
         """Load raw post-event SAR bytes as float32 with native damage labels."""
         if partition != "default":
             raise ValueError("BRIGHT supports only the default partition")
-        specs = self.select_band_specs(bands)
-        if specs != self.bands:
-            raise ValueError("BRIGHT requires exactly the single sar band")
-        return self._tiles(split, transform)
+        transform = select_bands([0] * self.channel_copies(bands), 1, transform)
+        paths = self.split_paths(self.data_root(), split)
+        return UInt8TilePairs(paths, self.raster_size, self.decode_mask, transform)
 
 
 class BRIGHTPostSARRGB(BRIGHTPostSAR):
@@ -118,17 +119,6 @@ class BRIGHTPostSARRGB(BRIGHTPostSAR):
         for name in ("red", "green", "blue")
     ]
 
-    def get_dataset(
-        self,
-        split: str,
-        *,
-        partition: str = "default",
-        bands: tuple[str, ...] | None = None,
-        transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
-        """Load the SAR tile once and repeat it into one identical channel per selected band."""
-        if partition != "default":
-            raise ValueError("BRIGHT supports only the default partition")
-        copies = len(self.select_band_specs(bands))
-        transform = select_bands([0] * copies, 1, transform)
-        return self._tiles(split, transform)
+    def channel_copies(self, bands: tuple[str, ...] | None) -> int:
+        """Return one copy of the SAR channel per selected band."""
+        return len(self.select_band_specs(bands))
