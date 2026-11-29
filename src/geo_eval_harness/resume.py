@@ -47,6 +47,16 @@ _UNHASHED_ADAPTATION_FIELDS = {
     Adaptation.FULL: _LORA_FIELDS - {"backbone_learning_rate"},
 }
 
+#: Segmentation options hashed only when set (truthy), so rows stored without them still match.
+_OPTIONAL_SEGMENTATION_FIELDS = (
+    "weight_decay",
+    "head_dropout",
+    "early_stopping_patience",
+    "lora_last_blocks",
+    "feature_standardize",
+    "gradient_checkpointing",
+)
+
 
 def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
     """Fingerprint result-affecting settings for one resolved image run.
@@ -93,17 +103,6 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
         ) | {"selection_protocol": "best-validation-miou"}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
-
-
-#: Segmentation options hashed only when set (truthy), so rows stored without them still match.
-_OPTIONAL_SEGMENTATION_FIELDS = (
-    "weight_decay",
-    "head_dropout",
-    "early_stopping_patience",
-    "lora_last_blocks",
-    "feature_standardize",
-    "gradient_checkpointing",
-)
 
 
 def _unset_segmentation_fields(segmentation: SegmentationConfig) -> set[str]:

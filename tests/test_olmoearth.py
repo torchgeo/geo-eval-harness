@@ -34,6 +34,9 @@ requires_olmoearth = pytest.mark.skipif(
     reason="olmoearth-pretrain-minimal not installed (pip install 'geo-eval-harness[olmoearth]')",
 )
 
+# Embedding widths from the released Hugging Face model configs.
+EXPECTED_DIM = {"nano": 128, "tiny": 192, "small": 384, "base": 768, "large": 1024}
+
 
 def _rgb_bands() -> list[BandSpec]:
     return [
@@ -498,10 +501,6 @@ def test_every_released_checkpoint_is_pinned() -> None:
     assert all(re.fullmatch(r"[0-9a-f]{40}", r) for r in olmoearth.CHECKPOINT_REVISIONS.values())
     assert set(checksums) == {f"{n}/{f}" for n in names for f in ("config.json", "weights.pth")}
     assert all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in checksums.values())
-
-
-# Embedding widths from the released Hugging Face model configs.
-EXPECTED_DIM = {"nano": 128, "tiny": 192, "small": 384, "base": 768, "large": 1024}
 
 
 @requires_olmoearth

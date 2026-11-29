@@ -32,16 +32,22 @@ from geo_eval_harness.models.anysat import (
 
 _S2_ALL = ["b01", "b02", "b03", "b04", "b05", "b06", "b07", "b08", "b8a", "b09", "b11", "b12"]
 
+_S1_DB = [
+    BandSpec("s1", "vv", "VV", mean=-10.0, std=4.0, min=-50.0, max=10.0),
+    BandSpec("s1", "vh", "VH", mean=-12.0, std=5.0, min=-50.0, max=10.0),
+]
+
+_HUB_REPO = os.environ.get("ANYSAT_HUB_REPO", ANYSAT_REPO)
+_SEG_REGEX = ModelPreset.model_validate(
+    load_yaml(model_config_path("anysat_base_seg"))
+).segmentation.lora_target_modules
+
 
 def _bands(sensor: str, names: list[str], mean: float = 0.0, std: float = 1.0) -> list[BandSpec]:
     return [BandSpec(sensor, n, n.upper(), mean=mean, std=std, min=0.0, max=1.0) for n in names]
 
 
 _S2 = _bands("s2", _S2_ALL)
-_S1_DB = [
-    BandSpec("s1", "vv", "VV", mean=-10.0, std=4.0, min=-50.0, max=10.0),
-    BandSpec("s1", "vh", "VH", mean=-12.0, std=5.0, min=-50.0, max=10.0),
-]
 _RGB = _bands("aerial", ["red", "green", "blue"])
 
 
@@ -319,11 +325,6 @@ def test_presets_build_for_every_dataset_override(fake_hub: dict[str, Any], name
 
 
 # --- slow: real AnySat code (tiny random init) -------------------------------------------------
-
-_HUB_REPO = os.environ.get("ANYSAT_HUB_REPO", ANYSAT_REPO)
-_SEG_REGEX = ModelPreset.model_validate(
-    load_yaml(model_config_path("anysat_base_seg"))
-).segmentation.lora_target_modules
 
 
 def _blocks(model: AnySatBenchModel) -> nn.ModuleList:

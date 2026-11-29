@@ -40,6 +40,87 @@ from ._seco import normalize_seco
 from ._torchgeo_bands import CheckpointBands, checkpoint_band_order
 from .interface import BenchModel
 
+_DEO_TARGET_SIZE = 224
+
+_UNIT_EXPECTED_SOURCE: dict[str, InputUnit] = {
+    "uint8_div255": InputUnit.UINT8,
+    "reflectance_0_1": InputUnit.REFLECTANCE_0_1,
+    "s2_dn_div10000": InputUnit.S2_DN,
+    "s2_tci_div255": InputUnit.S2_TCI,
+}
+
+_SCALEMAE_PATCH_SIZE = 16
+
+#: DOFA's SAR placeholder: ``"2": [3.75, 3.75]`` for VH/VV.
+#: Source: github.com/zhu-xlab/DOFA, ``pretraining/datasets/waves.json``.
+#: This value marks a radar channel; it is not a physical optical wavelength.
+_DOFA_SAR_WAVELENGTH_UM = 3.75
+_SAR_SENSORS = frozenset({"s1", "sar"})
+
+_DEO_RGB_BANDS = ["red", "green", "blue"]
+_DEO_S2_BANDS = [
+    "red",
+    "green",
+    "blue",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "swir1",
+    "swir2",
+]
+# DEO-FM (github.com/wolfilip/DEO-FM, DEO/utils/augmentations.py) has two 10-channel
+# Normalize objects with the same 7 multispectral values: normalize_hr (aerial RGB in
+# reflectance, ~0.4; torchgeo's DEO_SWIN.transforms) for the RGB patch embedding, and
+# normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles.
+_DEO_RGB_MEAN = (0.4182007312774658, 0.4214799106121063, 0.3991275727748871)
+_DEO_RGB_STD = (0.28774282336235046, 0.27541765570640564, 0.2764017581939697)
+_DEO_S2_MEAN = (
+    1136.26026392,
+    1120.77120066,
+    1184.3824625,
+    1263.73947144,
+    1645.40315151,
+    1846.87040806,
+    1762.59530783,
+    1972.62420416,
+    1732.16362238,
+    1247.91870117,
+)
+_DEO_S2_STD = (
+    965.23119807,
+    712.12507725,
+    650.2842772,
+    948.9819932,
+    1108.06650639,
+    1258.36394548,
+    1233.1492281,
+    1364.38688993,
+    1310.36996126,
+    1087.6020813,
+)
+
+_CROMA_S2_12 = [
+    "coastal",
+    "blue",
+    "green",
+    "red",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "watervapor",
+    "swir1",
+    "swir2",
+]
+
+# Negative SAR polarization codes ignore orbit direction, which BandSpec does not provide.
+# github.com/Panopticon-FM/panopticon/blob/main/dinov2/configs/data/satellites/sentinel1.yaml.
+_PANOPTICON_SAR_MU: dict[str, float] = {"vv": -1.0, "vh": -2.0, "hh": -3.0, "hv": -4.0}
+_PANOPTICON_PATCH_SIZE = 14
+
 
 def _resolve_torchgeo_factory(factory_name: str) -> Callable[..., Any]:
     """Return the model-factory function from ``torchgeo.models``."""
@@ -144,9 +225,6 @@ def _require_input_size(name: str, images: torch.Tensor, img_size: int) -> None:
         )
 
 
-_DEO_TARGET_SIZE = 224
-
-
 def _extract_normalize_transforms(weights: Any) -> nn.Sequential | None:
     """Copy the ``Normalize`` layers of a torchgeo weights transform as out-of-place layers.
 
@@ -169,14 +247,6 @@ def _extract_normalize_transforms(weights: Any) -> nn.Sequential | None:
     if not norms:
         return None
     return nn.Sequential(*norms)
-
-
-_UNIT_EXPECTED_SOURCE: dict[str, InputUnit] = {
-    "uint8_div255": InputUnit.UINT8,
-    "reflectance_0_1": InputUnit.REFLECTANCE_0_1,
-    "s2_dn_div10000": InputUnit.S2_DN,
-    "s2_tci_div255": InputUnit.S2_TCI,
-}
 
 
 def _checkpoint_normalization(
@@ -529,9 +599,6 @@ class TorchGeoViTBench(_TorchGeoBackboneBench):
         return patches.transpose(1, 2).reshape(tokens.shape[0], tokens.shape[2], *grid)
 
 
-_SCALEMAE_PATCH_SIZE = 16
-
-
 class TorchGeoScaleMAEBench(_TorchGeoBackboneBench):
     """Wrapper for torchgeo ScaleMAE-Large.
 
@@ -611,13 +678,6 @@ class TorchGeoScaleMAEBench(_TorchGeoBackboneBench):
             images = _auto_resize(images, self.target_size)
         tokens = self.backbone.forward_features(images)  # (B, N+1, D)
         return pool_tokens(tokens, mode=self.pool)
-
-
-#: DOFA's SAR placeholder: ``"2": [3.75, 3.75]`` for VH/VV.
-#: Source: github.com/zhu-xlab/DOFA, ``pretraining/datasets/waves.json``.
-#: This value marks a radar channel; it is not a physical optical wavelength.
-_DOFA_SAR_WAVELENGTH_UM = 3.75
-_SAR_SENSORS = frozenset({"s1", "sar"})
 
 
 def _resolve_dofa_wavelengths(
@@ -791,51 +851,6 @@ class TorchGeoEarthLocBench(_TorchGeoBackboneBench):
         return self.backbone(images)
 
 
-_DEO_RGB_BANDS = ["red", "green", "blue"]
-_DEO_S2_BANDS = [
-    "red",
-    "green",
-    "blue",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "swir1",
-    "swir2",
-]
-# DEO-FM (github.com/wolfilip/DEO-FM, DEO/utils/augmentations.py) has two 10-channel
-# Normalize objects with the same 7 multispectral values: normalize_hr (aerial RGB in
-# reflectance, ~0.4; torchgeo's DEO_SWIN.transforms) for the RGB patch embedding, and
-# normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles.
-_DEO_RGB_MEAN = (0.4182007312774658, 0.4214799106121063, 0.3991275727748871)
-_DEO_RGB_STD = (0.28774282336235046, 0.27541765570640564, 0.2764017581939697)
-_DEO_S2_MEAN = (
-    1136.26026392,
-    1120.77120066,
-    1184.3824625,
-    1263.73947144,
-    1645.40315151,
-    1846.87040806,
-    1762.59530783,
-    1972.62420416,
-    1732.16362238,
-    1247.91870117,
-)
-_DEO_S2_STD = (
-    965.23119807,
-    712.12507725,
-    650.2842772,
-    948.9819932,
-    1108.06650639,
-    1258.36394548,
-    1233.1492281,
-    1364.38688993,
-    1310.36996126,
-    1087.6020813,
-)
-
-
 class TorchGeoDEOBench(BenchModel):
     """DEO Swin-B wrapper for native RGB or Sentinel-2 inputs.
 
@@ -992,22 +1007,6 @@ class TorchGeoDEOBench(BenchModel):
         return features.mean(dim=(1, 2))
 
 
-_CROMA_S2_12 = [
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-]
-
-
 class TorchGeoCromaBench(_TorchGeoBackboneBench):
     """CROMA single-modality path: one encoder and its GAP-FFN head.
 
@@ -1105,12 +1104,6 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
         )
         encodings = self.backbone.s2_encoder(imgs=x_opt, attn_bias=self.backbone.attn_bias)
         return self.backbone.s2_GAP_FFN(encodings.mean(dim=1))
-
-
-# Negative SAR polarization codes ignore orbit direction, which BandSpec does not provide.
-# github.com/Panopticon-FM/panopticon/blob/main/dinov2/configs/data/satellites/sentinel1.yaml.
-_PANOPTICON_SAR_MU: dict[str, float] = {"vv": -1.0, "vh": -2.0, "hh": -3.0, "hv": -4.0}
-_PANOPTICON_PATCH_SIZE = 14
 
 
 def _resolve_panopticon_chn_ids(bands: list[BandSpec]) -> list[float]:

@@ -258,6 +258,10 @@ logger = logging.getLogger(__name__)
 | Constants | `SCREAMING_SNAKE_CASE` | `NUM_CLASSES_PER_DATASET` |
 | Private methods | `_leading_underscore` | `_load_sample_metadata` |
 
+### Module Constants
+
+Declare module-level constants at the top of the file, below the imports and before the first function or class. A constant may follow a definition only when its value uses a later function or class, such as a registry of the classes above it.
+
 ### Type Annotations
 
 Always annotate function signatures:

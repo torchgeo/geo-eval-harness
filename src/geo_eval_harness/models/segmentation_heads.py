@@ -13,6 +13,8 @@ from geo_eval_harness.devices import float64_device
 if TYPE_CHECKING:
     from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
 
+_INTERPOLATION_MATRICES: dict[tuple[int, int, torch.device], torch.Tensor] = {}
+
 
 def _resize_bilinear(x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
     """Bilinearly resize ``(B, C, h, w)`` maps to *size*, returning *x* when it already matches."""
@@ -405,9 +407,6 @@ class FPNHead(nn.Module):
 
         logits = self.fpn_head(torch.cat(aligned, dim=1))
         return _resize_bilinear(logits, (input_h, input_w))
-
-
-_INTERPOLATION_MATRICES: dict[tuple[int, int, torch.device], torch.Tensor] = {}
 
 
 def _bilinear_matrix(size_in: int, size_out: int, device: torch.device) -> torch.Tensor:

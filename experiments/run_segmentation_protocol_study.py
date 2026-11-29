@@ -30,6 +30,21 @@ from geo_eval_harness.config.run import RunConfig
 logger = logging.getLogger(__name__)
 VAL_PATTERN = re.compile(r"Epoch (\d+) Val mIoU: (\S+)")
 
+MODELS = [
+    Model("timm/convnext_large_dinov3", "convnext_large_dinov3", 8, 8),
+    Model("timm/resnet50", "resnet50", 32, 8),
+    Model("timm/efficientnet_b0", "efficientnet_b0", 32, 8),
+    Model("timm/densenet121", "densenet121", 16, 8),
+    Model("timm/maxvit_tiny_tf_224", "maxvit_tiny_tf_224", 12, 8),
+    Model("torchgeo/scalemae_large_fmow", "tgeo_scalemae_large_fmow", 8, 8),
+    Model(
+        "torchgeo/swinv2b_s2rgb_satlas_mi",
+        "tgeo_swinv2b_s2rgb_satlas_mi",
+        8,
+        8,
+    ),
+]
+
 
 @dataclass(frozen=True)
 class Variant:
@@ -63,20 +78,6 @@ class Job:
         return f"{self.model.name}__{self.dataset.name}__{self.variant.name}"
 
 
-MODELS = [
-    Model("timm/convnext_large_dinov3", "convnext_large_dinov3", 8, 8),
-    Model("timm/resnet50", "resnet50", 32, 8),
-    Model("timm/efficientnet_b0", "efficientnet_b0", 32, 8),
-    Model("timm/densenet121", "densenet121", 16, 8),
-    Model("timm/maxvit_tiny_tf_224", "maxvit_tiny_tf_224", 12, 8),
-    Model("torchgeo/scalemae_large_fmow", "tgeo_scalemae_large_fmow", 8, 8),
-    Model(
-        "torchgeo/swinv2b_s2rgb_satlas_mi",
-        "tgeo_swinv2b_s2rgb_satlas_mi",
-        8,
-        8,
-    ),
-]
 DATASETS = [
     Dataset("burn_scars", "all"),
     Dataset("cloudsen12", "rgb"),

@@ -140,6 +140,8 @@ DOWNLOADABLE_DATASETS: tuple[str, ...] = (
     V1_DATASETS + DEFAULT_V2_DATASETS + TORCHGEO_DATASETS + DIRECT_DATASETS + SEN1FLOODS11_DATASETS
 )
 
+SEN1FLOODS11_URL = "https://storage.googleapis.com/sen1floods11/v1.1"
+
 
 def _validate_names(names: list[str]) -> list[str]:
     """Map names to their downloads, validating and deduplicating before creating roots."""
@@ -632,9 +634,6 @@ def download_openearthmap_sar(output_dir: Path) -> None:
     for split in OpenEarthMapSAR.split_sizes:
         OpenEarthMapSAR.split_paths(target, split)
     logger.info("OpenEarthMap-SAR download complete.")
-
-
-SEN1FLOODS11_URL = "https://storage.googleapis.com/sen1floods11/v1.1"
 
 
 def download_sen1floods11(output_dir: Path) -> None:

@@ -23,6 +23,14 @@ _S2 = [
     ("b12", "swir2", 2.19),
 ]
 
+_LAYERS = [
+    "feat_extr.features.6",
+    "feat_extr.features.4",
+    "feat_extr.features.2",
+    "feat_extr.features.0",
+]
+_LORA = r"feat_extr\.features\.\d+\.\d+\.(attn\.(qkv|proj)|mlp\.[03])"
+
 
 def _s2_bands() -> list[BandSpec]:
     return [
@@ -87,15 +95,6 @@ def test_dataset_zscore_normalization_uses_band_stats(stub_backbone: None) -> No
     model = TorchGeoDEOBench(_rgb_bands(), mode="rgb", normalization="bandspec_zscore")
     out = model.normalize_inputs(torch.full((1, 3, 2, 2), 150.0))
     torch.testing.assert_close(out, torch.ones_like(out))
-
-
-_LAYERS = [
-    "feat_extr.features.6",
-    "feat_extr.features.4",
-    "feat_extr.features.2",
-    "feat_extr.features.0",
-]
-_LORA = r"feat_extr\.features\.\d+\.\d+\.(attn\.(qkv|proj)|mlp\.[03])"
 
 
 @pytest.mark.parametrize("mode", ["frozen", "lora"])

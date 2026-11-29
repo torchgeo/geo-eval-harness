@@ -39,6 +39,15 @@ MAX_NONFINITE_FRACTION = 0.05
 # Leave room for decoder activations when placing a feature cache on CUDA.
 _CACHE_HEADROOM_BYTES = 6 * 2**30
 
+#: Heads built as ``Head(channels_list, num_classes, hidden_dim=...)``.
+_HIDDEN_DIM_HEADS: dict[str, type[nn.Module]] = {
+    "conv_block": ConvBlockHead,
+    "fpn": FPNHead,
+    "dpt": DPTHead,
+    "upernet": UPerNetHead,
+    "unet": UNetHead,
+}
+
 
 class NonFiniteFeaturesError(FloatingPointError):
     """Backbone features contain ``inf`` or ``NaN``, for example after a float16 overflow.
@@ -59,16 +68,6 @@ def check_finite_features(features: list[torch.Tensor]) -> None:
 def _finite_samples(features: list[torch.Tensor]) -> torch.Tensor:
     """Return a ``(N,)`` mask of the samples whose features are finite in every layer."""
     return torch.stack([torch.isfinite(f).flatten(1).all(dim=1) for f in features]).all(dim=0)
-
-
-#: Heads built as ``Head(channels_list, num_classes, hidden_dim=...)``.
-_HIDDEN_DIM_HEADS: dict[str, type[nn.Module]] = {
-    "conv_block": ConvBlockHead,
-    "fpn": FPNHead,
-    "dpt": DPTHead,
-    "upernet": UPerNetHead,
-    "unet": UNetHead,
-}
 
 
 def _resolve_num_prefix_tokens(backbone: nn.Module) -> int | None:

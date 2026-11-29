@@ -19,11 +19,6 @@ from geo_eval_harness.devices import resolve_device
 
 logger = logging.getLogger(__name__)
 
-
-class DegenerateManifoldError(ValueError):
-    """Raised when an estimator returns a non-finite intrinsic dimension."""
-
-
 SUPPORTED_ESTIMATORS: tuple[str, ...] = get_args(IntrinsicDimensionEstimator)
 
 FEATURE_SPECTRUM_METRICS: tuple[str, ...] = (
@@ -33,6 +28,10 @@ FEATURE_SPECTRUM_METRICS: tuple[str, ...] = (
     "pc10_variance_ratio",
     "spectral_anisotropy",
 )
+
+
+class DegenerateManifoldError(ValueError):
+    """Raised when an estimator returns a non-finite intrinsic dimension."""
 
 
 class DegenerateSpectrumError(ValueError):

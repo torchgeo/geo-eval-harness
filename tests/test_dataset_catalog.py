@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
     from torch.utils.data import Dataset
 
+_CLASSIFICATION = [name for name in list_datasets() if get_dataset_task(name) == "classification"]
+
 
 @pytest.fixture(params=["classification", "segmentation"])
 def registered_dataset(
@@ -116,9 +118,6 @@ def test_catalog_task_matches_registered_wrapper(capsys: pytest.CaptureFixture[s
         if shown != {"name": name, "task": get_bench_dataset_class(name).task}:
             mismatches[name] = shown
     assert not mismatches
-
-
-_CLASSIFICATION = [name for name in list_datasets() if get_dataset_task(name) == "classification"]
 
 
 @pytest.mark.parametrize("name", _CLASSIFICATION)

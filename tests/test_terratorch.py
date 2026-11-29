@@ -24,6 +24,21 @@ requires_terratorch = pytest.mark.skipif(
     reason="terratorch not installed",
 )
 
+_S2L2A_FULL = [
+    "coastal",
+    "blue",
+    "green",
+    "red",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "watervapor",
+    "swir1",
+    "swir2",
+]
+
 
 def _bands(names: list[str], sensor: str = "s2") -> list[BandSpec]:
     return [
@@ -201,22 +216,6 @@ def test_clay_without_any_clay_band_raises(mock_registry: dict[str, Any]) -> Non
     with pytest.raises(ValueError, match="none of the target bands"):
         TerraTorchClayBench(bands=_bands(["vv", "vh"], sensor="sar"), normalization="identity")
     assert mock_registry["build_calls"] == []
-
-
-_S2L2A_FULL = [
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-]
 
 
 def test_terramind_full_s2l2a_no_band_selection(mock_registry: dict[str, Any]) -> None:
