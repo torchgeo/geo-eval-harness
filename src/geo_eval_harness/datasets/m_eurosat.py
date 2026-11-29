@@ -13,7 +13,6 @@ class MEurosat(_V1Dataset):
     """
 
     name = "m-eurosat"
-    task = "classification"
     num_classes = 10
     class_names: ClassVar[tuple[str, ...]] = (
         "Industrial Buildings",
@@ -27,7 +26,6 @@ class MEurosat(_V1Dataset):
         "Pasture",
         "Forest",
     )
-    rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 2000, "val": 1000, "test": 1000}
 
     # The HDF5 keys 08A through 12 store B09, B10, B11, B12 and B8A in EuroSAT GeoTIFF order.

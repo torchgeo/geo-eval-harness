@@ -7,7 +7,7 @@ Standard V1 downloads use JSON tar shards instead.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 import h5py
 from torch.utils.data import Dataset
@@ -86,6 +86,8 @@ class _V1Dataset(BenchDataset):
     ``recursix/geo-bench-1.0`` release, whose order matches the stored labels.
     """
 
+    task = "classification"
+    rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     supports_partitions = True
 
     @classmethod
