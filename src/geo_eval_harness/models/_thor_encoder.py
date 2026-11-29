@@ -16,6 +16,7 @@ from typing import cast
 import torch
 import torch.nn.functional as F
 from einops import rearrange
+from timm.layers import Mlp
 from torch import nn
 
 #: Band groups in THOR's token order (``_default_input_params["groups"]`` upstream). Bands of a
@@ -116,18 +117,6 @@ class _Attention(nn.Module):
         return self.proj(rearrange(out, "batch head token dim -> batch token (head dim)"))
 
 
-class _Mlp(nn.Module):
-    def __init__(self, dim: int, hidden: int) -> None:
-        super().__init__()
-        self.fc1 = nn.Linear(dim, hidden)
-        self.act = nn.GELU()
-        self.fc2 = nn.Linear(hidden, dim)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply the feed-forward transform."""
-        return self.fc2(self.act(self.fc1(x)))
-
-
 class _Block(nn.Module):
     """Pre-norm transformer block with the parameter names of ``timm``'s ``Block``."""
 
@@ -136,7 +125,7 @@ class _Block(nn.Module):
         self.norm1 = nn.LayerNorm(dim, eps=1e-6)
         self.attn = _Attention(dim, num_heads)
         self.norm2 = nn.LayerNorm(dim, eps=1e-6)
-        self.mlp = _Mlp(dim, 4 * dim)
+        self.mlp = Mlp(dim, 4 * dim)
 
     def forward(self, x: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
         """Run one residual attention and MLP stage."""

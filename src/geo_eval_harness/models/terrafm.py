@@ -14,6 +14,7 @@ from typing import Any, ClassVar, Literal
 import torch
 import torch.nn as nn
 from einops import rearrange
+from timm.layers import Mlp
 
 from geo_eval_harness.bands import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
@@ -120,20 +121,6 @@ class _TerraFMAttention(nn.Module):
         return self.proj(rearrange(attn @ v, "batch head token dim -> batch token (head dim)"))
 
 
-class _TerraFMMlp(nn.Module):
-    """Two-layer GELU feed-forward block."""
-
-    def __init__(self, dim: int, hidden_dim: int) -> None:
-        super().__init__()
-        self.fc1 = nn.Linear(dim, hidden_dim)
-        self.act = nn.GELU()
-        self.fc2 = nn.Linear(hidden_dim, dim)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply the feed-forward transform to ``(B, N, D)`` tokens."""
-        return self.fc2(self.act(self.fc1(x)))
-
-
 class _TerraFMBlock(nn.Module):
     """Pre-norm transformer block (``norm1`` -> attention -> ``norm2`` -> MLP)."""
 
@@ -142,7 +129,7 @@ class _TerraFMBlock(nn.Module):
         self.norm1 = nn.LayerNorm(dim, eps=1e-6)
         self.attn = _TerraFMAttention(dim, num_heads)
         self.norm2 = nn.LayerNorm(dim, eps=1e-6)
-        self.mlp = _TerraFMMlp(dim, int(dim * mlp_ratio))
+        self.mlp = Mlp(dim, int(dim * mlp_ratio))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Run one residual attention/MLP stage over ``(B, N, D)`` tokens."""
