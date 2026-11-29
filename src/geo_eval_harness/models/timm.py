@@ -11,6 +11,7 @@ from timm.models import is_model_in_modules
 
 from geo_eval_harness.datasets.base import BandSpec
 
+from ._image_size import resize_to_square
 from ._normalization import InputUnit, NormalizationStrategy
 from .interface import BenchModel
 
@@ -356,15 +357,8 @@ class TimmPatchBenchModel(BenchModel):
     ) -> torch.Tensor:
         """Return pooled patch embeddings of shape ``(B, K)`` from normalized inputs."""
         images = self._permute_channels(images)
-        if self.auto_resize and self.target_size is not None:
-            h, w = images.shape[-2], images.shape[-1]
-            if h != self.target_size or w != self.target_size:
-                images = F.interpolate(
-                    images,
-                    size=(self.target_size, self.target_size),
-                    mode="bilinear",
-                    align_corners=False,
-                )
+        if self.auto_resize:
+            images = resize_to_square(images, self.target_size)
         x = self.backbone(images)
 
         # timm returns (B, C) for pooled models, a 4D feature map or (B, N, C) tokens otherwise.

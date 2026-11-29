@@ -26,6 +26,7 @@ from ._band_mapping import (
     sar_polarization,
 )
 from ._hub_helpers import group_by_sensor
+from ._image_size import require_square_tiles
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
 
@@ -258,9 +259,7 @@ class RamenBench(BenchModel):
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, M * D)`` modality-concatenated mean tokens."""
-        side = images.shape[-1]
-        if images.ndim != 4 or images.shape[-2] != side:
-            raise ValueError(f"RAMEN needs square (B, C, H, W) tiles; got {tuple(images.shape)}.")
+        side = require_square_tiles("RAMEN", images)
         grid = self.grid_side(side)
         scale = self.input_gsd / self.target_gsd
         tokens = torch.cat(

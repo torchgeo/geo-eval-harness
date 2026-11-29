@@ -19,11 +19,11 @@ from geo_eval_harness.bands import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
 from ._band_mapping import S2_L2A_BANDS, BandMappingPolicy, map_to_model_bands, resolve_src_indices
+from ._image_size import resize_to_square
 from ._input_units import detect_input_unit, linear_power_to_db, to_s2_dn
 from ._normalization import NormalizationStrategy
 from ._pooling import pool_tokens
 from .interface import BenchModel
-from .torchgeo_models import _auto_resize
 
 logger = logging.getLogger(__name__)
 
@@ -455,7 +455,7 @@ class TerraFMBench(BenchModel):
 
     def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
         if self.auto_resize:
-            images = _auto_resize(images, self.target_size)
+            images = resize_to_square(images, self.target_size)
         if self.modality == "s1":
             x = images[:, self.s1_indices]
             return self._apply_native(x) if self._native_pretrain else x

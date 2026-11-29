@@ -6,11 +6,11 @@ from typing import Any, cast
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 from geo_eval_harness.datasets.base import BandSpec
 
 from ._band_mapping import hls_band_specs, select_src_bands
+from ._image_size import resize_to_square
 from ._input_units import InputUnit, convert_unit, detect_input_unit, sar_db_converter
 from ._normalization import NormalizationStrategy
 from ._optional import TERRATORCH_INSTALL, require_package
@@ -112,15 +112,6 @@ def _build_backbone(name: str, **kwargs: Any) -> nn.Module:
     return cast(nn.Module, BACKBONE_REGISTRY.build(name, **kwargs))
 
 
-def _maybe_resize(images: torch.Tensor, size: int | None) -> torch.Tensor:
-    if size is None:
-        return images
-    h, w = images.shape[-2:]
-    if h == size and w == size:
-        return images
-    return F.interpolate(images, size=(size, size), mode="bilinear", align_corners=False)
-
-
 def _reduce_to_vec(out: torch.Tensor | list | tuple, pool: str) -> torch.Tensor:
     if isinstance(out, list | tuple):
         out = out[-1]
@@ -181,7 +172,7 @@ class _TerraTorchBench(BenchModel):
                 f"{type(self).__name__} received {images.shape[1]} channels for "
                 f"{len(self.bands)} bands."
             )
-        x = _maybe_resize(images[:, self._band_indices], self.target_size)
+        x = resize_to_square(images[:, self._band_indices], self.target_size)
         return _reduce_to_vec(self._encode(x), pool=self.pool)
 
 
