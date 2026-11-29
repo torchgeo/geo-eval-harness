@@ -9,40 +9,12 @@ from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
-import rasterio
-import torch
 from torch.utils.data import Dataset
 from torchgeo.datasets.utils import Sample
 
+from ._tile_pairs import UInt8TilePairs
 from ._transforms import select_bands
 from .base import BandSpec, BenchDataset
-
-
-class BRIGHTSegmentationDataset(Dataset):
-    """Load post-event SAR tiles and four-class damage masks for one split.
-
-    Args:
-        paths: Sequence of ``(image_path, mask_path)`` pairs for the split.
-        transform: Optional callable applied to each sample dict.
-    """
-
-    def __init__(
-        self, paths: list[tuple[Path, Path]], transform: Callable[[Sample], Sample] | None
-    ) -> None:
-        self.paths = paths
-        self.transform = transform
-
-    def __len__(self) -> int:
-        return len(self.paths)
-
-    def __getitem__(self, index: int) -> Sample:
-        image_path, mask_path = self.paths[index]
-        image = BRIGHTPostSAR.read_raster(image_path).astype(np.float32)
-        mask = BRIGHTPostSAR.read_raster(mask_path).astype(np.int64)
-        if np.any(mask >= BRIGHTPostSAR.num_classes):
-            raise ValueError(f"BRIGHT: damage labels outside 0..3 in {mask_path}")
-        sample = {"image": torch.from_numpy(image[None]), "mask": torch.from_numpy(mask)}
-        return self.transform(sample) if self.transform is not None else sample
 
 
 class BRIGHTPostSAR(BenchDataset):
@@ -102,16 +74,15 @@ class BRIGHTPostSAR(BenchDataset):
         return pairs
 
     @classmethod
-    def read_raster(cls, path: Path) -> np.ndarray:
-        """Read a single-band uint8 tile at the dataset's native resolution."""
-        size = cls.raster_size
-        with rasterio.open(path) as raster:
-            if raster.count != 1 or raster.dtypes != ("uint8",) or raster.shape != (size, size):
-                raise ValueError(
-                    f"BRIGHT: {path} must be single-band uint8 {size} x {size}; "
-                    f"got {raster.count} bands, {raster.dtypes}, {raster.shape}"
-                )
-            return raster.read(1)
+    def decode_mask(cls, mask: np.ndarray, path: Path) -> np.ndarray:
+        """Return the native damage labels after checking their range."""
+        if np.any(mask >= cls.num_classes):
+            raise ValueError(f"BRIGHT: damage labels outside 0..3 in {path}")
+        return mask
+
+    def _tiles(self, split: str, transform: Callable[[Sample], Sample] | None) -> UInt8TilePairs:
+        paths = self.split_paths(self.data_root(), split)
+        return UInt8TilePairs(paths, self.raster_size, self.decode_mask, transform)
 
     def get_dataset(
         self,
@@ -127,7 +98,7 @@ class BRIGHTPostSAR(BenchDataset):
         specs = self.select_band_specs(bands)
         if specs != self.bands:
             raise ValueError("BRIGHT requires exactly the single sar band")
-        return BRIGHTSegmentationDataset(self.split_paths(self.data_root(), split), transform)
+        return self._tiles(split, transform)
 
 
 class BRIGHTPostSARRGB(BRIGHTPostSAR):
@@ -161,4 +132,4 @@ class BRIGHTPostSARRGB(BRIGHTPostSAR):
             raise ValueError("BRIGHT supports only the default partition")
         copies = len(self.select_band_specs(bands))
         transform = select_bands([0] * copies, 1, transform)
-        return BRIGHTSegmentationDataset(self.split_paths(self.data_root(), split), transform)
+        return self._tiles(split, transform)
