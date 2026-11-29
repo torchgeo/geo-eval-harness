@@ -113,22 +113,16 @@ class _V1Dataset(BenchDataset):
         source_bands = tuple(spec.source_name for spec in self.select_band_specs(bands))
 
         sharded_dir = V1_SHARDED_ROOT / self.name
-        hdf5_dir = self.data_root() / self.name
         if sharded_dir.exists() and any(sharded_dir.glob("shard_*.tar")):
             from ._v1_webdataset import GeoBenchv1Sharded
 
-            return GeoBenchv1Sharded(
-                root=V1_SHARDED_ROOT,
-                dataset_name=self.name,
-                split=v1_split,
-                partition=partition,
-                bands=source_bands,
-                transform=transform,
-            )
-        if not hdf5_dir.exists():
+            reader, root = GeoBenchv1Sharded, V1_SHARDED_ROOT
+        elif (self.data_root() / self.name).exists():
+            reader, root = GeoBenchv1, self.data_root()
+        else:
             raise FileNotFoundError(f"GeoBench V1 dataset '{self.name}' is not downloaded")
-        return GeoBenchv1(
-            root=self.data_root(),
+        return reader(
+            root=root,
             dataset_name=self.name,
             split=v1_split,
             partition=partition,
