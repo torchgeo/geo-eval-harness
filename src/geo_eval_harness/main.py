@@ -654,7 +654,6 @@ def evaluate_segmentation(
     cache_dtype = {"float16": torch.float16, "float32": torch.float32}[seg_cfg.cache_dtype]
 
     probe, solver = build_seg_probe_and_solver(model, num_classes, seg_cfg, device)
-    collect_confusions = cfg.classification.bootstrap_samples > 0
     if use_cache:
         logger.info("Caching backbone features for train and val splits...")
         train_cache = probe.extract_segmentation_features(train_loader, cache_dtype=cache_dtype)
@@ -673,7 +672,7 @@ def evaluate_segmentation(
         eval_result = solver.evaluate_cached(
             test_cache,
             batch_size=probe_batch_size,
-            collect_confusions=collect_confusions,
+            collect_confusions=True,
         )
     else:
         if seg_cfg.feature_standardize:
@@ -687,22 +686,20 @@ def evaluate_segmentation(
         )
         eval_result = solver.evaluate(
             test_loader,
-            collect_confusions=collect_confusions,
+            collect_confusions=True,
         )
     actual_batch_size = probe_batch_size if use_cache else int(train_loader.batch_size or 1)
 
+    assert isinstance(eval_result, tuple)
+    metrics, confusion_matrices = eval_result
+    metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
+        confusion_matrices,
+        n_boot=cfg.classification.bootstrap_samples,
+        seed=seed,
+    )
     class_ious = None
-    if isinstance(eval_result, tuple):
-        metrics, confusion_matrices = eval_result
-        metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
-            confusion_matrices,
-            n_boot=cfg.classification.bootstrap_samples,
-            seed=seed,
-        )
-        if cfg.output.per_class_iou:
-            class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
-    else:
-        metrics = eval_result
+    if cfg.output.per_class_iou:
+        class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
     weight_decay = seg_cfg.weight_decay
     if isinstance(solver, SweepSegmentationSolver):
         lr, weight_decay = solver.selected_lr, solver.selected_weight_decay
@@ -770,15 +767,15 @@ def run_segmentation(
         **segmentation_meta,
         method=cfg.segmentation.method,
         metric_name="mIoU",
-        metric_value=metrics.get("mIoU", float("nan")),
-        ci_lower=metrics.get("ci_lower", float("nan")),
-        ci_upper=metrics.get("ci_upper", float("nan")),
+        metric_value=metrics["mIoU"],
+        ci_lower=metrics["ci_lower"],
+        ci_upper=metrics["ci_upper"],
         best_lr=outcome.lr,
         best_batch_size=outcome.batch_size,
-        fw_iou=metrics.get("fw_IoU"),
-        precision=metrics.get("precision"),
-        recall=metrics.get("recall"),
-        f1=metrics.get("f1"),
+        fw_iou=metrics["fw_IoU"],
+        precision=metrics["precision"],
+        recall=metrics["recall"],
+        f1=metrics["f1"],
         boundary_iou=metrics["boundary_IoU"],
         boundary_iou_width=int(metrics["boundary_IoU_width"]),
         best_val_epoch=format_setup_value(outcome.best_epoch),
