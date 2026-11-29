@@ -21,6 +21,7 @@ from geo_eval_harness.config.presets import (
     NORMALIZATIONS,
     ModelPreset,
     build_model,
+    load_model_preset,
     recorded_normalization,
     resolve_run_config,
 )
@@ -683,20 +684,6 @@ def evaluate_segmentation(
     )
 
 
-def _resolve_output_path(cfg: RunConfig, subdirectory: OutputKind = "models") -> str:
-    """Return an explicit file or the model's CSV beneath the shared output root.
-
-    An explicit ``output.file`` routes metric, profile, intrinsic-dimension, and few-shot
-    rows to one file; otherwise each kind has its own per-model directory.
-    """
-    from geo_eval_harness.config.presets import load_model_preset
-
-    preset = load_model_preset(cfg.model, seed=cfg.runtime.seed)
-    return resolve_output_path(
-        cfg.output.directory, cfg.output.file, model_results_path(subdirectory, preset.name)
-    )
-
-
 def run_segmentation(
     cfg: RunConfig,
     model: BenchModel,
@@ -1245,8 +1232,12 @@ def main(cfg: RunConfig, *, strict: bool = False) -> None:
     torch.set_float32_matmul_precision(cfg.runtime.matmul_precision)
     dataset_names = list_datasets() if cfg.datasets == ["all"] else cfg.datasets
 
+    # An explicit output.file takes every kind of row; otherwise each kind has its own directory.
+    name = load_model_preset(cfg.model, seed=cfg.runtime.seed).name
     output_paths: dict[OutputKind, str] = {
-        kind: _resolve_output_path(cfg, kind)
+        kind: resolve_output_path(
+            cfg.output.directory, cfg.output.file, model_results_path(kind, name)
+        )
         for kind in ("models", "profiles", "intrinsic_dim", "few_shot")
     }
     distinct_paths = sorted(set(output_paths.values()))
