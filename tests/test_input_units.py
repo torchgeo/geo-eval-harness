@@ -9,6 +9,7 @@ from geo_eval_harness.models._input_units import (
     convert_unit,
     detect_input_unit,
     linear_power_to_db,
+    to_rgb_display_scale,
 )
 
 
@@ -85,6 +86,11 @@ def test_low_magnitude_band_does_not_split_raw_sensor_units() -> None:
 def test_convert_unit_pairs(src: InputUnit, dst: InputUnit, value: float, expected: float) -> None:
     result = convert_unit(torch.tensor([value]), src, dst)
     assert torch.allclose(result, torch.tensor([expected]))
+
+
+def test_rgb_display_scale_stretches_reflectance_like_s2_dn() -> None:
+    display = to_rgb_display_scale(torch.tensor([0.1779]), InputUnit.REFLECTANCE_0_1)
+    assert torch.allclose(display, torch.tensor([0.5]))
 
 
 def test_detect_landsat_c2_l2_dn_from_declared_unit() -> None:
