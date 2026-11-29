@@ -411,17 +411,30 @@ class SegmentationProbe(nn.Module):
         self, x: torch.Tensor, doy: torch.Tensor | None = None
     ) -> list[torch.Tensor]:
         """Run the backbone on images or a time series and return the hooked feature maps."""
-        self._validate_temporal_input(x)
-        steps = 0
-        if x.ndim == 5:
-            batch, steps = x.shape[0], x.shape[1]
-            x = x.reshape(batch * steps, *x.shape[2:])
+        x, steps = self._flatten_time(x)
         self._features.clear()
         self._run_backbone(x, doy)
-        features = [self._process_feature(self._features[n]) for n in self.layer_names]
-        if steps:
-            features = [self._pool_time(f, steps) for f in features]
-        return features
+        return list(self._hooked_features(steps))
+
+    def _flatten_time(self, x: torch.Tensor) -> tuple[torch.Tensor, int]:
+        """Fold a ``(B, T, C, H, W)`` series into ``(B*T, C, H, W)`` images and return ``T``.
+
+        Images pass through with zero time steps.
+        """
+        if x.ndim != 5:
+            return x, 0
+        if getattr(self.backbone, "snapshot_only", False):
+            raise ValueError("This backbone supports snapshots only; drop input.time_steps.")
+        return x.flatten(0, 1), x.shape[1]
+
+    def _hooked_features(self, steps: int) -> Iterator[torch.Tensor]:
+        """Yield each hooked layer's ``(B, C, H, W)`` map from the last backbone pass.
+
+        The map is pooled over ``steps`` dates when nonzero.
+        """
+        for name in self.layer_names:
+            feat = self._process_feature(self._features[name])
+            yield self._pool_time(feat, steps) if steps else feat
 
     def _run_backbone(self, x: torch.Tensor, doy: torch.Tensor | None = None) -> None:
         """Run the backbone to fill the hooks; a frozen one runs under CUDA autocast if ``amp``."""
@@ -565,8 +578,7 @@ class SegmentationProbe(nn.Module):
 
         channels = []
         self.feature_hw_list: list[tuple[int, int]] = []
-        for name in self.layer_names:
-            feat = self._process_feature(self._features[name])
+        for feat in self._hooked_features(0):
             channels.append(feat.shape[1])
             self.feature_hw_list.append((feat.shape[-2], feat.shape[-1]))
         self.backbone.train(was_training)
@@ -590,10 +602,6 @@ class SegmentationProbe(nn.Module):
             if d1 == d2 and d3 > d1:
                 return feat.permute(0, 3, 1, 2).contiguous()
         return feat
-
-    def _validate_temporal_input(self, images: torch.Tensor) -> None:
-        if images.ndim == 5 and getattr(self.backbone, "snapshot_only", False):
-            raise ValueError("This backbone supports snapshots only; drop input.time_steps.")
 
     def reshape_tokens(self, feat: torch.Tensor) -> torch.Tensor:
         """Reshape token features into a spatial grid, accounting for prefix tokens.
@@ -664,26 +672,20 @@ class SegmentationProbe(nn.Module):
                 else:
                     images, masks = batch[0].to(device), batch[1]
 
-                self._validate_temporal_input(images)
-                steps = 0
-                if images.ndim == 5:
-                    steps = images.shape[1]
-                    images = images.flatten(0, 1)
+                images, steps = self._flatten_time(images)
 
                 if masks.ndim == 4:
                     masks = masks.squeeze(1)
                 masks = masks.long()
                 self._features.clear()
+                # Not _run_backbone: cached features are extracted in float32, without autocast.
                 _ = forward_model_batch(
                     self.backbone,
                     images,
                     doy=batch.get("doy") if isinstance(batch, dict) else None,
                 )
 
-                for li, n in enumerate(self.layer_names):
-                    feat = self._process_feature(self._features[n])
-                    if steps:
-                        feat = self._pool_time(feat, steps)
+                for li, feat in enumerate(self._hooked_features(steps)):
                     batches_per_layer[li].append(feat.to(dtype=cache_dtype, device="cpu"))
                 all_masks.append(masks.cpu())
         finally:
@@ -707,15 +709,11 @@ class SegmentationProbe(nn.Module):
             Logits tensor of shape ``(B, num_classes, H, W)``.
         """
         input_h, input_w = x.shape[-2:]
-        self._validate_temporal_input(x)
-        steps = 0
-        if x.ndim == 5:
-            batch, steps = x.shape[0], x.shape[1]
-            x = x.reshape(batch * steps, *x.shape[2:])
+        x, steps = self._flatten_time(x)
 
         self._run_backbone(x, doy)
 
-        features = [self._process_feature(self._features[n]) for n in self.layer_names]
+        features = list(self._hooked_features(steps))
         if (
             not self.freeze_backbone
             and torch.is_grad_enabled()
@@ -726,8 +724,6 @@ class SegmentationProbe(nn.Module):
                 "full fine-tuning would leave its weights unchanged. Remove torch.no_grad() or "
                 "torch.inference_mode() from the model's forward pass."
             )
-        if steps:
-            features = [self._pool_time(f, steps) for f in features]
         check_finite_features(features)
         if self._anyup is not None:
             if steps:
