@@ -85,10 +85,8 @@ class InfraBenchCLS(BenchDataset):
     task = "classification"
     num_classes = len(CLASS_NAMES)
     class_names = CLASS_NAMES
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 13087, "val": 2856, "test": 2813}
-    supports_partitions = False
 
     # Train-split statistics in stored units; see scripts/compute_band_statistics.py.
     # fmt: off

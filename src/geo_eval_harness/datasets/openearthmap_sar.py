@@ -53,8 +53,6 @@ class OpenEarthMapSAR(BenchDataset):
     data_dir = "openearthmap-sar"
     task = "segmentation"
     num_classes = 8
-    multilabel = False
-    supports_partitions = False
     rgb_bands: ClassVar[list[str]] = ["sar"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4333, "val": 210, "test": 490}
     split_prefixes: ClassVar[dict[str, str]] = {

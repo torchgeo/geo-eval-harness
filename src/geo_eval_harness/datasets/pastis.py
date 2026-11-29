@@ -50,7 +50,6 @@ class PASTIS(_V2Dataset):
     name = "pastis"
     task = "segmentation"
     num_classes = 20
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1455, "val": 482, "test": 496}
 

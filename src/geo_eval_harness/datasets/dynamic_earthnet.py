@@ -14,7 +14,6 @@ class DynamicEarthNet(_V2Dataset):
     name = "dynamic_earthnet"
     task = "segmentation"
     num_classes = 7
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["r", "g", "b"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 700, "val": 100, "test": 200}
 

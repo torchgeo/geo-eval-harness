@@ -65,8 +65,6 @@ class BRIGHTPostSAR(BenchDataset):
     data_dir = "bright-post-sar"
     task = "segmentation"
     num_classes = 4
-    multilabel = False
-    supports_partitions = False
     rgb_bands: ClassVar[list[str]] = ["sar"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 2918, "val": 450, "test": 878}
     raster_size: ClassVar[int] = 1024

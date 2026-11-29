@@ -58,10 +58,8 @@ class AID(BenchDataset):
         "StorageTanks",
         "Viaduct",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 6000, "val": 2000, "test": 2000}
-    supports_partitions = False
 
     bands: ClassVar[list[BandSpec]] = [
         BandSpec(

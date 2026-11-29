@@ -251,7 +251,6 @@ class OpenCities(BenchDataset):
     data_dir = "open_cities"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 10000, "val": 11236, "test": 22408}
     supports_partitions = True

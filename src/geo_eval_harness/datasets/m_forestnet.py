@@ -29,7 +29,6 @@ class MForestnet(_V1Dataset):
         "Secondary forest",
         "Other",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 6464, "val": 989, "test": 993}
 

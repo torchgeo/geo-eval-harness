@@ -66,8 +66,6 @@ class LoveDA(BenchDataset):
     data_dir = "loveda"
     task = "segmentation"
     num_classes = 7
-    multilabel = False
-    supports_partitions = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 2269, "val": 253, "test": 1669}
     splits_dir: ClassVar[Path | None] = None

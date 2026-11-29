@@ -44,10 +44,8 @@ class UCMerced(BenchDataset):
         "storagetanks",
         "tenniscourt",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1260, "val": 420, "test": 420}
-    supports_partitions = False
 
     # Train-split statistics in raw 0-255 units from scripts/compute_band_statistics.py.
     # fmt: off

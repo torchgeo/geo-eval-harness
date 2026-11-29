@@ -23,7 +23,6 @@ class FieldsOfTheWorld(_V2Dataset):
     num_classes = 3
     unknown_label = 3
     ignore_label = 255
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 

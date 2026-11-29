@@ -27,7 +27,6 @@ class MEurosat(_V1Dataset):
         "Pasture",
         "Forest",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 2000, "val": 1000, "test": 1000}
 

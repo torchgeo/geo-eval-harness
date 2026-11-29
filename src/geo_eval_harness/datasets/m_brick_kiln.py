@@ -19,7 +19,6 @@ class MBrickKiln(_V1Dataset):
         "not brick kiln",
         "brick kiln",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 15063, "val": 999, "test": 999}
 

@@ -37,10 +37,8 @@ class EuroSAT(BenchDataset):
         "River",
         "SeaLake",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 16200, "val": 5400, "test": 5400}
-    supports_partitions = False
 
     # Raw EuroSAT pixel statistics, separate from the GeoBench V1 subset's statistics.
     # fmt: off

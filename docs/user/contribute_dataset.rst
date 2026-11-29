@@ -49,8 +49,6 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
        task = "classification"        # or "segmentation"
        num_classes = 10
        class_names: ClassVar[tuple[str, ...]] = (...)
-       multilabel = False
-       supports_partitions = False
        bands: ClassVar[list[BandSpec]] = [...]  # Supply measured BandSpecs.
        rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
        split_sizes: ClassVar[dict[str, int]] = {"train": 5000, "val": 1000, "test": 2000}
@@ -77,9 +75,10 @@ Required class-level attributes:
   `Compute the band statistics`_ — these must be measured, not copied.
 * ``rgb_bands`` — short names of the bands used in RGB-only mode
 * ``split_sizes`` — dict with ``train``, ``val``, and ``test`` keys
-* ``multilabel`` — ``True`` for multi-hot labels (``m-bigearthnet``, ``benv2``, ``treesatai``).
-  Selects micro-mAP over accuracy as the reported metric, so getting it wrong
-  silently reports the wrong number.
+
+Optional class-level attributes, both ``False`` unless the wrapper sets them:
+
+* ``multilabel`` — ``True`` for multi-hot labels (``m-bigearthnet``, ``benv2``, ``treesatai``). Selects micro-mAP over accuracy as the reported metric, so getting it wrong silently reports the wrong number.
 * ``supports_partitions`` — ``True`` when the wrapper supports training partitions, as V1, HOTOSM, and Open Cities do. When ``False``, a non-default ``input.partition`` is an error.
 
 The ``get_dataset`` method takes ``split`` (``"train"``, ``"val"``, or

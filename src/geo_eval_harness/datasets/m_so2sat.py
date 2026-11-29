@@ -34,7 +34,6 @@ class MSo2Sat(_V1Dataset):
         "Bare soil or sand",
         "Water",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 19992, "val": 986, "test": 986}
 

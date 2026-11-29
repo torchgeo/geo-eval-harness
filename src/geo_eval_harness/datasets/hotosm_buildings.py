@@ -177,7 +177,6 @@ class HOTOSMBuildings(BenchDataset, Dataset):
     data_dir = "hotosm_buildings"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 5000, "val": 7237, "test": 7236}
     supports_partitions = True

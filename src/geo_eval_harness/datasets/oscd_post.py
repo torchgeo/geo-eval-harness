@@ -123,8 +123,6 @@ class OSCDPost(BenchDataset):
     data_dir = "oscd-post"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
-    supports_partitions = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     tile_size: ClassVar[int] = 256
     split_cities: ClassVar[dict[str, tuple[str, ...]]] = {

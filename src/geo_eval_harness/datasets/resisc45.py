@@ -79,10 +79,8 @@ class RESISC45(BenchDataset):
         "thermal_power_station",
         "wetland",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 18900, "val": 6300, "test": 6300}
-    supports_partitions = False
 
     # Train-split statistics in raw 0-255 units; see scripts/compute_band_statistics.py.
     # ``source_name`` identifies the RGB channel, not a band key in the JPEG.

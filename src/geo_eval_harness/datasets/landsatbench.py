@@ -95,7 +95,6 @@ class _LandsatBenchDataset(BenchDataset):
 
     task = "classification"
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
-    supports_partitions = False
     tile_size: ClassVar[int]
     split_column: ClassVar[str] = "split"
 
@@ -137,7 +136,6 @@ class EuroSATL(_LandsatBenchDataset):
     data_dir = "eurosat-l"
     num_classes = 10
     class_names: ClassVar[tuple[str, ...]] = EuroSAT.class_names
-    multilabel = False
     split_sizes: ClassVar[dict[str, int]] = {"train": 16200, "val": 5400, "test": 5400}
     tile_size = 22
 

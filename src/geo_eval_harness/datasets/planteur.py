@@ -153,10 +153,8 @@ class PLANTEUR(BenchDataset, Dataset):
     data_dir = "planteur"
     task = "segmentation"
     num_classes = 8
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1896, "val": 411, "test": 443}
-    supports_partitions = False
 
     # Ordered as stored: the S2 mosaic channels, then S1. Statistics over all months of the
     # default train split, which every leave-one-island-out fold shares.
