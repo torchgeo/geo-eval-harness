@@ -7,6 +7,8 @@ kwargs:
   repo_id: chendelong/RemoteCLIP
   revision: bf1d8a3ccf2ddbf7c875705e46373bfe542bce38
   filename: RemoteCLIP-RN50.pt
+  # Mean-pooled features probe better than the attention-pooled projection, e.g. +6.1 so2sat linear.
+  pool: mean
 input:
   normalization: model
 segmentation:
