@@ -30,6 +30,7 @@ from ._band_mapping import (
     map_to_model_bands,
     resolve_src_indices,
 )
+from ._fmow import FMOW_RGB_MEAN, FMOW_RGB_STD, FMOW_S2_DN_STATS
 from ._image_size import require_input_size, resize_to_square, validate_fixed_img_size
 from ._input_units import (
     InputUnit,
@@ -76,33 +77,10 @@ _DEO_S2_BANDS = [
 # DEO-FM (github.com/wolfilip/DEO-FM, DEO/utils/augmentations.py) has two 10-channel
 # Normalize objects with the same 7 multispectral values: normalize_hr (aerial RGB in
 # reflectance, ~0.4; torchgeo's DEO_SWIN.transforms) for the RGB patch embedding, and
-# normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles.
-_DEO_RGB_MEAN = (0.4182007312774658, 0.4214799106121063, 0.3991275727748871)
-_DEO_RGB_STD = (0.28774282336235046, 0.27541765570640564, 0.2764017581939697)
-_DEO_S2_MEAN = (
-    1136.26026392,
-    1120.77120066,
-    1184.3824625,
-    1263.73947144,
-    1645.40315151,
-    1846.87040806,
-    1762.59530783,
-    1972.62420416,
-    1732.16362238,
-    1247.91870117,
-)
-_DEO_S2_STD = (
-    965.23119807,
-    712.12507725,
-    650.2842772,
-    948.9819932,
-    1108.06650639,
-    1258.36394548,
-    1233.1492281,
-    1364.38688993,
-    1310.36996126,
-    1087.6020813,
-)
+# normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles. Both hold fMoW statistics.
+_DEO_RGB_MEAN, _DEO_RGB_STD = FMOW_RGB_MEAN, FMOW_RGB_STD
+_DEO_S2_MEAN = tuple(FMOW_S2_DN_STATS[band][0] for band in _DEO_S2_BANDS)
+_DEO_S2_STD = tuple(FMOW_S2_DN_STATS[band][1] for band in _DEO_S2_BANDS)
 
 _CROMA_S2_12 = list(S2_L2A_BANDS)
 
