@@ -46,7 +46,8 @@ def _bandspec_mean_std(bands: list[BandSpec]) -> tuple[torch.Tensor, torch.Tenso
     return mean, std
 
 
-def _bandspec_min_max(bands: list[BandSpec]) -> tuple[torch.Tensor, torch.Tensor]:
+def bandspec_min_max(bands: list[BandSpec]) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return per-band minimums and ``max - min`` spans as ``(1, C, 1, 1)`` tensors."""
     n = len(bands)
     lo = torch.tensor([b.min for b in bands], dtype=torch.float32).view(1, n, 1, 1)
     hi = torch.tensor([b.max for b in bands], dtype=torch.float32).view(1, n, 1, 1)
@@ -77,7 +78,7 @@ def build_normalizer(
         return _f
 
     if strategy is NormalizationStrategy.MINMAX:
-        lo, span = _bandspec_min_max(bands)
+        lo, span = bandspec_min_max(bands)
 
         def _f(x: torch.Tensor) -> torch.Tensor:
             return (x - lo.to(x.device, x.dtype)) / span.to(x.device, x.dtype)
@@ -85,7 +86,7 @@ def build_normalizer(
         return _f
 
     if strategy is NormalizationStrategy.MINMAX_ZSCORE:
-        lo, span = _bandspec_min_max(bands)
+        lo, span = bandspec_min_max(bands)
         n = len(bands)
         pmean = torch.tensor(
             [(b.mean - b.min) / max(b.max - b.min, 1e-8) for b in bands],
