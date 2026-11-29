@@ -456,46 +456,70 @@ def evaluate_logistic(
     return metric, lo, hi, float(best_c), calibration, calibration_ts
 
 
-def estimate_intrinsic_dimensions(
+def _degenerate_nan(
+    measurement: str, split_name: str, common_meta: ResultMetadata, exc: ValueError
+) -> float:
+    """Warn about degenerate features and return the NaN recorded for the measurement."""
+    logger.warning(
+        "[intrinsic-dim] %s split=%s model=%s dataset=%s bands=%s norm=%s: degenerate features, writing NaN. Diagnostic: %s",
+        measurement,
+        split_name,
+        common_meta.get("model"),
+        common_meta.get("dataset"),
+        common_meta.get("bands"),
+        common_meta.get("normalization"),
+        exc,
+    )
+    return float("nan")
+
+
+def intrinsic_dim_metrics(
     X: np.ndarray,
     split_name: str,
     cfg: RunConfig,
     common_meta: ResultMetadata,
     only_metrics: frozenset[str] | None,
 ) -> dict[str, float]:
-    """Compute each estimator independently so one degenerate estimate keeps the others."""
+    """Return one split's ``id_<estimator>_<split>`` and ``spectrum_<metric>_<split>`` values.
+
+    Each estimator runs independently, so one degenerate estimate keeps the others.
+    """
     id_cfg = cfg.intrinsic_dim
-    estimators = list(id_cfg.estimators)
-    device = id_cfg.device or cfg.runtime.device
-    max_samples = id_cfg.max_samples
-    seed = cfg.runtime.seed
-    dims: dict[str, float] = {}
-    for est_name in estimators:
-        if only_metrics is not None and f"id_{est_name}_{split_name}" not in only_metrics:
+    max_samples, seed = id_cfg.max_samples, cfg.runtime.seed
+
+    def wanted(metric_name: str) -> bool:
+        return only_metrics is None or metric_name in only_metrics
+
+    values: dict[str, float] = {}
+    for est_name in id_cfg.estimators:
+        metric_name = f"id_{est_name}_{split_name}"
+        if not wanted(metric_name):
             continue
         try:
-            dims.update(
-                compute_intrinsic_dim(
-                    X,
-                    estimators=[est_name],
-                    device=device,
-                    max_samples=max_samples,
-                    seed=seed,
-                )
-            )
+            values[metric_name] = compute_intrinsic_dim(
+                X,
+                estimators=[est_name],
+                device=id_cfg.device or cfg.runtime.device,
+                max_samples=max_samples,
+                seed=seed,
+            )[est_name]
         except DegenerateManifoldError as exc:  # allow-except: Degenerate features produce NaN.
-            logger.warning(
-                "[intrinsic-dim] %s split=%s model=%s dataset=%s bands=%s norm=%s: degenerate features, writing NaN. Diagnostic: %s",
-                est_name,
-                split_name,
-                common_meta.get("model"),
-                common_meta.get("dataset"),
-                common_meta.get("bands"),
-                common_meta.get("normalization"),
-                exc,
-            )
-            dims[est_name] = float("nan")
-    return dims
+            values[metric_name] = _degenerate_nan(est_name, split_name, common_meta, exc)
+
+    spectrum_names = {
+        metric: f"spectrum_{metric}_{split_name}" for metric in FEATURE_SPECTRUM_METRICS
+    }
+    if not any(wanted(name) for name in spectrum_names.values()):
+        return values
+    try:
+        spectrum = compute_feature_spectrum(X, max_samples=max_samples, seed=seed)
+    except DegenerateSpectrumError as exc:  # allow-except: Degenerate features produce NaN.
+        nan = _degenerate_nan("spectrum", split_name, common_meta, exc)
+        spectrum = dict.fromkeys(FEATURE_SPECTRUM_METRICS, nan)
+    values.update(
+        (name, spectrum[metric]) for metric, name in spectrum_names.items() if wanted(name)
+    )
+    return values
 
 
 def evaluate_intrinsic_dim(
@@ -513,64 +537,27 @@ def evaluate_intrinsic_dim(
     ``only_metrics`` selects unfinished metrics on resume. ``None`` computes everything.
     """
     id_cfg = cfg.intrinsic_dim
-    estimators, selected_splits = list(id_cfg.estimators), list(id_cfg.splits)
-    device = id_cfg.device or cfg.runtime.device
-    max_samples, seed, verbose = id_cfg.max_samples, cfg.runtime.seed, cfg.runtime.verbose
     rows: list[dict] = []
-    for split_name in selected_splits:
+    for split_name in id_cfg.splits:
         if split_name not in splits:
             logger.warning("[intrinsic-dim] unknown split '%s', skipping", split_name)
             continue
         X = splits[split_name]
-        if verbose:
+        if cfg.runtime.verbose:
             logger.info(
                 "[intrinsic-dim] split=%s X%s estimators=%s device=%s",
                 split_name,
                 X.shape,
-                list(estimators),
-                device,
+                id_cfg.estimators,
+                id_cfg.device or cfg.runtime.device,
             )
-        dims = estimate_intrinsic_dimensions(X, split_name, cfg, common_meta, only_metrics)
-        for est_name, dim in dims.items():
-            rows.append(
-                EvaluationResult(
-                    **common_meta,
-                    method="intrinsic_dim",
-                    metric_name=f"id_{est_name}_{split_name}",
-                    metric_value=float(dim),
-                ).to_row()
-            )
-
-        spectrum_names = {f"spectrum_{metric}_{split_name}" for metric in FEATURE_SPECTRUM_METRICS}
-        if only_metrics is not None and only_metrics.isdisjoint(spectrum_names):
-            continue
-        try:
-            spectrum = compute_feature_spectrum(X, max_samples=max_samples, seed=seed)
-        except DegenerateSpectrumError as exc:  # allow-except: Degenerate features produce NaN.
-            logger.warning(
-                "[intrinsic-dim] spectrum split=%s model=%s dataset=%s bands=%s norm=%s: degenerate features, writing NaN. Diagnostic: %s",
-                split_name,
-                common_meta.get("model"),
-                common_meta.get("dataset"),
-                common_meta.get("bands"),
-                common_meta.get("normalization"),
-                exc,
-            )
-            spectrum = {metric: float("nan") for metric in FEATURE_SPECTRUM_METRICS}
-        for metric_name, value in spectrum.items():
-            if (
-                only_metrics is not None
-                and f"spectrum_{metric_name}_{split_name}" not in only_metrics
-            ):
-                continue
-            rows.append(
-                EvaluationResult(
-                    **common_meta,
-                    method="intrinsic_dim",
-                    metric_name=f"spectrum_{metric_name}_{split_name}",
-                    metric_value=value,
-                ).to_row()
-            )
+        values = intrinsic_dim_metrics(X, split_name, cfg, common_meta, only_metrics)
+        rows.extend(
+            EvaluationResult(
+                **common_meta, method="intrinsic_dim", metric_name=name, metric_value=value
+            ).to_row()
+            for name, value in values.items()
+        )
     return rows
 
 
