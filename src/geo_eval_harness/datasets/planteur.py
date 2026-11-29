@@ -259,8 +259,7 @@ class PLANTEUR(BenchDataset, Dataset):
     ) -> Self:
         """Return a new instance holding *split*, with *time_steps* evenly spaced months."""
         del partition
-        if split not in SPLITS:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         steps = 1 if time_steps is None else int(time_steps)
         if not 1 <= steps <= NUM_MONTHS:
             raise ValueError(
@@ -271,7 +270,7 @@ class PLANTEUR(BenchDataset, Dataset):
             raise FileNotFoundError(
                 f"PLANTEUR split not found: {path}. Run `geo-eval-harness download planteur` first."
             )
-        indices = [self.bands.index(spec) for spec in self.select_band_specs(bands)]
+        indices = self.band_indices(bands)
         months = [int(i * NUM_MONTHS / steps) for i in range(steps)]
         return type(self)(
             self.data_root(),

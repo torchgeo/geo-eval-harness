@@ -90,8 +90,7 @@ class LoveDA(BenchDataset):
     @classmethod
     def split_members(cls, split: str) -> set[str]:
         """Return the checked-in membership as ``<Release>/<Scene>/<id>.png`` paths."""
-        if split not in cls.split_sizes:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        cls.check_split(split)
         directory = cls.splits_dir or files("geo_eval_harness").joinpath(
             "datasets", "splits", "loveda"
         )
@@ -125,8 +124,7 @@ class LoveDA(BenchDataset):
         """Load raw RGB as float32 and remap native labels to seven classes."""
         if partition != "default":
             raise ValueError("LoveDA supports only the default partition")
-        indices = [self.bands.index(spec) for spec in self.select_band_specs(bands)]
-        selected = select_bands(indices, len(self.bands), transform)
+        selected = select_bands(self.band_indices(bands), len(self.bands), transform)
 
         def transforms(sample: Sample) -> Sample:
             sample = _remap_labels(sample)

@@ -110,6 +110,25 @@ class BenchDataset(ABC):
             f"Unknown band selection {selection!r}; use rgb, all, or explicit band names"
         )
 
+    @classmethod
+    def band_indices(cls, bands: "Iterable[str] | None") -> list[int]:
+        """Return each selected band's position in :attr:`bands`, in the order requested.
+
+        ``None`` selects every band. Raises ``ValueError`` if a band is not declared.
+        """
+        return [cls.bands.index(spec) for spec in cls.select_band_specs(bands)]
+
+    @staticmethod
+    def check_split(split: str) -> Literal["train", "val", "test"]:
+        """Return *split* after checking it is ``train``, ``val``, or ``test``.
+
+        Raises:
+            ValueError: If *split* is not ``train``, ``val``, or ``test``.
+        """
+        if split not in ("train", "val", "test"):
+            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        return split
+
     @abstractmethod
     def get_dataset(
         self,

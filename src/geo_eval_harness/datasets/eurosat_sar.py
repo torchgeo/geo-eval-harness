@@ -74,9 +74,8 @@ class EuroSATSAR(BenchDataset):
         """Load the named EuroSAT split with bands in the requested order."""
         if partition != "default":
             raise ValueError(f"{self.name} supports only the default partition")
-        if split not in self._split_filenames:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
-        band_indices = [self.bands.index(spec) + 1 for spec in self.select_band_specs(bands)]
+        self.check_split(split)
+        band_indices = [index + 1 for index in self.band_indices(bands)]
         root = self.data_root()
         samples = []
         for filename in (root / self._split_filenames[split]).read_text().splitlines():

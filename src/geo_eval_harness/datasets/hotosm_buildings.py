@@ -258,14 +258,12 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         *partition* selects the training tiles (``default``: the 5k benchmark subset,
         ``full``: every train tile); val and test are the same in every partition.
         """
-        if split not in UPSTREAM_SPLITS:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         if partition not in PARTITIONS:
             raise ValueError(
                 f"Unknown HOTOSM partition {partition!r}. Expected one of {PARTITIONS}."
             )
-        specs = self.select_band_specs(bands)
-        indices = [self.bands.index(spec) for spec in specs]
+        indices = self.band_indices(bands)
         path = self.data_root() / f"{split}.parquet"
         if not path.is_file():
             raise FileNotFoundError(
