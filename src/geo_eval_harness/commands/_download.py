@@ -7,6 +7,7 @@ import argparse
 from pathlib import Path
 
 from .. import commands
+from ..datasets.loading import COLLECTIONS
 from ._common import setup_logging
 
 
@@ -14,8 +15,7 @@ def download(args: argparse.Namespace) -> None:
     """Download named datasets or one GeoBench collection."""
     setup_logging(verbose=True)
     targets = list(args.target)
-    collections = {"geobench_v1", "geobench_v2"}
-    if any(target in collections for target in targets):
+    if any(target in COLLECTIONS for target in targets):
         if len(targets) != 1:
             raise SystemExit("error: collection targets cannot be mixed with dataset names")
         target = targets[0]
