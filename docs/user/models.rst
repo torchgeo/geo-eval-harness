@@ -98,7 +98,7 @@ MMEarth
 
 ``mmearth/convnextv2_atto`` loads the 12-band Sentinel-2 ConvNeXt-V2 Atto encoder from `MMEarth <https://github.com/vishalned/MMEarth-train>`_ (`ECCV 2024 <https://arxiv.org/abs/2405.02771>`_). The official FCMAE checkpoint downloads from ERDA into the torch hub cache. You can also supply the downloaded file with ``model.kwargs.checkpoint_path``. Both paths verify its SHA-256 before loading.
 
-The encoder takes B8A before B08. For missing coastal aerosol (B01) and water vapour (B09), it uses blue (B02) and narrow NIR (B8A), respectively. The default dataset normalization uses each source band's statistics. With ``--normalization model``, the encoder converts optical bands to Sentinel-2 DN and applies the MMEarth64 L2A statistics. Set ``model.kwargs.s2_level: l1c`` for L1C inputs.
+The encoder takes B8A before B08. For missing coastal aerosol (B01) and water vapor (B09), it uses blue (B02) and narrow NIR (B8A), respectively. The default dataset normalization uses each source band's statistics. With ``--normalization model``, the encoder converts optical bands to Sentinel-2 DN and applies the MMEarth64 L2A statistics. Set ``model.kwargs.s2_level: l1c`` for L1C inputs.
 
 Classification uses the 320-dimensional normalized, global-average-pooled embedding. Segmentation uses the four resolution stages. Set ``--image-size none`` to evaluate at the dataset's native resolution.
 
@@ -136,7 +136,7 @@ SMARTIES projects each band with a layer chosen by its spectral range, so one in
 * Sentinel-1 VV and VH (sensors ``s1``, ``sar``, ``s1_asc``, ``s1_desc``) use the Sentinel-1 projections.
 * Red, green, and blue from any other optical sensor use the Maxar RGB projections, and its NIR and SWIR bands use the Sentinel-2 projection of the same name.
 
-Other bands, such as WorldView yellow, complex or unpolarised SAR, and elevation, are rejected. Each input must come from one sensor: upstream encodes multi-sensor pairs separately and concatenates the features, which the single-pass interface does not support. Inputs are resized to 224 px and the CLS token is the default embedding, as in upstream kNN and linear probing; segmentation reads blocks 2/5/8/11 (base) or 5/11/17/23 (large).
+Other bands, such as WorldView yellow, complex or unpolarized SAR, and elevation, are rejected. Each input must come from one sensor: upstream encodes multi-sensor pairs separately and concatenates the features, which the single-pass interface does not support. Inputs are resized to 224 px and the CLS token is the default embedding, as in upstream kNN and linear probing; segmentation reads blocks 2/5/8/11 (base) or 5/11/17/23 (large).
 
 The presets default to ``--normalization model``, SMARTIES' pretraining preprocessing:
 
@@ -606,7 +606,7 @@ sampling distance (GSD). The wrapper adapts each input to its projector as follo
 * It resamples every tile to the projector's GSD over the tile's true ground extent.
   ``input_gsd`` is the GSD of the pixels the model receives: native GSD × native tile size /
   ``image_size``.
-* It sets ``patch_size`` in metres.
+* It sets ``patch_size`` in meters.
 * It passes day of year 120 to the time-series projectors.
 
 Projector bands that are missing from the input are filled with the dataset mean only when
@@ -622,7 +622,7 @@ calls that block through a custom method.  The fusion blocks ``model.model.block
 1536-channel sub-patch output through ``dense_tap``.
 
 AnySat's hub code imports a top-level ``src`` package, and so does UniverSat's.  The two
-models therefore cannot be loaded in the same process.  Presets refuse TreeSatAI and FLAIR, which are in AnySat's pretraining data; sub-metre SAR, for which AnySat has no projector; and ``m-pv4ger`` and ``m-brick-kiln``, which have no verified AnySat mapping.
+models therefore cannot be loaded in the same process.  Presets refuse TreeSatAI and FLAIR, which are in AnySat's pretraining data; sub-meter SAR, for which AnySat has no projector; and ``m-pv4ger`` and ``m-brick-kiln``, which have no verified AnySat mapping.
 
 UniverSat
 ^^^^^^^^^
@@ -677,8 +677,8 @@ training bands, in its training order, with the band adaptation of upstream's en
 band that
 
 1. has the same name; otherwise
-2. has the same centre wavelength (Sentinel-2 B4 for R); otherwise
-3. is the optical band with the nearest centre wavelength (B11 for a missing B10, R for NIR on
+2. has the same center wavelength (Sentinel-2 B4 for R); otherwise
+3. is the optical band with the nearest center wavelength (B11 for a missing B10, R for NIR on
    RGB input); otherwise
 4. is the next band of a fallback pool: SAR bands for a SAR band, optical bands for an optical
    one, all bands if that pool is empty.  The pool position advances with every fallback of the
@@ -727,7 +727,7 @@ RAMEN
    $ geo-eval-harness run --model ramen_base --dataset m-eurosat --bands all
    $ geo-eval-harness run --model ramen_base --dataset sen1floods11-s1 --bands all
 
-RAMEN has no patch embedding. It projects every pixel to a token from its channels' wavelengths or polarisations, resamples that feature map from ``input_gsd`` to ``target_gsd``, and attends over one token per pixel of the resampled grid for each modality. The wrapper adapts each input as follows:
+RAMEN has no patch embedding. It projects every pixel to a token from its channels' wavelengths or polarizations, resamples that feature map from ``input_gsd`` to ``target_gsd``, and attends over one token per pixel of the resampled grid for each modality. The wrapper adapts each input as follows:
 
 * It groups channels by sensor into modalities. Sentinel-2 bands take the wavelengths of RAMEN's pretraining config by canonical name, and other optical bands use their declared ``wavelength_um``. Sentinel-1 VV, VH, HV, and HH in dB use the radar projector's ascending vectors (``s1``, ``sar``, ``s1_asc``) or descending ones (``s1_desc``), including PASTIS ``_asc``/``_desc`` band names. SAR in linear power or without a declared unit, derived SAR bands, elevation, and optical bands without a wavelength raise ``BandCompatibilityError``.
 * Tiles keep their native size (``input.image_size: null``); resized runs scale ``input_gsd`` to preserve each tile's ground extent. ``input_gsd`` defaults to 10 m, and the preset overrides non-10 m datasets (HLS, Landsat, AID at an approximate 1 m, TreeSatAI, m-pv4ger, UC Merced, LoveDA, HOTOSM, LEVIR-CD); set ``model.kwargs.input_gsd`` for other non-10 m datasets. FLAIR-HUB, which overlaps FLAIR #2, is part of RAMEN's pretraining data.

@@ -71,7 +71,7 @@ class FeatureMap:
 
 
 def normalized_difference(first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
-    """Compute a ratio, returning zero for zero or nearly cancelling denominators.
+    """Compute a ratio, returning zero for zero or nearly canceling denominators.
 
     Both operands are divided by their shared absolute maximum first. This
     prevents overflow without changing the ratio. Denominators with magnitude

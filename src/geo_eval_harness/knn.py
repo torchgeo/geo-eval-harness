@@ -1,8 +1,8 @@
 """KNN classifier for geo-eval-harness.
 
-Exact single-label and multi-label k-nearest neighbours in plain PyTorch.
+Exact single-label and multi-label k-nearest neighbors in plain PyTorch.
 
-Neighbours come from brute-force search: a chunked matrix product between queries and the
+Neighbors come from brute-force search: a chunked matrix product between queries and the
 training features, followed by ``topk``. The same code runs on CPU, CUDA, and MPS.
 """
 
@@ -24,7 +24,7 @@ _MAX_SCORE_ENTRIES = 2**28
 
 @contextlib.contextmanager
 def _full_precision_matmul() -> Iterator[None]:
-    """Disable TF32 and reduced-precision matmul so neighbour ranking stays exact."""
+    """Disable TF32 and reduced-precision matmul so neighbor ranking stays exact."""
     previous = torch.get_float32_matmul_precision()
     torch.set_float32_matmul_precision("highest")
     try:
@@ -39,7 +39,7 @@ class KNNClassifier:
     :meth:`fit` uses 1-D labels for single-label tasks and 2-D labels for multi-label tasks.
 
     Args:
-        n_neighbors: Number of neighbours (k). Clamped to ``min(k, n_train)`` at fit time.
+        n_neighbors: Number of neighbors (k). Clamped to ``min(k, n_train)`` at fit time.
         device: Any torch device string, such as ``"cpu"`` (default), ``"cuda"``,
             ``"cuda:1"``, or ``"mps"``. ``"cuda"`` resolves to the current CUDA device
             when :meth:`fit` is called.
@@ -119,7 +119,7 @@ class KNNClassifier:
                 found.append(top.cpu().numpy())
         return np.concatenate(found) if found else np.empty((0, self._effective_n_neighbors), int)
 
-    def _neighbour_counts(self, indices: np.ndarray) -> np.ndarray:
+    def _neighbor_counts(self, indices: np.ndarray) -> np.ndarray:
         """Count each class's votes per test sample, returning shape (n_test, n_classes)."""
         assert self._y is not None
         assert self._n_classes is not None
@@ -147,7 +147,7 @@ class KNNClassifier:
         if self._multi_label:
             scores = self._y[indices].mean(axis=1)
             return (scores > 0.5).astype(np.int32)
-        return np.argmax(self._neighbour_counts(indices), axis=1)
+        return np.argmax(self._neighbor_counts(indices), axis=1)
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         """Predict per-class probabilities ``(n_samples, n_classes)``."""
@@ -155,4 +155,4 @@ class KNNClassifier:
         indices = self._search(X)
         if self._multi_label:
             return self._y[indices].mean(axis=1)
-        return self._neighbour_counts(indices).astype(np.float32) / indices.shape[1]
+        return self._neighbor_counts(indices).astype(np.float32) / indices.shape[1]

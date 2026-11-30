@@ -192,7 +192,7 @@ def _auto_resize(images: torch.Tensor, target_size: int) -> torch.Tensor:
 def _validate_fixed_img_size(
     name: str, img_size: int, patch_size: int, *, auto_resize: bool, target_size: int | None
 ) -> None:
-    """Reject an ``img_size`` that the patch grid or the configured resize cannot honour."""
+    """Reject an ``img_size`` that the patch grid or the configured resize cannot honor."""
     if isinstance(img_size, bool) or not isinstance(img_size, int) or img_size <= 0:
         raise ValueError(f"{name} img_size must be a positive integer, got {img_size!r}.")
     if img_size % patch_size:
@@ -1055,7 +1055,7 @@ def _resolve_panopticon_chn_ids(bands: list[BandSpec]) -> list[float]:
     channels and a negative integer polarization code for SAR channels (see
     :data:`_PANOPTICON_SAR_MU`), per its own forward-pass docstring. Optical
     bands with no declared ``wavelength_um`` fall back to the true Sentinel-2
-    centre wavelength for that canonical band name, mirroring DOFA's fallback
+    center wavelength for that canonical band name, mirroring DOFA's fallback
     (:func:`_resolve_dofa_wavelengths`).
     """
 

@@ -25,7 +25,7 @@ class MPv4ger(_V1Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # NAIP centre wavelengths (4-band sensor; this dataset only ships RGB).
+        # NAIP center wavelengths (4-band sensor; this dataset only ships RGB).
         BandSpec("aerial", "blue", "Blue", mean=116.316, std=44.5176, min=2, max=254, wavelength_um=0.45),
         BandSpec("aerial", "green", "Green", mean=119.375, std=48.1189, min=7, max=254, wavelength_um=0.55),
         BandSpec("aerial", "red", "Red", mean=113.102, std=54.0881, min=1, max=254, wavelength_um=0.65),

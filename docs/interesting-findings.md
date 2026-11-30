@@ -26,7 +26,7 @@ Diagnostic dump from a representative failing run:
   X[norm=7.8–9.2 std=0.31]
 ```
 
-348 of 10,000 rows had a nearest-neighbour distance of exactly zero in
+348 of 10,000 rows had a nearest-neighbor distance of exactly zero in
 fp32. The rows weren't bit-equal — `np.unique(axis=0)` left them in —
 only the *squared distance* `‖a‖² + ‖b‖² − 2·a·b` underflowed.
 
@@ -124,7 +124,7 @@ backbones are roughly neutral.
 The Prithvi terratorch wrappers declare
 `expected_input_unit = InputUnit.S2_DN`, which under `model_native`
 triggers a `/10000` reflectance conversion before pretrain-stat
-centring.  The conversion is correct on raw S2 DN input, but
+centering.  The conversion is correct on raw S2 DN input, but
 `bandspec_zscore` had already z-scored the input distribution in a
 way the encoder evidently expects — the round-trip through the
 reflectance pipeline takes ~20 points of linear-probe accuracy.
@@ -292,4 +292,4 @@ and so2sat / benv2 / treesatai SAR bands also have ``None``.  Any
 future DOFA probe on those would have silently mapped to ~green.
 
 Now raises a ``ValueError`` listing the offending band names.  No
-behavioural change on existing data; future-proofing only.
+behavioral change on existing data; future-proofing only.

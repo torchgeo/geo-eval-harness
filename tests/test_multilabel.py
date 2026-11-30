@@ -93,7 +93,7 @@ def test_knn_votes_follow_metric_neighbors(metric: str, *, multi_label: bool) ->
 
 
 def test_chunked_search_matches_exact_neighbors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Chunk boundaries and a TF32-friendly matmul setting must not change the neighbours."""
+    """Chunk boundaries and a TF32-friendly matmul setting must not change the neighbors."""
     rng = np.random.default_rng(1)
     train = rng.standard_normal((500, 64)).astype(np.float32)
     queries = rng.standard_normal((53, 64)).astype(np.float32)

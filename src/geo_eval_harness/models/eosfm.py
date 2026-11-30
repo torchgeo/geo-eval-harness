@@ -7,7 +7,7 @@ bands its specialist was trained on.
 
 The wrapper follows upstream's ``SmartBandAdapter`` (``eosfm/encoder.py`` at d61a5ef), which gives
 every specialist one input built from its training bands, in order.  Each training band takes the
-first input band that (1) has the same name, else (2) the same centre wavelength, else (3) the
+first input band that (1) has the same name, else (2) the same center wavelength, else (3) the
 nearest wavelength of the same modality (optical or SAR).  Otherwise (4) it takes the next band of
 a fallback pool: SAR bands for a SAR band, optical bands for an optical one, all bands if that pool
 is empty; the pool position advances on every fallback of the same specialist.  Expressions such
@@ -53,7 +53,7 @@ EOSFM_WEIGHTS_FILE = "eosfm.pth"
 EOSFM_WEIGHTS_REVISION = "b2639412ae875d20f87db802ac568aa9cf8cb162"
 EOSFM_WEIGHTS_SHA256 = "51d15c6ac0a39914780d78df3f9f953b4482f189c27c57398ae4cb75c0d850b0"
 
-#: Centre wavelengths (nm) of upstream's band table; SAR bands have none.
+#: Center wavelengths (nm) of upstream's band table; SAR bands have none.
 WAVELENGTH_NM: dict[str, float] = {
     "B1": 443, "B2": 490, "B3": 560, "B4": 665, "B5": 705, "B6": 740, "B7": 783, "B8": 842,
     "B8A": 865, "B9": 945, "B10": 1375, "B11": 1610, "B12": 2190,

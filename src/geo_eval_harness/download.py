@@ -19,9 +19,9 @@ Targets:
 - ``openearthmap-sar``: verified DFC2025 SAR images and labels.
 - ``open_cities`` — Open Cities AI Challenge tier-1 scenes from source.coop, plus native-grid
   masks built from the labels, into ``<output>/open_cities``.
-- ``loveda`` — torchgeo's LoveDA downloader (labelled Train and Val only), into
+- ``loveda`` — torchgeo's LoveDA downloader (labeled Train and Val only), into
   ``<output>/loveda``.
-- ``sen1floods11-s1`` / ``sen1floods11-s2``: the 431 hand-labelled Sen1Floods11 v1.1 chips of the
+- ``sen1floods11-s1`` / ``sen1floods11-s2``: the 431 hand-labeled Sen1Floods11 v1.1 chips of the
   official train/valid/test splits (S1, S2 and labels, shared by both ids), into
   ``<output>/sen1floods11``.
 - ``bright-post-sar``: pinned ``Kullervo/BRIGHT`` post-event SAR and damage masks, into
@@ -430,7 +430,7 @@ def download_open_cities(output_dir: Path, workers: int = 4) -> None:
     """Download the tier-1 Open Cities scenes and build their masks in ``output_dir/open_cities``.
 
     Imagery (about 34 GB) is kept byte-identical and verified against the packaged
-    checksums. Masks are rasterised on each scene's native grid for the indexed chips only.
+    checksums. Masks are rasterized on each scene's native grid for the indexed chips only.
     """
     target = Path(output_dir) / "open_cities"
     checksums = load_checksums("open_cities.sha256")
@@ -486,9 +486,9 @@ def download_ucmerced(output_dir: Path) -> None:
 
 
 def download_loveda(output_dir: Path) -> None:
-    """Download torchgeo's labelled LoveDA Train and Val releases into ``output_dir/loveda``.
+    """Download torchgeo's labeled LoveDA Train and Val releases into ``output_dir/loveda``.
 
-    The unlabelled Test release is not downloaded; benchmark splits are checked at the end.
+    The unlabeled Test release is not downloaded; benchmark splits are checked at the end.
     """
     target = Path(output_dir) / "loveda"
     target.mkdir(parents=True, exist_ok=True)
@@ -633,7 +633,7 @@ def download_openearthmap_sar(output_dir: Path) -> None:
 
 
 def download_sen1floods11(output_dir: Path) -> None:
-    """Fetch the checksum-listed split CSVs and hand-labelled chips, skipping verified files."""
+    """Fetch the checksum-listed split CSVs and hand-labeled chips, skipping verified files."""
     target = Path(output_dir) / "sen1floods11"
 
     def fetch(item: tuple[str, str]) -> None:

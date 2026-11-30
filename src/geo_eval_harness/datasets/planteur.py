@@ -28,16 +28,16 @@ SENSOR_ARRAYS: dict[str, tuple[str, tuple[int, ...], type]] = {
 }
 
 
-def _patch_centres(metadata_path: Path) -> dict[int, tuple[str, float, float]]:
+def _patch_centers(metadata_path: Path) -> dict[int, tuple[str, float, float]]:
     """Return ``{patch id: (island, lon, lat)}`` from the release's ``metadata.geojson``."""
     features = json.loads(metadata_path.read_text())["features"]
-    centres = {}
+    centers = {}
     for feature in features:
         ring = np.asarray(feature["geometry"]["coordinates"][0], dtype=np.float64)
         lon, lat = ring[:-1].mean(axis=0)
         properties = feature["properties"]
-        centres[int(properties["ID_PATCH"])] = (properties["Island"], float(lon), float(lat))
-    return centres
+        centers[int(properties["ID_PATCH"])] = (properties["Island"], float(lon), float(lat))
+    return centers
 
 
 def to_db(backscatter: np.ndarray) -> np.ndarray:
@@ -76,7 +76,7 @@ def convert_planteur(upstream: Path, target: Path, *, expected_sizes: dict[str, 
     """Stack the release's per-patch monthly arrays into one memory-mappable file per split.
 
     Writes ``<split>_s2.npy``, ``<split>_s1.npy`` (backscatter in dB) and ``<split>_mask.npy`` plus
-    ``metadata.csv`` (patch id, split, island, centre lon/lat) under *target*, and copies
+    ``metadata.csv`` (patch id, split, island, center lon/lat) under *target*, and copies
     the leave-one-island-out lists to ``loio.json``.
 
     Args:
@@ -89,7 +89,7 @@ def convert_planteur(upstream: Path, target: Path, *, expected_sizes: dict[str, 
         ValueError: If the split sizes or any per-patch array shape differ from the release.
     """
     splits = json.loads((upstream / "splits" / "443.json").read_text())["splits"]
-    centres = _patch_centres(upstream / "metadata.geojson")
+    centers = _patch_centers(upstream / "metadata.geojson")
     target.mkdir(parents=True, exist_ok=True)
     rows = []
     for split in SPLITS:
@@ -103,7 +103,7 @@ def convert_planteur(upstream: Path, target: Path, *, expected_sizes: dict[str, 
         for name in (*SENSOR_ARRAYS, "mask"):
             (target / f"{split}_{name}.npy.tmp").replace(target / f"{split}_{name}.npy")
         for patch_id in ids:
-            island, lon, lat = centres[patch_id]
+            island, lon, lat = centers[patch_id]
             rows.append((patch_id, split, island, f"{lon:.6f}", f"{lat:.6f}"))
         logger.info("Converted PLANTEUR %s split (%d patches).", split, len(ids))
     with (target / "metadata.csv").open("w", newline="") as stream:
@@ -129,7 +129,7 @@ class PLANTEUR(BenchDataset, Dataset):
 
     Guadeloupe, Martinique, Guyane, Réunion, Mayotte and Saint-Martin: 2,750 patches of
     128x128 px at 10 m with twelve 2019 monthly mosaics of Sentinel-2 L2A (12 bands) and
-    Sentinel-1 RTC (VV, VH backscatter in dB), labelled from the French Land Parcel
+    Sentinel-1 RTC (VV, VH backscatter in dB), labeled from the French Land Parcel
     Identification System (RPG 2019). Classes: 0 Background, 1 Meadow,
     2 Fruits/vegetables/flowers, 3 Orchard, 4 Sugarcane, 5 Banana, 6 Pineapple,
     7 Tropical tuber; 255 is void (crops outside the taxonomy), which the segmentation

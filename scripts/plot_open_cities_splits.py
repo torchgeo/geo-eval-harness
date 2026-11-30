@@ -2,7 +2,7 @@
 
 Writes to ``figures/open_cities/`` (git-ignored; the figures stay local):
 
-- ``split_map.png``: one panel per city, 500 m blocks coloured by split over a desaturated
+- ``split_map.png``: one panel per city, 500 m blocks colored by split over a desaturated
   imagery thumbnail; dropped Zanzibar blocks dotted;
 - ``split_map_<city>.png``: one larger map per city with chips per block and scene ids;
 - ``chip_gallery.png``: native 512 px chips per city and split with label outlines;
@@ -157,7 +157,7 @@ def footprints(data_dir: Path, scenes: list[tuple[str, str]]) -> gpd.GeoDataFram
 
 
 def draw_city(ax, city, index, dropped, thumbs, fps, *, big=False):  # noqa: PLR0913
-    """Draw one city's blocks coloured by split over its imagery thumbnails."""
+    """Draw one city's blocks colored by split over its imagery thumbnails."""
     for (c, _), (img, ext) in thumbs.items():
         if c == city:
             ax.imshow(img, extent=ext, interpolation="bilinear")
@@ -311,7 +311,7 @@ def chip_gallery(index: pd.DataFrame, data_dir: Path, out: Path, per_split: int 
                 )
         axes[r, 0].set_ylabel(CITY_NAME[city], fontsize=9, color=INK)
     fig.suptitle(
-        "Native-resolution 512 px chips (no resampling); red = label outline, frame colour = split",
+        "Native-resolution 512 px chips (no resampling); red = label outline, frame color = split",
         fontsize=11,
         color=INK,
         y=0.998,

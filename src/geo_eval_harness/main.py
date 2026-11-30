@@ -899,8 +899,8 @@ def select_few_shot_c(
 
 def _episode_scale(features: np.ndarray) -> float:
     """Return the root mean squared distance of an episode's training features from their mean."""
-    centred = features - features.mean(axis=0)
-    scale = float(np.sqrt(np.mean(np.sum(centred.astype(np.float64) ** 2, axis=1))))
+    centered = features - features.mean(axis=0)
+    scale = float(np.sqrt(np.mean(np.sum(centered.astype(np.float64) ** 2, axis=1))))
     if not scale > 0:
         raise LinearProbeDivergedError("The episode's training features are all identical.")
     return scale

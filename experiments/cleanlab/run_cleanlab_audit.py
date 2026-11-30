@@ -138,7 +138,7 @@ def main() -> None:
         # Filename: <dataset>__<model>_<split>.npz
         stem = p.stem
         if "__" not in stem:
-            logger.warning("Skipping unrecognised filename: %s", p)
+            logger.warning("Skipping unrecognized filename: %s", p)
             continue
         dataset, rest = stem.split("__", 1)
         if rest.endswith("_train"):
@@ -146,7 +146,7 @@ def main() -> None:
         elif rest.endswith("_test"):
             split = "test"
         else:
-            logger.warning("Skipping unrecognised filename: %s", p)
+            logger.warning("Skipping unrecognized filename: %s", p)
             continue
         by_dataset.setdefault(dataset, {})[split] = p
 

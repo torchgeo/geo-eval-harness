@@ -161,7 +161,7 @@ def download_command(name: str) -> str:
 class _ResizeTransform:
     """Sample-level transform that resizes ``image`` (and ``mask``).
 
-    Masks use ``nearest-exact``, which samples each output pixel at its centre, the same
+    Masks use ``nearest-exact``, which samples each output pixel at its center, the same
     position that ``bilinear`` and ``bicubic`` (``align_corners=False``) use for the image.
 
     The sample's ``resized_from`` records the image's ``(height, width)`` before the resize.

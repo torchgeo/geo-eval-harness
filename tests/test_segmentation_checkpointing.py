@@ -63,7 +63,7 @@ def _tiny_swinv2() -> tuple[nn.Module, list[str], str, int]:
     model = TimmPatchBenchModel(
         bands(3), model_name="swinv2_tiny_window8_256", pretrained=False, img_size=256
     )
-    # timm zero-initialises SwinV2's post-norms, which zeroes every residual branch and its
+    # timm zero-initializes SwinV2's post-norms, which zeroes every residual branch and its
     # gradient in an untrained model; give them pretrained-like unit scales.
     with torch.no_grad():
         for name, param in model.named_parameters():
@@ -113,7 +113,7 @@ def _train_step(
     torch.manual_seed(0)
     probe, solver = build_seg_probe_and_solver(model, 3, config, torch.device("cpu"))
     with torch.no_grad():
-        # A zero-initialised lora_B blocks the gradient of lora_A.
+        # A zero-initialized lora_B blocks the gradient of lora_A.
         for name, param in sorted(model.named_parameters()):
             if "lora_B" in name:
                 param.normal_(0, 1e-2)
@@ -318,7 +318,7 @@ def test_pretrained_probe_at_512_with_checkpointing(model_key: str, mode: str, a
     assert logits.shape == (2, 6, 512, 512)
     assert torch.isfinite(logits).all()
     # Every trainable weight inside a hooked block feeds the head, so it must get a gradient
-    # (lora_A only once lora_B, zero at initialisation, has moved).
+    # (lora_A only once lora_B, zero at initialization, has moved).
     hooked = [
         p
         for n, p in model.named_parameters()

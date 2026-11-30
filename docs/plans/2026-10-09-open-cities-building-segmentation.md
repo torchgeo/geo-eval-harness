@@ -4,7 +4,7 @@ Source: https://source.coop/open-cities/ai-challenge (GFDRR Labs 2020, DOI 10.34
 Read via the public S3-compatible endpoint `https://data.source.coop/open-cities/ai-challenge/`.
 
 Companion to `docs/plans/2026-10-08-hotosm-building-segmentation.md`. HOT ships ready-made tiles with
-official splits. This dataset ships large georeferenced drone scenes and an unlabelled test set, so the
+official splits. This dataset ships large georeferenced drone scenes and an unlabeled test set, so the
 chip grid and the train/val/test assignment have to be defined here and committed to the repo.
 
 ## Execution notes (read first)
@@ -112,7 +112,7 @@ Settled with the user on 2026-10-09:
 - **Geographic block splits, hardcoded.** Train/val/test are assigned per 500 m geographic block and committed
   as a chip index CSV, so the splits never depend on re-running code.
 - **Processing scripts live in the repo** (`scripts/`), and their outputs are committed.
-- **Nothing resized is ever processed or stored.** Upstream imagery stays byte-identical, and masks are rasterised on
+- **Nothing resized is ever processed or stored.** Upstream imagery stays byte-identical, and masks are rasterized on
   the same native pixel grid. Resizing happens only at load time, in the datamodule/transform, as each model
   experiment requires.
 - **512x512 px native chips** are the default (`chip_size` is a single constant, so 1024 stays possible).
@@ -151,7 +151,7 @@ matter are reproduced here.
 | License | Labels ODbL-1.0 (OSM; Zanzibar labels come from the Zanzibar Mapping Initiative, and their item has no license field, so the dataset-level ODbL applies). Imagery CC BY 4.0 on 38 items, ODbL on 22, unset on 12. We redistribute nothing: users download from source.coop (D2) |
 | Access | The anonymous S3 listing works (`?list-type=2&prefix=ai-challenge/`). **source.coop returns 403 to Python's default `urllib` User-Agent**. curl and GDAL with `GDAL_HTTP_USERAGENT` set work. Check whether GDAL's default UA works, and set it explicitly if not |
 
-### Scenes (tier 1 is used, tier 2 is summarised)
+### Scenes (tier 1 is used, tier 2 is summarized)
 
 | City (code) | Tier | Scenes | Valid km² | Buildings | Bldg cover | Native GSD (m) |
 |---|---|---|---|---|---|---|
@@ -173,23 +173,23 @@ Three independent checks, each run over all 72 scenes.
 
 - Invalid polygons: `dar/0a4c40` has 74 (tier 1) and `gao/4f38e1` has 9; elsewhere 0. Fix with `shapely.make_valid`.
 - Exact duplicate polygons: `ptn/abe1a3` has 457 (7% of the scene, part of 960 overlapping pairs); the 2 tier-2
-  Niamey scenes have more than 600 overlapping pairs each. Rasterising the union makes duplicates harmless.
+  Niamey scenes have more than 600 overlapping pairs each. Rasterizing the union makes duplicates harmless.
 - Labels outside the scene footprint: almost none in tier 1. Tier 2 has 628 in `dar/1d8af6` and 214 in `gao/4f38e1`.
-  Rasterising only inside valid pixels makes these harmless.
+  Rasterizing only inside valid pixels makes these harmless.
 - Tiny polygons (< 5 m²) make up 1-5% per scene, mostly sheds and kiosks. Keep them.
 
 ### 2. Label-to-image alignment (automatic, edge-based)
 
 Method: in 30 random 96 m windows per scene (each window has at least 5 buildings and at most 5% nodata),
-read at 0.3 m, take the Sobel gradient magnitude of the image, rasterise the label *boundaries*, and
-search for the shift within ±6 m that maximises mean gradient along the boundaries. The output is the
+read at 0.3 m, take the Sobel gradient magnitude of the image, rasterize the label *boundaries*, and
+search for the shift within ±6 m that maximizes mean gradient along the boundaries. The output is the
 per-scene shift of the summed score surface plus per-window shift statistics. Visual spot checks agree,
 for example `dar/e14d1d` is visibly about 5-6 m off with outlines that don't match the roofs.
 
 | Group | Median per-window shift | Scenes with more than 50% of windows shifted > 1 m |
 |---|---|---|
 | Tier 1, Accra / Kampala / Monrovia / Niamey / Pointe-Noire | 0.0-0.3 m | 0 of 12 |
-| Tier 1, Zanzibar | 0.3-0.6 m (at the 0.3 m pixel quantisation) | 0 of 13 |
+| Tier 1, Zanzibar | 0.3-0.6 m (at the 0.3 m pixel quantization) | 0 of 13 |
 | Tier 1, Dar es Salaam | 0.0-0.76 m. 10-37% of windows are over 1 m; the drift is local, not a global offset | 0 of 6 |
 | **Tier 2, Dar es Salaam** | **1.56 m** (median over scenes) | **22 of 31**. Global offsets of 5-6 m in `e14d1d`, `0ccd08`, `ab32c9`, `9870ba` |
 | Tier 2, other cities | 0.9-5.6 m | 5 of 10 (`kin/255028` 3.9 m, `nia/982a1f` 5.6 m, `gao/048ffb` at or beyond the ±6 m search bound) |
@@ -230,7 +230,7 @@ outside a few scenes.
 - **Monrovia `207cc7` and `401175` are stored in EPSG:32636 (UTM 36N)**, but Monrovia lies in 29N, about 44°
   of longitude away. Pixels are therefore not square on the ground. The labels still line up because they are
   CRS84 vectors. Chips stay on the native grid, so these two scenes keep anisotropic ground pixels (document it).
-  Block assignment uses chip centres transformed to EPSG:32629, so the splits are unaffected.
+  Block assignment uses chip centers transformed to EPSG:32629, so the splits are unaffected.
 - **Scene overlap.** All 37 Dar scenes (tiers 1 and 2) form one connected overlap component. Tier-1 Dar scenes
   overlap each other: `0a4c40`/`42f235` share 24%, `42f235`/`f883a0` 10%. Tier-2 `82a1f3` and `ca3445` lie entirely
   inside tier-1 `42f235`, and 24 of the 39 km² of tier-1 Dar are also covered by tier 2. Including tier 2 would
@@ -255,9 +255,9 @@ The other cities have a building-free chip rate of 24%.
 
 Why the block rule:
 
-- It removes the large uninhabited bush areas but keeps whole 500 m neighbourhoods intact, including the
+- It removes the large uninhabited bush areas but keeps whole 500 m neighborhoods intact, including the
   rural background around settlements. Zanzibar stays more rural (70% empty) than the cities, which is real.
-- It loses only 4% of Zanzibar's labelled buildings.
+- It loses only 4% of Zanzibar's labeled buildings.
 - It needs no random draw, so it is trivially reproducible.
 
 Chip-level filtering instead cherry-picks chips, which changes the background distribution in a way that
@@ -285,7 +285,7 @@ Run once by a maintainer; its output is committed and never regenerated by users
      ≤ 0.14%, so the black rule costs almost nothing.
    The mask builder (§2) uses the same `is_valid` function to write 255.
 4. Compute `building_frac` per chip from the cleaned labels (`make_valid`, union, clipped to the chip).
-5. Blocks: transform the chip centre to the **city's** UTM (acc 32630, dar/znz 32737, kam 32636, mon 32629,
+5. Blocks: transform the chip center to the **city's** UTM (acc 32630, dar/znz 32737, kam 32636, mon 32629,
    nia 32631, ptn 32732). Block id = `<city>_<floor(x/500)>_<floor(y/500)>`.
 6. Deduplicate overlapping scenes **at chip level**. Within a city, process scenes in order of valid-chip count
    (descending). Drop a chip when its ground footprint (corners transformed to the city UTM) overlaps a chip
@@ -348,7 +348,7 @@ Caveats:
    scene's **native** grid (same transform, same size, 512 px tiles; nothing is resampled) with DEFLATE and
    `SPARSE_OK=TRUE`. Only the windows in the index are written. For each indexed chip:
    - read RGBA;
-   - rasterise the cleaned polygons (`all_touched=False`): 0 background, 1 building;
+   - rasterize the cleaned polygons (`all_touched=False`): 0 background, 1 building;
    - set 255 where `is_valid` is false (alpha < 128 or max(RGB) ≤ 10); 255 is the pipeline's default `ignore_index`.
 
    Process this per window, never the whole scene (Accra `665946` alone is 12.7 Gpx). Use a thread pool over
@@ -404,10 +404,10 @@ so it runs without the full download.
 - Outputs, written to the git-ignored `figures/open_cities/` (user decision at PR time: plots stay local and go into
   the PR description instead):
   - `split_map.png`: one panel per city. Each 500 m block is filled train / val / test in the validated
-    categorical colours (`#2a78d6` / `#eb6834` / `#1baf7a`) over a desaturated imagery thumbnail. Dropped Zanzibar
+    categorical colors (`#2a78d6` / `#eb6834` / `#1baf7a`) over a desaturated imagery thumbnail. Dropped Zanzibar
     blocks are dotted outlines, and each panel has a scale bar. The panel title gives per-split chip counts, and
     the legend gives the totals. The aqua swatch is below 3:1 contrast, so the legend and counts carry identity,
-    not colour alone.
+    not color alone.
   - `split_map_<city>.png`: one larger map per city.
   - `blocks.geojson`: block polygons (EPSG:4326) with `city`, `split`, `n_chips`, `building_frac`, `scene`, plus the
     dropped Zanzibar blocks with `split = "dropped"`. This makes it possible to inspect the split in QGIS or

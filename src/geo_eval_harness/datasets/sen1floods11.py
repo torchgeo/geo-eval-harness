@@ -1,7 +1,7 @@
 # Copyright (c) TorchGeo Contributors. All rights reserved.
 # Licensed under the MIT License.
 
-"""Sen1Floods11 hand-labelled flood-water segmentation from Sentinel-1 or Sentinel-2."""
+"""Sen1Floods11 hand-labeled flood-water segmentation from Sentinel-1 or Sentinel-2."""
 
 import csv
 from collections.abc import Callable
@@ -87,7 +87,7 @@ class Sen1Floods11Base(BenchDataset):
     """Shared splits and loading for the two Sen1Floods11 sensors.
 
     Source: Sen1Floods11 v1.1 (Bonafilia et al., CVPRW 2020), public GCS bucket
-    ``gs://sen1floods11``. Only the hand-labelled chips of the official
+    ``gs://sen1floods11``. Only the hand-labeled chips of the official
     ``flood_{train,valid,test}_data.csv`` splits are used (252/89/90; the Bolivia hold-out and
     the weak labels are not). Chips are 512 x 512 in EPSG:4326 at about 10 m.
 

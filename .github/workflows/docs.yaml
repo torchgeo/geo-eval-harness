@@ -45,7 +45,7 @@ jobs:
     # Pages accepts one deployment at a time and fails any request made while
     # another is in progress.  Only deploy jobs join this group, so a PR build
     # can no longer displace a pending main deployment, and a running one is
-    # never cancelled mid-deploy.
+    # never canceled mid-deploy.
     concurrency:
       group: pages
       cancel-in-progress: false

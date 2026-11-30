@@ -25,7 +25,7 @@ class SpaceNet2(_OffsetMaskV2Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # WorldView-3 RSR-weighted band centres (Kuester 2016, Radiometric Use of WorldView-3).
+        # WorldView-3 RSR-weighted band centers (Kuester 2016, Radiometric Use of WorldView-3).
         BandSpec("worldview", "coastal", "coastal", mean=296.081, std=107.482, min=0, max=1227, wavelength_um=0.427),
         BandSpec("worldview", "blue", "blue", mean=357.957, std=151.518, min=0, max=1570, wavelength_um=0.482),
         BandSpec("worldview", "green", "green", mean=465.239, std=229.433, min=0, max=2047, wavelength_um=0.547),

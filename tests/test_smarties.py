@@ -24,7 +24,7 @@ from geo_eval_harness.models.smarties import (
 from geo_eval_harness.segmentation_probe import SegmentationProbe
 
 TINY = (64, 2, 2)
-#: Datasets whose only channel is unpolarised SAR, which no SMARTIES projection covers.
+#: Datasets whose only channel is unpolarized SAR, which no SMARTIES projection covers.
 _NO_SMARTIES_BANDS = {"bright-post-sar", "openearthmap-sar"}
 
 _SAR_SENSORS = {"s1", "sar", "s1_asc", "s1_desc"}
@@ -287,7 +287,7 @@ def test_preset_defaults_support_every_single_sensor_band_set() -> None:
 
 
 @pytest.mark.parametrize("dataset", sorted(_NO_SMARTIES_BANDS))
-def test_unpolarised_sar_datasets_are_unsupported(dataset: str) -> None:
+def test_unpolarized_sar_datasets_are_unsupported(dataset: str) -> None:
     with pytest.raises(BandCompatibilityError, match="no projection"):
         resolve_projection_plan(_bands(dataset, "rgb"))
 

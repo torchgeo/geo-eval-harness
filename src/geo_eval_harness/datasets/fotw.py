@@ -29,7 +29,7 @@ class FieldsOfTheWorld(_V2Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # Sentinel-2 centre wavelengths (B04/B03/B02/B08).
+        # Sentinel-2 center wavelengths (B04/B03/B02/B08).
         BandSpec("s2", "red", "red", mean=937.509, std=807.662, min=0, max=17499, wavelength_um=0.665),
         BandSpec("s2", "green", "green", mean=923.717, std=677.861, min=0, max=17653, wavelength_um=0.56),
         BandSpec("s2", "blue", "blue", mean=678.358, std=645.035, min=0, max=20214, wavelength_um=0.49),

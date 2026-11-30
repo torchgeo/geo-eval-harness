@@ -74,7 +74,7 @@ class CheckpointBands:
             return selected
         selected = self.to_native(selected)
         if self.satlas:
-            # Satlas forms RGB from Sentinel-2 true-colour imagery and keeps the other bands in DN.
+            # Satlas forms RGB from Sentinel-2 true-color imagery and keeps the other bands in DN.
             selected[:, :3] = to_s2_tci(selected[:, :3], InputUnit.S2_DN)
         if weights_normalize is not None:
             selected = weights_normalize(selected)

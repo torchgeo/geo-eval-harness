@@ -49,7 +49,7 @@ class TreeSatAI(_V2Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # German DOP ortho-aerial centre wavelengths. The files store NIR, G, B, R, which upstream
+        # German DOP ortho-aerial center wavelengths. The files store NIR, G, B, R, which upstream
         # reads as red, green, blue, nir; source names are upstream's labels for those channels.
         BandSpec("aerial", "nir", "red", mean=154.416, std=48.5986, min=0, max=255, wavelength_um=0.83),
         BandSpec("aerial", "green", "green", mean=92.4992, std=33.6488, min=0, max=255, wavelength_um=0.55),

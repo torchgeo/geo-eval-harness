@@ -86,7 +86,7 @@ _BAND_ALIASES: dict[str, str] = {
 }
 
 
-#: Sentinel-2A MSI centre wavelengths in micrometres, from ESA's spectral response data.
+#: Sentinel-2A MSI center wavelengths in micrometers, from ESA's spectral response data.
 #: Used when a band has no wavelength_um; values for other sensors are approximate.
 S2_WAVELENGTHS_UM: dict[str, float] = {
     "coastal": 0.443,
@@ -143,13 +143,13 @@ def canonical_band_name(name: str) -> str:
     return _BAND_ALIASES.get(key, key)
 
 
-def sar_polarisation(band: BandSpec) -> str:
+def sar_polarization(band: BandSpec) -> str:
     """Return a SAR band's canonical name without an orbit suffix (``vv_asc`` gives ``vv``)."""
     return canonical_band_name(band.name).removesuffix("_asc").removesuffix("_desc")
 
 
 def band_wavelength_um(band: BandSpec) -> float | None:
-    """Return a band's centre wavelength, or the Sentinel-2 one for its canonical name.
+    """Return a band's center wavelength, or the Sentinel-2 one for its canonical name.
 
     ``None`` when the band declares no wavelength and has no Sentinel-2 namesake.
     """
@@ -166,7 +166,7 @@ def is_ordered_rgb(bands: list[BandSpec]) -> bool:
 def hls_band_specs(bands: list[BandSpec]) -> list[BandSpec]:
     """Name Landsat's NIR band ``nir_narrow``, the band it shares with Sentinel-2 B8A in HLS.
 
-    Landsat OLI B5 is centred at 0.865 um, like B8A; ``nir`` otherwise means the broad B08.
+    Landsat OLI B5 is centered at 0.865 um, like B8A; ``nir`` otherwise means the broad B08.
     """
     return [
         replace(b, name="nir_narrow")

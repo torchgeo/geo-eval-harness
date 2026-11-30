@@ -266,7 +266,7 @@ class SegmentationSolver:
     ) -> None:
         """Take one optimizer step, or count and skip a batch whose backbone features overflowed.
 
-        The probe raises before its head runs, so head normalisation statistics stay finite.
+        The probe raises before its head runs, so head normalization statistics stay finite.
         """
         self.optimizer.zero_grad()
         with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
@@ -311,7 +311,7 @@ class SegmentationSolver:
         """Train the head; a frozen or LoRA-adapted backbone stays in eval mode except adapters.
 
         With ``backbone_eval_mode`` (full fine-tuning) every backbone weight trains, but dropout,
-        stochastic depth, and normalisation statistics behave as at inference, like LoRA.
+        stochastic depth, and normalization statistics behave as at inference, like LoRA.
         """
         self.model.train()
         if self.model.freeze_backbone or self.backbone_eval_mode:
@@ -681,7 +681,7 @@ class SegmentationSolver:
             if not bool(torch.isfinite(logits).all()):
                 raise FloatingPointError(
                     "Segmentation evaluation logits are not finite (float16 overflow or "
-                    "corrupted normalisation statistics?). Set segmentation.amp: off to run in "
+                    "corrupted normalization statistics?). Set segmentation.amp: off to run in "
                     "float32."
                 )
             yield logits, masks

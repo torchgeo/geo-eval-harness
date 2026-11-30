@@ -62,7 +62,7 @@ def converted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return target
 
 
-def test_conversion_keeps_split_order_labels_and_centres(converted: Path) -> None:
+def test_conversion_keeps_split_order_labels_and_centers(converted: Path) -> None:
     train = PLANTEUR().get_dataset("train", bands=("b02",))
     assert [len(PLANTEUR().get_dataset(split)) for split in SIZES] == list(SIZES.values())
     for index, patch_id in enumerate(SPLIT_IDS["train"]):
