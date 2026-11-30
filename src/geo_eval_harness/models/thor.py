@@ -27,7 +27,7 @@ from torch import nn
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import SAR_SENSORS, canonical_band_name
 from ._normalization import NormalizationStrategy
 from ._thor_encoder import THOR_GROUP_GSD, THOR_GROUPS, GroupInput, ThorEncoder
 from .interface import BenchModel
@@ -56,7 +56,6 @@ S1_CHANNELS: dict[str, str] = {
     "hh": "S1:IW-HH",
     "hv": "S1:IW-HV",
 }
-_SAR_SENSORS = frozenset({"s1", "sar"})
 
 
 @dataclass(frozen=True)
@@ -91,7 +90,7 @@ def _thor_channel(band: BandSpec) -> str:
                 f"{sorted(S2_CHANNELS)}. List it in ignore_bands to drop it."
             )
         return S2_CHANNELS[name]
-    if sensor in _SAR_SENSORS:
+    if sensor in SAR_SENSORS:
         if name not in S1_CHANNELS:
             raise ValueError(
                 f"THOR has no Sentinel-1 band {band.name!r}; supported: {sorted(S1_CHANNELS)}."

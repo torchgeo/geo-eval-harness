@@ -22,7 +22,7 @@ from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import sar_polarisation
 from ._hub_helpers import group_by_sensor
 from ._normalization import NormalizationStrategy
 from ._pooling import VALID_MODES, pool_tokens
@@ -62,8 +62,7 @@ _VARIANTS: dict[str, _VariantSpec] = {
 
 
 def _pol_sort_key(band: BandSpec, index: int) -> tuple[int, int]:
-    name = canonical_band_name(band.name).removesuffix("_asc").removesuffix("_desc")
-    return (_POL_ORDER.get(name, 99), index)
+    return (_POL_ORDER.get(sar_polarisation(band), 99), index)
 
 
 def _select_sar_bands(bands: list[BandSpec]) -> list[int]:

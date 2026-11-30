@@ -19,7 +19,12 @@ from torchgeo.models.scale_mae import (
 from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
-from ._band_mapping import S2_WAVELENGTHS_UM, canonical_band_name
+from ._band_mapping import (
+    ELEVATION_SENSORS,
+    S2_WAVELENGTHS_UM,
+    canonical_band_name,
+    sar_polarisation,
+)
 from ._hub_helpers import group_by_sensor
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
@@ -39,11 +44,10 @@ _S2_WAVELENGTHS_NM: dict[str, float] = {
 # Untagged Sentinel-1 maps to ascending vectors, matching upstream's PANGAEA config.
 _SAR_ORBITS = {"s1": "asc", "sar": "asc", "s1_asc": "asc", "s1_desc": "des"}
 _POLARISATIONS = ("vv", "vh", "hv", "hh")
-_NON_SPECTRAL = frozenset({"dem", "elevation"})
 
 
 def _sar_channel(band: BandSpec) -> str:
-    name = canonical_band_name(band.name).removesuffix("_asc").removesuffix("_desc")
+    name = sar_polarisation(band)
     if name not in _POLARISATIONS:
         raise BandCompatibilityError(
             f"RAMEN radar takes VV, VH, HV, or HH backscatter; got {band.name!r} ({band.sensor!r})."
@@ -57,7 +61,7 @@ def _sar_channel(band: BandSpec) -> str:
 
 def _optical_channel(band: BandSpec) -> float:
     sensor = band.sensor.lower()
-    if sensor in _NON_SPECTRAL:
+    if sensor in ELEVATION_SENSORS:
         raise BandCompatibilityError(f"RAMEN has no mapping for {sensor!r} band {band.name!r}.")
     if sensor == "s2":
         name = canonical_band_name(band.name)

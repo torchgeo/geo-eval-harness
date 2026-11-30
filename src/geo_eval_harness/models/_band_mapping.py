@@ -104,6 +104,31 @@ S2_WAVELENGTHS_UM: dict[str, float] = {
     "swir2": 2.190,
 }
 
+#: The 12 Sentinel-2 L2A bands in MSI order, by canonical name: L1C without cirrus (B10).
+S2_L2A_BANDS: tuple[str, ...] = (
+    "coastal",
+    "blue",
+    "green",
+    "red",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "watervapor",
+    "swir1",
+    "swir2",
+)
+
+#: ``BandSpec.sensor`` tags of SAR bands that carry no orbit direction.
+SAR_SENSORS: frozenset[str] = frozenset({"s1", "sar"})
+
+#: :data:`SAR_SENSORS` plus the per-orbit Sentinel-1 tags.
+SAR_ORBIT_SENSORS: frozenset[str] = SAR_SENSORS | {"s1_asc", "s1_desc"}
+
+#: ``BandSpec.sensor`` tags of elevation channels, which datasets also use as the band name.
+ELEVATION_SENSORS: frozenset[str] = frozenset({"dem", "elevation"})
+
 #: Substitute blue (0.49 um) for missing coastal aerosol (0.443 um), its nearest spectral neighbor.
 #: Callers can override or disable this approximation with ``band_fallbacks``.
 DEFAULT_BAND_FALLBACKS: dict[str, str] = {"coastal": "blue"}
@@ -116,6 +141,26 @@ def canonical_band_name(name: str) -> str:
     if head in _BAND_ALIASES:
         return _BAND_ALIASES[head]
     return _BAND_ALIASES.get(key, key)
+
+
+def sar_polarisation(band: BandSpec) -> str:
+    """Return a SAR band's canonical name without an orbit suffix (``vv_asc`` gives ``vv``)."""
+    return canonical_band_name(band.name).removesuffix("_asc").removesuffix("_desc")
+
+
+def band_wavelength_um(band: BandSpec) -> float | None:
+    """Return a band's centre wavelength, or the Sentinel-2 one for its canonical name.
+
+    ``None`` when the band declares no wavelength and has no Sentinel-2 namesake.
+    """
+    if band.wavelength_um is not None:
+        return band.wavelength_um
+    return S2_WAVELENGTHS_UM.get(canonical_band_name(band.name))
+
+
+def is_ordered_rgb(bands: list[BandSpec]) -> bool:
+    """Whether ``bands`` are exactly red, green, and blue, in that order."""
+    return [canonical_band_name(b.name) for b in bands] == ["red", "green", "blue"]
 
 
 def hls_band_specs(bands: list[BandSpec]) -> list[BandSpec]:

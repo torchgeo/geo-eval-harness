@@ -7,7 +7,7 @@ import torch
 
 from geo_eval_harness.bands import BandSpec
 
-from ._band_mapping import canonical_band_name, resolve_src_indices
+from ._band_mapping import ELEVATION_SENSORS, SAR_SENSORS, canonical_band_name, resolve_src_indices
 
 EPS = 1e-6
 INDEX_ROLES = {
@@ -17,7 +17,7 @@ INDEX_ROLES = {
     "nbr": ("nir", "swir2"),
 }
 _OPTICAL_SENSORS = {"s2", "landsat", "aerial", "planet", "worldview"}
-_NON_OPTICAL_SENSORS = {"s1", "sar", "dem", "elevation"}
+_NON_OPTICAL_SENSORS = SAR_SENSORS | ELEVATION_SENSORS
 
 
 @dataclass(frozen=True)
