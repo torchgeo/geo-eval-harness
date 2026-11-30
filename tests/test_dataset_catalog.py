@@ -20,7 +20,7 @@ from geo_eval_harness.datasets import (
     list_datasets,
     loading,
 )
-from geo_eval_harness.datasets.geobench_v2 import _V2_REGISTRY
+from geo_eval_harness.datasets.geobench_v2 import _V2_SOURCES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,7 +62,7 @@ def registered_dataset(
     monkeypatch.setitem(
         loading._REGISTRY_SPEC,
         TinyDataset.name,
-        ("_catalog_test", "TinyDataset", TinyDataset.task),
+        loading.DatasetEntry("_catalog_test", "TinyDataset", TinyDataset.task, TinyDataset.name),
     )
     return TinyDataset
 
@@ -127,11 +127,11 @@ def test_classification_class_names_match_num_classes(name: str) -> None:
     assert len(set(cls.class_names)) == cls.num_classes
 
 
-@pytest.mark.parametrize("name", sorted(set(_CLASSIFICATION) & set(_V2_REGISTRY)))
+@pytest.mark.parametrize("name", sorted(set(_CLASSIFICATION) & set(_V2_SOURCES)))
 def test_v2_class_names_follow_upstream_label_order(name: str) -> None:
     import geobench_v2.datasets
 
-    upstream = getattr(geobench_v2.datasets, _V2_REGISTRY[name])
+    upstream = getattr(geobench_v2.datasets, _V2_SOURCES[name].upstream_class)
     assert get_bench_dataset_class(name).class_names == tuple(upstream.classes)
 
 
@@ -203,8 +203,10 @@ def test_catalog_queries_do_not_import_wrappers_or_ml() -> None:
 import json
 import sys
 from geo_eval_harness.cli import main
-from geo_eval_harness.datasets.loading import _REGISTRY_SPEC
-_REGISTRY_SPEC['catalog-test'] = ('_unimportable', 'TinyDataset', 'segmentation')
+from geo_eval_harness.datasets.loading import _REGISTRY_SPEC, DatasetEntry
+_REGISTRY_SPEC['catalog-test'] = DatasetEntry(
+    '_unimportable', 'TinyDataset', 'segmentation', 'catalog-test'
+)
 for arguments in json.loads(sys.argv[1]):
     print('query:', arguments, file=sys.stderr, flush=True)
     try:
@@ -214,8 +216,8 @@ for arguments in json.loads(sys.argv[1]):
     assert not {'torch', 'torchgeo', 'timm', 'numpy', 'pandas', 'geobench_v2'} & sys.modules.keys()
     assert not any(name.startswith('geo_eval_harness.models') for name in sys.modules)
     assert not any(
-        f'geo_eval_harness.datasets.{spec[0]}' in sys.modules
-        for spec in _REGISTRY_SPEC.values()
+        f'geo_eval_harness.datasets.{entry.module}' in sys.modules
+        for entry in _REGISTRY_SPEC.values()
     )
 """
     result = subprocess.run(

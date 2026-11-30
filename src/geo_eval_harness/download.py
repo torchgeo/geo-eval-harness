@@ -53,7 +53,7 @@ from rasterio.windows import Window
 from torchgeo.datasets import LEVIRCD, OSCD, RESISC45, EuroSAT, EuroSATSpatial, LoveDA, UCMerced
 from torchgeo.datasets.utils import download_url
 
-from geo_eval_harness.datasets import open_cities
+from geo_eval_harness.datasets import loading, open_cities
 from geo_eval_harness.datasets._v1_webdataset import download_sharded_root
 from geo_eval_harness.datasets.bright_post_sar import BRIGHTPostSAR
 from geo_eval_harness.datasets.geobench_v2 import V2_REVISIONS, list_v2_datasets, v2_checksums
@@ -112,38 +112,14 @@ PLANTEUR_FILES = [
 
 DEFAULT_V2_DATASETS: tuple[str, ...] = tuple(list_v2_datasets())
 
-V1_DATASETS: tuple[str, ...] = (
-    "m-eurosat",
-    "m-forestnet",
-    "m-so2sat",
-    "m-pv4ger",
-    "m-brick-kiln",
-    "m-bigearthnet",
-)
-TORCHGEO_DATASETS: tuple[str, ...] = (
-    "eurosat",
-    "resisc45",
-    "ucmerced",
-    "loveda",
-    "levir-cd-post",
-    "oscd-post",
-)
-DIRECT_DATASETS: tuple[str, ...] = (
-    "aid",
-    "eurosat-sar",
-    "infrabench-cls",
-    "eurosat-l",
-    "bigearthnet-l",
-    "lc100-l",
-    "hotosm_buildings",
-    "openearthmap-sar",
-    "open_cities",
-    "bright-post-sar",
-    "planteur",
-)
+V1_DATASETS: tuple[str, ...] = loading.collection_datasets("geobench_v1")
+# Both Sen1Floods11 sensors are fetched by ``download_sen1floods11``.
 SEN1FLOODS11_DATASETS: tuple[str, ...] = ("sen1floods11-s1", "sen1floods11-s2")
+STANDALONE_DATASETS: tuple[str, ...] = tuple(
+    name for name in loading.standalone_downloads() if name not in SEN1FLOODS11_DATASETS
+)
 DOWNLOADABLE_DATASETS: tuple[str, ...] = (
-    V1_DATASETS + DEFAULT_V2_DATASETS + TORCHGEO_DATASETS + DIRECT_DATASETS + SEN1FLOODS11_DATASETS
+    V1_DATASETS + DEFAULT_V2_DATASETS + STANDALONE_DATASETS + SEN1FLOODS11_DATASETS
 )
 
 SEN1FLOODS11_URL = "https://storage.googleapis.com/sen1floods11/v1.1"
@@ -696,7 +672,7 @@ def download_datasets(names: list[str], output_dir: Path = Path("data")) -> None
         download_geobench_v1(output_dir, datasets=[name])
     if v2:
         download_geobench_v2(output_dir, datasets=v2)
-    for name in TORCHGEO_DATASETS + DIRECT_DATASETS:
+    for name in STANDALONE_DATASETS:
         if name in selected:
             # Look up by name at call time so tests can monkeypatch individual downloaders.
             globals()[f"download_{name.replace('-', '_')}"](output_dir)
