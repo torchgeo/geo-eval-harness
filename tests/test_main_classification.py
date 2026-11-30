@@ -1,5 +1,6 @@
 """Offline tests for the classification runner."""
 
+import logging
 from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
@@ -10,8 +11,15 @@ import torch
 from torchgeo.datasets import DatasetNotFoundError
 
 from geo_eval_harness.config.presets import resolve_run_config
-from geo_eval_harness.config.run import validate_run_config
-from geo_eval_harness.main import LinearProbeDivergedError, main
+from geo_eval_harness.config.run import RunConfig, validate_run_config
+from geo_eval_harness.main import (
+    LinearProbeDivergedError,
+    evaluate_few_shot_episode,
+    fit_and_score_logistic,
+    main,
+    select_logistic_c,
+)
+from geo_eval_harness.resume import few_shot_config_hash
 from tests.support.runner import (
     RunnerMocks,
     _chainable_model_mock,
@@ -24,6 +32,7 @@ from tests.support.runner import (
 from tests.support.runner import runner as runner
 
 KNN_ONLY = {"methods": ["knn"]}
+FEW_SHOT = {"methods": ["few_shot"], "few_shot": {"shots": [1, 2], "episodes": 2}}
 
 
 class TestClassificationRun:
@@ -422,3 +431,98 @@ class TestResume:
         assert train.features.std(axis=0) == pytest.approx(1, abs=1e-4)
         assert test.features == pytest.approx((raw_test[0] - mean) / std, abs=1e-4)
         assert list(pd.read_csv(out)["method"]) == ["knn5", "knn5-std"]
+
+
+def _few_shot_hash(cfg: RunConfig) -> str:
+    resolved, preset = resolve_run_config(cfg, cfg.datasets[0])
+    return few_shot_config_hash(resolved, preset, task="classification")
+
+
+def test_few_shot_episodes_skip_the_validation_split_and_resume_one_at_a_time(
+    tmp_path: Path, runner: RunnerMocks, caplog: pytest.LogCaptureFixture
+) -> None:
+    out = tmp_path / "out.csv"
+    with_linear = {
+        **FEW_SHOT,
+        "methods": ["linear", "few_shot"],
+        "linear": {"refit_train_val": False},
+        "calibration": {"temp_scale": True},
+    }
+    cfg = _compose_cfg(out, overrides={"classification": with_linear})
+
+    with (
+        mock.patch("geo_eval_harness.main.select_logistic_c", wraps=select_logistic_c) as sweep,
+        caplog.at_level(logging.WARNING),
+    ):
+        main(cfg)
+
+    # Only the full linear probe sweeps C on the validation split.
+    sweep.assert_called_once()
+    assert runner.data.call_args.kwargs["shuffle_train"] is False
+    # Classes 6-9 have one training example each, so the 2-shot episodes are skipped.
+    assert sum("skipping 2-shot episodes" in r.getMessage() for r in caplog.records) == 1
+    rows = pd.read_csv(out)
+    episodes = rows[rows["method"] == "linear-fewshot"]
+    columns = ["shots", "episode_seed", "n_train", "n_val", "merge_val", "best_c"]
+    assert episodes[columns].to_numpy().tolist() == [
+        [1, 0, 10, 0, False, 1.0],
+        [1, 1, 10, 0, False, 1.0],
+    ]
+    assert episodes["temperature"].isna().all()
+    assert set(episodes["config_hash"]) == {_few_shot_hash(cfg)}
+
+    episodes.iloc[[0]].to_csv(out, index=False)
+    resumed = _compose_cfg(out, overrides={"classification": FEW_SHOT, "output": {"resume": True}})
+    with mock.patch(
+        "geo_eval_harness.main.evaluate_few_shot_episode", wraps=evaluate_few_shot_episode
+    ) as episode:
+        main(resumed)
+
+    episode.assert_called_once()
+    assert pd.read_csv(out)["episode_seed"].tolist() == [0, 1]
+
+
+def test_few_shot_episodes_standardize_with_their_own_training_statistics(
+    tmp_path: Path, runner: RunnerMocks
+) -> None:
+    out = tmp_path / "out.csv"
+    classification = {
+        "methods": ["few_shot"],
+        "few_shot": {"shots": [1], "episodes": 1},
+        "feature_standardize": True,
+    }
+
+    with mock.patch(
+        "geo_eval_harness.main.fit_and_score_logistic", wraps=fit_and_score_logistic
+    ) as fit:
+        main(_compose_cfg(out, overrides={"classification": classification}))
+
+    train = fit.call_args.args[0]
+    assert train.features.mean(dim=0).numpy() == pytest.approx(0, abs=1e-5)
+    assert list(pd.read_csv(out)["method"]) == ["linear-fewshot-std"]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_few_shot_divergence_skips_one_episode_unless_strict(
+    tmp_path: Path, runner: RunnerMocks, *, strict: bool
+) -> None:
+    out = tmp_path / "out.csv"
+    classification = {"methods": ["few_shot"], "few_shot": {"shots": [1], "episodes": 2}}
+    cfg = _compose_cfg(out, overrides={"classification": classification})
+    diverges = iter([True, False])
+
+    def first_episode_diverges(*args: object, **kwargs: object) -> object:
+        if next(diverges):
+            raise LinearProbeDivergedError("no usable C")
+        return evaluate_few_shot_episode(*args, **kwargs)
+
+    with mock.patch(
+        "geo_eval_harness.main.evaluate_few_shot_episode", side_effect=first_episode_diverges
+    ):
+        if strict:
+            with pytest.raises(LinearProbeDivergedError):
+                main(cfg, strict=True)
+            return
+        main(cfg)
+
+    assert pd.read_csv(out)["episode_seed"].tolist() == [1]

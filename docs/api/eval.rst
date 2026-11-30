@@ -46,6 +46,17 @@ Linear probing
 .. currentmodule:: geo_eval_harness.linear
 .. autoclass:: LogisticRegression
 
+Few-shot linear probing
+-----------------------
+
+.. currentmodule:: geo_eval_harness.main
+.. autofunction:: evaluate_few_shot
+.. autofunction:: evaluate_few_shot_episode
+.. autofunction:: select_few_shot_c
+
+.. currentmodule:: geo_eval_harness.few_shot
+.. autofunction:: few_shot_indices
+
 Segmentation
 ------------
 

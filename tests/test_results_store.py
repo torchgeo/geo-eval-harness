@@ -196,3 +196,21 @@ def test_load_results_relabels_olmoearth_normalization(tmp_path):
     assert df.loc["olmoearth_v1_base", "normalization"] == "model_native"
     assert df.loc["olmoearth_v1_base_cls", "normalization"] == "model_native"
     assert df.loc["tgeo_croma_base", "normalization"] == "bandspec_zscore"
+
+
+def test_load_results_keeps_distinct_episodes_and_drops_episode_reruns(tmp_path: Path) -> None:
+    episode = {"method": "linear-fewshot", "config_hash": "abc123"}
+    pd.DataFrame(
+        [
+            _dedup_row(**episode, shots=1, episode_seed=0, metric_value=0.5),
+            _dedup_row(**episode, shots=1, episode_seed=1, metric_value=0.6),
+            _dedup_row(**episode, shots=5, episode_seed=0, metric_value=0.7),
+            _dedup_row(**episode, shots=1, episode_seed=0, metric_value=0.55),
+        ]
+    ).to_csv(tmp_path / "a.csv", index=False)
+    df = load_results(tmp_path)
+    assert sorted(zip(df["shots"], df["episode_seed"], df["metric_value"], strict=True)) == [
+        (1, 0, 0.55),
+        (1, 1, 0.6),
+        (5, 0, 0.7),
+    ]

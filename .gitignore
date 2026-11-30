@@ -90,6 +90,8 @@ data/
 !results/profiles/*.csv
 !results/intrinsic_dim/
 !results/intrinsic_dim/*.csv
+!results/few_shot/
+!results/few_shot/*.csv
 !docs/_static/_results_snapshots/*.json
 !src/geo_eval_harness/_static/_dataset_geography/*.json
 

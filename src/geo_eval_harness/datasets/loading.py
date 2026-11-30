@@ -248,6 +248,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
     interpolation: str = "bilinear",
     bands: "str | Iterable[str] | None" = "rgb",
     time_steps: int | None = None,
+    shuffle_train: bool = True,
 ) -> tuple:
     """Load benchmark dataset splits and dataloaders.
 
@@ -270,6 +271,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         time_steps: Number of acquisition dates per sample.  Only accepted by
             multi-temporal wrappers (PASTIS, PLANTEUR); ``None`` keeps each dataset's
             own default.
+        shuffle_train: If ``False``, the training loader keeps the dataset order.
 
     Returns:
         Either ``(train_dataset, train_loader, test_loader)`` or, when
@@ -322,7 +324,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         ) from error
 
     train_loader = _make_loader(
-        train_ds, batch_size=batch_size, shuffle=True, num_workers=num_workers
+        train_ds, batch_size=batch_size, shuffle=shuffle_train, num_workers=num_workers
     )
     val_loader = _make_loader(val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers)
     test_loader = _make_loader(

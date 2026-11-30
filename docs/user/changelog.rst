@@ -4,6 +4,10 @@ Changelog
 Unreleased
 ----------
 
+* ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
+
+* Classification runs read the training split in dataset order instead of shuffling it, so intrinsic-dimension subsamples of the training split and the batch timed by ``profile`` change.
+
 * ``dynamic_earthnet``, ``m-forestnet``, ``spacenet2``, and ``spacenet7`` declare ``wavelength_um`` for every optical band, so wavelength-aware models such as DOFA, Panopticon, and RAMEN use the sensor's band centres instead of Sentinel-2 fallbacks or rejecting the band.
 
 * ``forestnet`` and ``m-forestnet`` use Landsat 8 OLI band centres, not the Sentinel-2 values inherited from GeoBench V2's band codes, so DOFA, Panopticon, and RAMEN see blue, red, and SWIR 2 at 0.482, 0.655, and 2.201 um.

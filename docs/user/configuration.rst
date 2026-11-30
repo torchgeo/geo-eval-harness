@@ -158,8 +158,12 @@ Classification
        n_bins_knn: null
        n_bins_linear: 15
        temp_scale: false
+     few_shot:
+       shots: [1, 5, 10, 20]
+       episodes: 5
+       c: 1.0
 
-Select ``--methods knn``, ``--methods linear``, or ``--methods knn linear``.
+Select any of ``knn``, ``linear``, and ``few_shot`` with ``--methods``, for example ``--methods knn linear``.
 Linear-only runs do not require a KNN result. ``--knn-k``,
 ``--knn-device``, and ``--bootstrap-samples`` override the corresponding
 fields. A null KNN device inherits the feature-extraction device. On Apple Silicon, use ``run --device mps`` for feature extraction and KNN, or ``--knn-device mps`` to select MPS for KNN independently.
@@ -170,6 +174,8 @@ The linear probe selects regularization on validation data from ``c_count`` log-
 ``n_bins_knn: null`` uses ``knn_k + 1`` calibration bins.
 
 ``feature_standardize: true`` z-scores every embedding dimension with a mean and standard deviation fit on the training split, ``(x - mean) / sqrt(var + 1e-6)``, before KNN and the linear probe. Results are written under the methods ``knn<k>-std`` and ``linear-std``. Intrinsic-dimension and spectrum measurements use the unscaled embeddings.
+
+``few_shot`` trains the linear probe on balanced subsets of the training split (single-label datasets only). For each ``k`` in ``few_shot.shots`` and each episode seed below ``few_shot.episodes``, it draws ``k`` examples of every class and scores the test split. Episodes never use the validation split. With ``k >= 2``, C is chosen from the linear probe's grid by stratified ``min(k, 5)``-fold cross-validation inside the episode, with accuracy ties going to the smallest C; one-shot episodes use ``few_shot.c``. Features are divided by the episode's root mean squared distance from its mean so C has the same meaning for every model, and ``feature_standardize`` uses each episode's own statistics. Classification runs read the training split in dataset order, so every model draws the same episodes, and for one seed a smaller ``k`` selects a subset of a larger one. A ``k`` above the smallest training class size is skipped with a warning and stays pending, so ``--resume`` reloads the dataset until it is removed from ``few_shot.shots``. Rows go to ``results/few_shot/<model name>.csv`` as ``linear-fewshot`` (``linear-fewshot-std`` with ``feature_standardize``) with ``shots`` and ``episode_seed`` columns. Their ``config_hash`` ignores ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and ``calibration.temp_scale``.
 
 Segmentation
 ^^^^^^^^^^^^
@@ -301,7 +307,7 @@ Results and resume
      epoch_metrics: null
      per_class_iou: false
 
-``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, and intrinsic-dimension CSVs under ``intrinsic_dim/``. Filenames remain ``<model name>.csv``.
+``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, intrinsic-dimension CSVs under ``intrinsic_dim/``, and few-shot CSVs under ``few_shot/``. Filenames remain ``<model name>.csv``.
 
 To keep every output from an image run outside the tracked reference results:
 
