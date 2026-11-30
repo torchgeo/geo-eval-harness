@@ -112,8 +112,7 @@ class Sen1Floods11Base(BenchDataset):
     @classmethod
     def split_chips(cls, root: Path, split: str) -> list[str]:
         """Return the official chips of *split*, checking that all their files exist."""
-        if split not in SPLIT_FILES:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        cls.check_split(split)
         path = root / SPLIT_DIR / SPLIT_FILES[split]
         hint = f"Run: geo-eval-harness download {cls.name}"
         if not path.is_file():
@@ -143,7 +142,7 @@ class Sen1Floods11Base(BenchDataset):
         """Load raw float32 values for the selected bands and the shared two-class mask."""
         if partition != "default":
             raise ValueError(f"{type(self).__name__} supports only the default partition")
-        indices = [self.bands.index(spec) for spec in self.select_band_specs(bands)]
+        indices = self.band_indices(bands)
         fill = np.array([spec.mean for spec in self.bands], dtype=np.float32)
         root = self.data_root()
         return Sen1Floods11Dataset(

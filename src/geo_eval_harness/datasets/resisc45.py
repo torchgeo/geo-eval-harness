@@ -112,11 +112,8 @@ class RESISC45(BenchDataset):
         Select bands before transforms so unused RGB channels are not resized.
         """
         del partition
-        if split not in ("train", "val", "test"):
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
-        specs = self.select_band_specs(bands)
-        indices = [self.bands.index(spec) for spec in specs]
-        transform = select_bands(indices, len(self.bands), transform)
+        split = self.check_split(split)
+        transform = select_bands(self.band_indices(bands), len(self.bands), transform)
         return TGRESISC45(
             root=str(self.data_root()),
             split=split,
