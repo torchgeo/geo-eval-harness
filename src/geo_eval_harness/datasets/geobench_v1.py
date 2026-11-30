@@ -5,17 +5,15 @@ HDF5 samples require JSON metadata and partition files, not the upstream ``geobe
 Standard V1 downloads use JSON tar shards instead.
 """
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
 import h5py
-import numpy as np
-import torch
 from torch.utils.data import Dataset
 
 from ._metadata import read_hdf5_metadata
+from ._v1_samples import band_key, build_sample, read_split_ids
 from .base import BenchDataset
 
 V1_ROOT = Path("data/classification_v1.0")
@@ -42,7 +40,7 @@ class GeoBenchv1(Dataset):
         split: Literal["train", "valid", "test"],
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: object = None,
+        transform: Callable[[dict], dict] | None = None,
     ) -> None:
         super().__init__()
         self.transform = transform
@@ -54,20 +52,7 @@ class GeoBenchv1(Dataset):
                 "Run `geo-eval-harness download geobench_v1`."
             )
 
-        partition_file = self.dataset_dir / f"{partition}_partition.json"
-        if not partition_file.exists():
-            if partition != "default":
-                raise ValueError(f"Unknown partition {partition!r}: {partition_file} not found")
-            raise FileNotFoundError(f"Partition file not found: {partition_file}")
-
-        with open(partition_file) as f:
-            partition_data = json.load(f)
-
-        if split not in partition_data:
-            raise ValueError(
-                f"Split '{split}' not found in partition. Available: {list(partition_data.keys())}"
-            )
-        self.sample_ids = partition_data[split]
+        self.sample_ids = read_split_ids(self.dataset_dir, partition, split)
 
         if bands is None:
             sample_meta = self._load_sample_metadata(self.sample_ids[0])
@@ -87,41 +72,14 @@ class GeoBenchv1(Dataset):
     def __getitem__(self, index: int) -> dict:
         sample_id = self.sample_ids[index]
         sample_path = self.dataset_dir / f"{sample_id}.hdf5"
-
-        metadata = self._load_sample_metadata(sample_id)
-        label = metadata["label"]
-
-        bands_data = []
+        label = self._load_sample_metadata(sample_id)["label"]
         with h5py.File(sample_path, "r") as f:
-            available_keys = list(f.keys())
-            for band_name in self.band_names:
-                if band_name in available_keys:
-                    data = f[band_name][:]  # type: ignore[index]
-                else:
-                    # Temporal datasets (e.g. m-forestnet) suffix bands with dates.
-                    matching = [k for k in available_keys if k.startswith(band_name)]
-                    if not matching:
-                        raise KeyError(
-                            f"Band '{band_name}' not found in {sample_path}. "
-                            f"Available: {available_keys[:5]}..."
-                        )
-                    data = f[matching[0]][:]  # type: ignore[index]
-                bands_data.append(data)
-
-        image = np.stack(bands_data, axis=0).astype(np.float32)
-
-        image_t = torch.from_numpy(image)
-        label_arr = np.asarray(label)
-        label_t: torch.Tensor
-        if label_arr.ndim > 0:
-            label_t = torch.from_numpy(label_arr.astype(np.float32))
-        else:
-            label_t = torch.tensor(label_arr.item(), dtype=torch.long)
-
-        sample: dict = {"image": image_t, "label": label_t, "sample_id": sample_id}
-        if self.transform is not None:
-            sample = self.transform(sample)  # type: ignore[misc]
-        return sample
+            available = list(f.keys())
+            bands = [
+                f[band_key(name, available, sample_path)][:]  # type: ignore[index]
+                for name in self.band_names
+            ]
+        return build_sample(bands, label, sample_id, self.transform)
 
 
 class _V1Dataset(BenchDataset):
