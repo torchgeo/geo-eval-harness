@@ -878,10 +878,7 @@ def select_few_shot_c(
     """Choose C by stratified ``min(shots, 5)``-fold cross-validation inside one episode.
 
     The highest pooled held-out accuracy wins. Ties, which are common with few held-out examples,
-    go to the smallest C.
-
-    Raises:
-        LinearProbeDivergedError: If every candidate produces non-finite held-out scores.
+    go to the smallest C. Raises ``LinearProbeDivergedError`` if every candidate diverges.
     """
     from sklearn.model_selection import StratifiedKFold
 
