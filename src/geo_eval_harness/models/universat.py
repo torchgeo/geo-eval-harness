@@ -88,6 +88,27 @@ _MODALITY_SUBPATCH: dict[str, int] = {
 # Modalities whose channels are named by polarisation codes rather than wavelengths.
 _SAR_MODALITIES = frozenset({"s1", "alos"})
 
+# UniverSat's patch encoder (UPE) expands every input pixel x band into a
+# 384-d spectral token before patch pooling: 16 x 224^2 x 6 bands needs a
+# single 6.9 GiB tensor and OOMs a 32 GB GPU at batch 16. The UPE is
+# per-sample (no cross-batch ops without masking), so it runs in sample
+# chunks of at most this many pixel x band values; the trunk still sees the
+# full batch.
+UPE_PIXEL_BUDGET = 2**20
+# Past the spectral step the UPE's spatial attention scales with pixels, not
+# bands: one-band 224 px CaFFe at batch 16 needed a single 4.9 GiB RoPE tensor
+# with 8 px patches. Every chunk is also capped at this many pixels.
+UPE_PIXEL_CAP = 2**18
+# When the UPE trains, each checkpointed chunk rebuilds its whole per-pixel
+# graph in backward. Past the spectral step that graph scales with pixels, not
+# bands, so few-band inputs (S1, S2 RGBN) got large chunks and OOMed in full
+# fine-tuning. Training chunks are also capped at this many pixels per chunk.
+UPE_GRAD_PIXEL_BUDGET = 2**17
+
+# SAR bands are polarisation codes (not wavelengths) in UniverSat's SAR modalities; the patch
+# encoder holds one learned embedding per code, shared across modalities.
+_SAR_CODES = ("VV", "VH", "Ratio_VV_VH", "HH", "HV", "Ratio_HH_HV")
+
 
 def _patch_pixels(patch_size: float, input_res: float) -> int:
     """Pixels per patch side, computed exactly as upstream ``to_scale``."""
@@ -127,24 +148,6 @@ def _resolve_subpatch(modality: str, patch_pixels: int, override: int | None) ->
             sub,
         )
     return sub
-
-
-# UniverSat's patch encoder (UPE) expands every input pixel x band into a
-# 384-d spectral token before patch pooling: 16 x 224^2 x 6 bands needs a
-# single 6.9 GiB tensor and OOMs a 32 GB GPU at batch 16. The UPE is
-# per-sample (no cross-batch ops without masking), so it runs in sample
-# chunks of at most this many pixel x band values; the trunk still sees the
-# full batch.
-UPE_PIXEL_BUDGET = 2**20
-# Past the spectral step the UPE's spatial attention scales with pixels, not
-# bands: one-band 224 px CaFFe at batch 16 needed a single 4.9 GiB RoPE tensor
-# with 8 px patches. Every chunk is also capped at this many pixels.
-UPE_PIXEL_CAP = 2**18
-# When the UPE trains, each checkpointed chunk rebuilds its whole per-pixel
-# graph in backward. Past the spectral step that graph scales with pixels, not
-# bands, so few-band inputs (S1, S2 RGBN) got large chunks and OOMed in full
-# fine-tuning. Training chunks are also capped at this many pixels per chunk.
-UPE_GRAD_PIXEL_BUDGET = 2**17
 
 
 def _merge_upe_chunks(chunks: list[tuple[Any, ...]]) -> tuple[Any, ...]:
@@ -233,11 +236,6 @@ def _install_block_checkpointing(encoder: object) -> int:
     for block in blocks:
         install_checkpointing(block)
     return len(blocks)
-
-
-# SAR bands are polarisation codes (not wavelengths) in UniverSat's SAR modalities; the patch
-# encoder holds one learned embedding per code, shared across modalities.
-_SAR_CODES = ("VV", "VH", "Ratio_VV_VH", "HH", "HV", "Ratio_HH_HV")
 
 
 def _sar_code(name: str) -> str:

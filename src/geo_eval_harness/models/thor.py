@@ -34,28 +34,6 @@ from .interface import BenchModel
 
 logger = logging.getLogger(__name__)
 
-
-@dataclass(frozen=True)
-class ThorVariant:
-    """Architecture and pinned Hugging Face weights of one THOR size."""
-
-    embed_dim: int
-    depth: int
-    num_heads: int
-    band_embed_dim: int
-    repo: str
-    revision: str
-
-
-# fmt: off
-THOR_VARIANTS: dict[str, ThorVariant] = {
-    "tiny": ThorVariant(192, 12, 3, 32, "FM4CS/THOR-1.0-tiny", "68ac85debb6c5832e03636e97d8aca8c8eb8cb6e"),
-    "small": ThorVariant(384, 12, 6, 64, "FM4CS/THOR-1.0-small", "53ad6f52e6f98ebeec77abd1c42e60bed5bd5e57"),
-    "base": ThorVariant(768, 12, 12, 128, "FM4CS/THOR-1.0-base", "9c13d7b8f7bd996c6109e1c61620eeffb543ab9a"),
-    "large": ThorVariant(1024, 24, 16, 256, "FM4CS/THOR-1.0-large", "7c1b1726552f1fa8652e407b857be8b0e8f1981a"),
-}
-# fmt: on
-
 #: THOR channel of each canonical Sentinel-2 band (B10 cirrus was not pretrained).
 S2_CHANNELS: dict[str, str] = {
     "red": "S2:Red",
@@ -79,6 +57,28 @@ S1_CHANNELS: dict[str, str] = {
     "hv": "S1:IW-HV",
 }
 _SAR_SENSORS = frozenset({"s1", "sar"})
+
+
+@dataclass(frozen=True)
+class ThorVariant:
+    """Architecture and pinned Hugging Face weights of one THOR size."""
+
+    embed_dim: int
+    depth: int
+    num_heads: int
+    band_embed_dim: int
+    repo: str
+    revision: str
+
+
+# fmt: off
+THOR_VARIANTS: dict[str, ThorVariant] = {
+    "tiny": ThorVariant(192, 12, 3, 32, "FM4CS/THOR-1.0-tiny", "68ac85debb6c5832e03636e97d8aca8c8eb8cb6e"),
+    "small": ThorVariant(384, 12, 6, 64, "FM4CS/THOR-1.0-small", "53ad6f52e6f98ebeec77abd1c42e60bed5bd5e57"),
+    "base": ThorVariant(768, 12, 12, 128, "FM4CS/THOR-1.0-base", "9c13d7b8f7bd996c6109e1c61620eeffb543ab9a"),
+    "large": ThorVariant(1024, 24, 16, 256, "FM4CS/THOR-1.0-large", "7c1b1726552f1fa8652e407b857be8b0e8f1981a"),
+}
+# fmt: on
 
 
 def _thor_channel(band: BandSpec) -> str:

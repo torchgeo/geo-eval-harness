@@ -37,6 +37,10 @@ CPU = torch.device("cpu")
 
 pytestmark = pytest.mark.usefixtures("isolated_torch_rng")
 
+_TAP_LAYERS = ["layer4", "layer3", "layer2", "layer1"]
+
+type FlopsRun = tuple[FlopsConfig, list[dict[str, object]], list[str]]
+
 
 class _TinyConvNet(nn.Module):
     """Small backbone with known convolution and linear costs."""
@@ -190,9 +194,6 @@ class _TapModel(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = self.layer4(self.layer3(self.layer2(self.layer1(x))))
         return x.mean(dim=(-2, -1))
-
-
-_TAP_LAYERS = ["layer4", "layer3", "layer2", "layer1"]
 
 
 def _seg_cfg(layers: list[str], head_type: str) -> SegmentationConfig:
@@ -416,9 +417,6 @@ def test_forward_pass_reports_band_errors(flops_config, monkeypatch, caplog, err
     else:
         with pytest.raises(ValueError, match="implementation is broken"):
             main(flops_config)
-
-
-type FlopsRun = tuple[FlopsConfig, list[dict[str, object]], list[str]]
 
 
 @pytest.fixture

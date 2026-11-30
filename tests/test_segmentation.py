@@ -38,6 +38,8 @@ NUM_CLASSES = 5
 
 pytestmark = pytest.mark.usefixtures("isolated_torch_rng")
 
+_VIT_LAYERS = ["blocks.3", "blocks.2", "blocks.1", "blocks.0"]
+
 
 def test_bootstrap_miou_uses_per_image_resampling() -> None:
     """Bootstrap intervals reflect variation across held-out images."""
@@ -1474,9 +1476,6 @@ class FourBlockViT(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.blocks(self.patch_embed(x).flatten(2).transpose(1, 2))
-
-
-_VIT_LAYERS = ["blocks.3", "blocks.2", "blocks.1", "blocks.0"]
 
 
 @pytest.mark.parametrize("grid", [14, 16, 28])

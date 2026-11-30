@@ -84,6 +84,8 @@ SELECTION_METRIC = "val_miou"
 
 DEDUP_KEY_COLS = (*_BASE_DEDUP_KEY_COLS, *SETUP_COLS)
 
+_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
+
 
 def format_setup_value(value: object) -> str | None:
     """Return the CSV text of a setup or result cell, or ``None`` (empty) when unset.
@@ -145,9 +147,6 @@ def _canonical_setup_cell(value: object) -> str:
     if math.isnan(f):
         return ""
     return format_setup_value(f) or ""
-
-
-_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 def sanitize_name(name: str) -> str:

@@ -30,6 +30,15 @@ QUERIES = [
     ("geo_eval_harness.config.run", []),
 ]
 
+METADATA_VALIDATION = [
+    ("rcf", ["--bands", "red,green,blue"], 0),
+    ("rcf", ["--bands", "B99"], 2),
+    ("rcf", ["--normalization", "model"], 2),
+    ("olmoearth_nano", ["--normalization", "model"], 0),
+    ("terratorch/clay_v1", ["--bands", "red,green,blue"], 0),
+    ("terratorch/clay_v1_5", ["--bands", "red,green,blue"], 0),
+]
+
 
 def run_cases(code: str, cases: list) -> None:
     """Run every case in one interpreter; stderr names each case before it starts."""
@@ -111,16 +120,6 @@ assert "omegaconf" not in sys.modules
     )
     assert result.stdout == ""
     assert result.stderr == "WARNING: sample message\n"
-
-
-METADATA_VALIDATION = [
-    ("rcf", ["--bands", "red,green,blue"], 0),
-    ("rcf", ["--bands", "B99"], 2),
-    ("rcf", ["--normalization", "model"], 2),
-    ("olmoearth_nano", ["--normalization", "model"], 0),
-    ("terratorch/clay_v1", ["--bands", "red,green,blue"], 0),
-    ("terratorch/clay_v1_5", ["--bands", "red,green,blue"], 0),
-]
 
 
 def test_run_metadata_validation_loads_no_models_or_samples() -> None:

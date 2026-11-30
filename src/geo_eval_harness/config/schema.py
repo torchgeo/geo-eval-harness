@@ -24,6 +24,11 @@ from pydantic import (
 )
 from yaml.constructor import ConstructorError
 
+type Method = Literal["knn", "linear"]
+
+#: Segmentation heads that accept ``neck: vit`` (they fuse a coarse-to-fine pyramid).
+NECK_HEADS = frozenset({"linear", "fpn", "upernet", "unet"})
+
 
 class _UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader that rejects duplicate mapping keys."""
@@ -116,7 +121,6 @@ def _check_output_path(value: str) -> str:
     return value
 
 
-type Method = Literal["knn", "linear"]
 type Device = Annotated[StrictStr, AfterValidator(_check_device)]
 type KnnDevice = Annotated[Device, AfterValidator(_check_knn_device)]
 type Methods = Annotated[list[Method], AfterValidator(_check_methods)]
@@ -261,10 +265,6 @@ class ClassificationConfig(StrictModel):
         ):
             raise ValueError("temp_scale requires linear selected and refit_train_val=false")
         return self
-
-
-#: Segmentation heads that accept ``neck: vit`` (they fuse a coarse-to-fine pyramid).
-NECK_HEADS = frozenset({"linear", "fpn", "upernet", "unet"})
 
 
 class Adaptation(StrEnum):

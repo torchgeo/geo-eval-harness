@@ -20,6 +20,11 @@ from geo_eval_harness.models.universat import (
     _sar_code,
 )
 
+_AERIAL = [
+    BandSpec("aerial", n, n, mean=0, std=1, min=0, max=1, wavelength_um=w)
+    for n, w in [("red", 0.665), ("green", 0.56), ("blue", 0.49)]
+]
+
 
 def _s2_band(name: str, wavelength_um: float) -> BandSpec:
     return BandSpec(
@@ -245,12 +250,6 @@ def _vhr_encoder(seen: dict[str, Any]) -> Any:
             return images["aerial"].mean(dim=(1, 2, 3))[:, None, None].expand(-1, 3, 2), None
 
     return _Encoder()
-
-
-_AERIAL = [
-    BandSpec("aerial", n, n, mean=0, std=1, min=0, max=1, wavelength_um=w)
-    for n, w in [("red", 0.665), ("green", 0.56), ("blue", 0.49)]
-]
 
 
 def test_vhr_patch_px_passes_a_tiling_subpatch(monkeypatch: pytest.MonkeyPatch) -> None:

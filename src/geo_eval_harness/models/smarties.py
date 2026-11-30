@@ -84,6 +84,21 @@ _OPTICAL_EXTRA_PROJECTIONS: dict[str, int] = {
 _SAR_PROJECTIONS: dict[str, int] = {"vv": 15, "vh": 16}
 _SAR_SENSORS = frozenset({"s1", "sar", "s1_asc", "s1_desc"})
 
+_S2_ORDER = (
+    "coastal",
+    "blue",
+    "green",
+    "red",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "watervapor",
+    "swir1",
+    "swir2",
+)
+
 
 @dataclass(frozen=True)
 class _PercentileStats:
@@ -109,20 +124,6 @@ def _stats(
 
 
 # Values copied from upstream config/pretraining_sensors.yaml (B10 omitted).
-_S2_ORDER = (
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-)
 _S2_L1C_STATS = _stats(
     _S2_ORDER,
     p1=[37.64585208929401, 29.18559466264501, 24.274741671330318, 17.254247202424953,

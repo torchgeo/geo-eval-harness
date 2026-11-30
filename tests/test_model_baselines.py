@@ -25,6 +25,14 @@ _FIXTURE_PATH = Path(__file__).parent / "fixtures" / "accuracy_baselines.csv"
 
 _TOL = 0.02
 
+_fixture_df = pd.read_csv(_FIXTURE_PATH)
+
+_COMBO_COLS = ["model_config", "name", "dataset", "bands", "normalization", "partition"]
+_COMBOS = [
+    {column: str(row[column]) for column in _COMBO_COLS}
+    for _, row in _fixture_df[_COMBO_COLS].drop_duplicates().iterrows()
+]
+
 
 @pytest.mark.parametrize(
     "model_config",
@@ -123,15 +131,6 @@ def test_accuracy_fixture_matches_stored_results(tmp_path: Path) -> None:
     out = tmp_path / "out.csv"
     main(["--output", str(out)])
     pd.testing.assert_frame_equal(pd.read_csv(out), _fixture_df, check_exact=True)
-
-
-_fixture_df = pd.read_csv(_FIXTURE_PATH)
-
-_COMBO_COLS = ["model_config", "name", "dataset", "bands", "normalization", "partition"]
-_COMBOS = [
-    {column: str(row[column]) for column in _COMBO_COLS}
-    for _, row in _fixture_df[_COMBO_COLS].drop_duplicates().iterrows()
-]
 
 
 def _combo_id(combo: dict[str, str]) -> str:

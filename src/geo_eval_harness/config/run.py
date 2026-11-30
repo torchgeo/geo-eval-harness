@@ -18,6 +18,10 @@ from .schema import (
     load_yaml,
 )
 
+IntrinsicDimensionEstimator = Literal[
+    "lPCA", "TwoNN", "MLE", "CorrInt", "MiND_ML", "KNN", "DANCo", "FisherS"
+]
+
 
 class OutputConfig(OutputPaths):
     """Result storage settings."""
@@ -45,11 +49,6 @@ class FeatureProfileConfig(StrictModel):
     n_warmup: StrictInt = Field(default=3, ge=0)
     n_measure: StrictInt = Field(default=20, gt=0)
     cpu_throughput: CPUThroughputConfig = Field(default_factory=CPUThroughputConfig)
-
-
-IntrinsicDimensionEstimator = Literal[
-    "lPCA", "TwoNN", "MLE", "CorrInt", "MiND_ML", "KNN", "DANCo", "FisherS"
-]
 
 
 def _default_estimators() -> list[IntrinsicDimensionEstimator]:
