@@ -4,13 +4,13 @@ import hashlib
 import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pandas as pd
 
 from geo_eval_harness.config.presets import ModelPreset
 from geo_eval_harness.config.run import FeatureProfileConfig, RunConfig
-from geo_eval_harness.config.schema import Adaptation, SegmentationConfig
+from geo_eval_harness.config.schema import Adaptation, ClassificationConfig, SegmentationConfig
 from geo_eval_harness.intrinsic_dim import FEATURE_SPECTRUM_METRICS
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,11 @@ KEY_COLS = (
     # Include result-affecting settings not represented by the other columns.
     "config_hash",
 )
+
+#: A few-shot row is one episode: its shot count and the seed that drew its training set. They key
+#: rows of the few-shot side file only; files without them key them as empty.
+EPISODE_COLS = ("shots", "episode_seed")
+FEW_SHOT_KEY_COLS = (*KEY_COLS, *EPISODE_COLS)
 
 _LORA_FIELDS = {
     "lora_rank",
@@ -61,8 +66,9 @@ _OPTIONAL_SEGMENTATION_FIELDS = (
 def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
     """Fingerprint result-affecting settings for one resolved image run.
 
-    Excludes the model and KNN devices and worker count, which only control execution. Includes
-    batch size because it can change floating-point results. LoRA settings count only when
+    Excludes the model and KNN devices and worker count, which only control execution, and the
+    probe selection (``methods``, ``few_shot``); few-shot rows use :func:`few_shot_config_hash`.
+    Includes batch size because it can change floating-point results. LoRA settings count only when
     ``lora_rank`` enables LoRA, so preset LoRA targets do not change frozen-probe hashes.
     ``neck``, ``upsampler``,
     ``weight_decay``, ``head_dropout``, ``lora_last_blocks``, ``full_finetune`` (with its
@@ -75,7 +81,7 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     settings such as a preset's ``segmentation.layers`` never change the hash of classification,
     profile, or intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
     """
-    classification_exclude = {"methods"}
+    classification_exclude = {"methods", "few_shot"}
     if not config.classification.feature_standardize:
         classification_exclude.add("feature_standardize")
     runtime_fields = {"seed", "batch_size"}
@@ -102,6 +108,34 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
             mode="json", exclude=_unset_segmentation_fields(segmentation)
         ) | {"selection_protocol": "best-validation-miou"}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
+
+
+def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
+    """Fingerprint few-shot rows, which skip KNN, the validation split, and temperature scaling.
+
+    Hashes the run as :func:`resume_config_hash` does, with the KNN settings (``knn_k``,
+    ``calibration.n_bins_knn``) at their defaults and ``linear.refit_train_val`` and
+    ``calibration.temp_scale`` off, as every episode runs, so those settings never rerun episodes.
+    ``few_shot.c`` counts only when it is not the default.
+    """
+    classification = config.classification
+    defaults = ClassificationConfig()
+    as_run = classification.model_copy(
+        update={
+            "knn_k": defaults.knn_k,
+            "linear": classification.linear.model_copy(update={"refit_train_val": False}),
+            "calibration": classification.calibration.model_copy(
+                update={"temp_scale": False, "n_bins_knn": defaults.calibration.n_bins_knn}
+            ),
+        }
+    )
+    base = resume_config_hash(
+        config.model_copy(update={"classification": as_run}), model_cfg, task=task
+    )
+    if classification.few_shot.c == defaults.few_shot.c:
+        return base
+    encoded = json.dumps({"config_hash": base, "few_shot_c": classification.few_shot.c})
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
 
@@ -229,6 +263,8 @@ class ResumeState:
 
     completed_runs: set[tuple[str, ...]]
     completed_metrics: dict[str, set[tuple[str, ...]]]
+    #: Keys of completed few-shot episodes, over :data:`FEW_SHOT_KEY_COLS`.
+    completed_few_shot: set[tuple[str, ...]] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -242,6 +278,8 @@ class DatasetRunPlan:
     skip_id: bool
     skip_profile: bool
     id_missing_metrics: frozenset[str] = frozenset()
+    few_shot_episodes: frozenset[tuple[int, int]] = frozenset()
+    few_shot_hash: str = ""
     knn_device: str | None = None
 
 
@@ -250,8 +288,14 @@ def plan_dataset_run(
     ds_cls: type,
     common_meta: Mapping[str, object],
     completed: ResumeState,
+    *,
+    few_shot_hash: str | None = None,
 ) -> DatasetRunPlan:
-    """Plan which work remains for a dataset before loading data or a model."""
+    """Plan which work remains for a dataset before loading data or a model.
+
+    ``few_shot_hash`` is the ``config_hash`` of few-shot rows (:func:`few_shot_config_hash`); it
+    defaults to the run's ``config_hash``.
+    """
     ds_name = common_meta["dataset"]
     model_key = (*(_canonical_key_cell(common_meta[key]) for key in KEY_COLS[2:]),)
     completed_runs, completed_metrics = completed.completed_runs, completed.completed_metrics
@@ -278,6 +322,11 @@ def plan_dataset_run(
     skip_linear = bool(
         (cfg.output.resume and linear_key in completed_runs)
         or "linear" not in cfg.classification.methods
+    )
+    few_shot_hash = str(common_meta["config_hash"]) if few_shot_hash is None else few_shot_hash
+    few_shot_meta = {**common_meta, "config_hash": few_shot_hash}
+    few_shot_episodes = _missing_few_shot_episodes(
+        cfg, ds_cls, few_shot_meta, completed.completed_few_shot
     )
 
     id_cfg = cfg.intrinsic_dim
@@ -310,10 +359,47 @@ def plan_dataset_run(
 
     return DatasetRunPlan(
         metric_name="micro_mAP" if ds_cls.multilabel else "accuracy",
-        skip_dataset=skip_knn and skip_linear and skip_id and skip_profile,
+        skip_dataset=(
+            skip_knn and skip_linear and not few_shot_episodes and skip_id and skip_profile
+        ),
         skip_knn=skip_knn,
         skip_linear=skip_linear,
         skip_id=skip_id,
         skip_profile=skip_profile,
         id_missing_metrics=id_missing_metrics,
+        few_shot_episodes=few_shot_episodes,
+        few_shot_hash=few_shot_hash,
+    )
+
+
+def _missing_few_shot_episodes(
+    cfg: RunConfig,
+    ds_cls: type,
+    common_meta: Mapping[str, object],
+    completed_few_shot: set[tuple[str, ...]],
+) -> frozenset[tuple[int, int]]:
+    """Return the requested ``(shots, episode_seed)`` pairs that have no few-shot row yet."""
+    classification = cfg.classification
+    if "few_shot" not in classification.methods:
+        return frozenset()
+    if ds_cls.multilabel:
+        logger.warning(
+            "[%s] Skipping few-shot probes: they support single-label datasets only.",
+            common_meta["dataset"],
+        )
+        return frozenset()
+    meta = {**common_meta, "method": classification.few_shot_method}
+    requested = (
+        (shots, episode)
+        for shots in classification.few_shot.shots
+        for episode in range(classification.few_shot.episodes)
+    )
+    return frozenset(
+        (shots, episode)
+        for shots, episode in requested
+        if not (
+            cfg.output.resume
+            and _row_key(meta | {"shots": shots, "episode_seed": episode}, FEW_SHOT_KEY_COLS)
+            in completed_few_shot
+        )
     )

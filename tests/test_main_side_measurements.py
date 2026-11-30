@@ -314,6 +314,27 @@ class TestSideMeasurements:
         profile_mock.assert_not_called()
         assert [len(pd.read_csv(path)) for path in paths] == rows_after_first
 
+    def test_few_shot_rows_go_to_their_own_file_and_resume_from_it(self, tmp_path: Path) -> None:
+        classification = {"methods": ["knn", "few_shot"], "few_shot": {"shots": [1], "episodes": 2}}
+        cfg = _compose_default_routing_cfg(
+            tmp_path, overrides={"output": {"resume": True}, "classification": classification}
+        )
+        metrics_path, few_shot_path = (
+            model_results_path(tmp_path / directory, "rcf") for directory in ("models", "few_shot")
+        )
+
+        main(cfg)
+        assert set(pd.read_csv(metrics_path)["method"]) == {"knn5"}
+        episodes = pd.read_csv(few_shot_path)[["method", "shots", "episode_seed"]]
+        assert episodes.to_numpy().tolist() == [["linear-fewshot", 1, 0], ["linear-fewshot", 1, 1]]
+
+        with mock.patch("geo_eval_harness.main.evaluate_few_shot_episode") as episode:
+            main(cfg)
+
+        episode.assert_not_called()
+        assert len(pd.read_csv(few_shot_path)) == 2
+        assert "shots" not in pd.read_csv(metrics_path).columns
+
     def test_profile_resume_partial_does_not_skip(self, tmp_path: Path) -> None:
         out = tmp_path / "out.csv"
         cfg = _compose_cfg(

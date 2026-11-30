@@ -24,7 +24,7 @@ from pydantic import (
 )
 from yaml.constructor import ConstructorError
 
-type Method = Literal["knn", "linear"]
+type Method = Literal["knn", "linear", "few_shot"]
 
 #: Segmentation heads that accept ``neck: vit`` (they fuse a coarse-to-fine pyramid).
 NECK_HEADS = frozenset({"linear", "fpn", "upernet", "unet"})
@@ -224,6 +224,26 @@ class LinearConfig(StrictModel):
         return self
 
 
+class FewShotConfig(StrictModel):
+    """Few-shot linear probe episodes drawn from the training split."""
+
+    shots: list[Annotated[StrictInt, Field(gt=0)]] = Field(
+        default_factory=lambda: [1, 5, 10, 20], min_length=1
+    )
+    episodes: StrictInt = Field(default=5, gt=0)
+    #: Regularization strength of one-shot episodes, which have no example to hold out for choosing
+    #: C. It applies to features divided by the episode scale, so one value suits every model.
+    c: StrictFloat = Field(default=1.0, gt=0)
+
+    @field_validator("shots")
+    @classmethod
+    def validate_shots(cls, value: list[int]) -> list[int]:
+        """Reject repeated shot counts."""
+        if len(set(value)) != len(value):
+            raise ValueError("few_shot.shots must not contain duplicates")
+        return value
+
+
 class CalibrationConfig(StrictModel):
     """Classification calibration metrics."""
 
@@ -240,6 +260,7 @@ class ClassificationConfig(StrictModel):
     knn_device: KnnDevice | None = None
     linear: LinearConfig = Field(default_factory=LinearConfig)
     calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)
+    few_shot: FewShotConfig = Field(default_factory=FewShotConfig)
     bootstrap_samples: StrictInt = Field(default=200, gt=0)
     feature_standardize: StrictBool = False
 
@@ -252,6 +273,11 @@ class ClassificationConfig(StrictModel):
     def linear_method(self) -> str:
         """Return ``linear``, with ``-std`` when features are standardized."""
         return f"linear{self._method_suffix}"
+
+    @property
+    def few_shot_method(self) -> str:
+        """Return ``linear-fewshot``, with ``-std`` when features are standardized."""
+        return f"linear-fewshot{self._method_suffix}"
 
     @property
     def _method_suffix(self) -> str:
