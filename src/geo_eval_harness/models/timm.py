@@ -91,6 +91,55 @@ def _create_backbone(model_name: str, global_pool: str | None, **options: Any) -
     return backbone
 
 
+@dataclass(frozen=True)
+class TimmModelSettings:
+    """Validated constructor settings for :class:`TimmPatchBenchModel`."""
+
+    model_name: str
+    pretrained: bool = True
+    global_pool: str | None = "avg"
+    input_normalization: str = "bands_zscore"
+    normalize: bool = False
+    auto_resize: bool = False
+    target_size: int | None = None
+    img_size: int | None = None
+    dynamic_img_size: bool = False
+    dynamic_img_pad: bool = False
+    use_cls_token: bool = False
+
+    def __post_init__(self) -> None:
+        """Validate settings before importing or constructing a backbone."""
+        for name in (
+            "pretrained",
+            "normalize",
+            "auto_resize",
+            "dynamic_img_size",
+            "dynamic_img_pad",
+            "use_cls_token",
+        ):
+            if not isinstance(getattr(self, name), bool):
+                raise TypeError(f"{name} must be a boolean")
+        if not self.model_name:
+            raise ValueError("model_name must not be empty")
+        for name in ("target_size", "img_size"):
+            value = getattr(self, name)
+            if value is not None:
+                if not isinstance(value, int) or isinstance(value, bool):
+                    raise TypeError(f"{name} must be an integer")
+                if value <= 0:
+                    raise ValueError(f"{name} must be positive")
+        if self.global_pool not in (None, "", "avg", "max", "avgmax", "catavgmax"):
+            raise ValueError(f"unsupported global_pool: {self.global_pool!r}")
+        if self.input_normalization not in _VALID_INPUT_NORMALIZATIONS:
+            raise ValueError(f"unsupported input_normalization: {self.input_normalization!r}")
+
+    def build(
+        self, bands: list[BandSpec], *, normalization: str = "bandspec_zscore"
+    ) -> "TimmPatchBenchModel":
+        """Construct the wrapper these settings describe."""
+        return TimmPatchBenchModel(bands=bands, normalization=normalization, **vars(self))
+
+
 class TimmPatchBenchModel(BenchModel):
     """BenchModel wrapper for any timm backbone.
 
@@ -131,7 +180,7 @@ class TimmPatchBenchModel(BenchModel):
 
     #: Constructor kwargs come from user YAML; these settings validate their values before the
     #: backbone is built.
-    validated_settings: "type[TimmModelSettings]"
+    validated_settings = TimmModelSettings
 
     def __init__(  # noqa: PLR0913 - public YAML options
         self,
@@ -330,55 +379,3 @@ class TimmPatchBenchModel(BenchModel):
             x = F.normalize(x, p=2, dim=-1)
 
         return x
-
-
-@dataclass(frozen=True)
-class TimmModelSettings:
-    """Validated constructor settings for :class:`TimmPatchBenchModel`."""
-
-    model_name: str
-    pretrained: bool = True
-    global_pool: str | None = "avg"
-    input_normalization: str = "bands_zscore"
-    normalize: bool = False
-    auto_resize: bool = False
-    target_size: int | None = None
-    img_size: int | None = None
-    dynamic_img_size: bool = False
-    dynamic_img_pad: bool = False
-    use_cls_token: bool = False
-
-    def __post_init__(self) -> None:
-        """Validate settings before importing or constructing a backbone."""
-        for name in (
-            "pretrained",
-            "normalize",
-            "auto_resize",
-            "dynamic_img_size",
-            "dynamic_img_pad",
-            "use_cls_token",
-        ):
-            if not isinstance(getattr(self, name), bool):
-                raise TypeError(f"{name} must be a boolean")
-        if not self.model_name:
-            raise ValueError("model_name must not be empty")
-        for name in ("target_size", "img_size"):
-            value = getattr(self, name)
-            if value is not None:
-                if not isinstance(value, int) or isinstance(value, bool):
-                    raise TypeError(f"{name} must be an integer")
-                if value <= 0:
-                    raise ValueError(f"{name} must be positive")
-        if self.global_pool not in (None, "", "avg", "max", "avgmax", "catavgmax"):
-            raise ValueError(f"unsupported global_pool: {self.global_pool!r}")
-        if self.input_normalization not in _VALID_INPUT_NORMALIZATIONS:
-            raise ValueError(f"unsupported input_normalization: {self.input_normalization!r}")
-
-    def build(
-        self, bands: list[BandSpec], *, normalization: str = "bandspec_zscore"
-    ) -> TimmPatchBenchModel:
-        """Construct the wrapper these settings describe."""
-        return TimmPatchBenchModel(bands=bands, normalization=normalization, **vars(self))
-
-
-TimmPatchBenchModel.validated_settings = TimmModelSettings
