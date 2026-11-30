@@ -22,6 +22,9 @@ from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.datasets.geobench_v1 import V1_ROOT, V1_SHARDED_ROOT
 from geo_eval_harness.datasets.geobench_v2 import V2_ROOT
 
+#: Fixture cities; with 8-pixel tiles they give 7 / 4 / 4 train/val/test tiles.
+OSCD_SHAPES = {"alpha": (12, 20), "bravo": (6, 8), "charlie": (10, 9), "delta": (16, 16)}
+
 
 def require_dataset_data(name: str) -> None:
     """Skip absent optional real data, never an incompatible existing cache."""
@@ -279,10 +282,6 @@ def write_bright_post_sar_archives(root: Path) -> dict[str, str]:
                 archive.write(member, f"{kind}/{member.name}")
         checksums[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
     return checksums
-
-
-#: Fixture cities; with 8-pixel tiles they give 7 / 4 / 4 train/val/test tiles.
-OSCD_SHAPES = {"alpha": (12, 20), "bravo": (6, 8), "charlie": (10, 9), "delta": (16, 16)}
 
 
 def write_oscd_post_files(root: Path) -> Path:

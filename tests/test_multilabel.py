@@ -14,6 +14,8 @@ from tests.support.numerical import isolated_torch_rng as isolated_torch_rng
 
 pytestmark = pytest.mark.usefixtures("isolated_torch_rng")
 
+_cuda_available = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+
 
 @pytest.fixture
 def multilabel_data():
@@ -157,9 +159,6 @@ class TestBootstrapMAP:
         y_scores = np.eye(5, dtype=np.float32)
 
         assert bootstrap_map(y_true, y_scores, n_boot=50, seed=0) == pytest.approx((1.0, 1.0, 1.0))
-
-
-_cuda_available = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
 
 
 class TestKNNGPUPath:

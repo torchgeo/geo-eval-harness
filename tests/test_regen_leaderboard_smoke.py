@@ -25,6 +25,38 @@ BASE_SCORE = {
     "imagestats": 0.40,
 }
 
+ROW_KEYS = {
+    "model",
+    "display",
+    "is_baseline",
+    "gflops_backbone",
+    "pooling",
+    "overall",
+    "overall_ci",
+    "n_tasks",
+    "per_task",
+    "per_task_sd",
+    "per_task_n",
+}
+
+SEG_MODELS = {"seg_a": 0.60, "seg_b": 0.50, "seg_c": 0.40}
+SEG_SEEDS = (0, 1, 2)
+# burn_scars is an original grid dataset (20 epochs, LoRA 5e-4); loveda uses the
+# 30-epoch protocol (LoRA 1e-4).
+SEG_CANONICAL_SETUP = {
+    "burn_scars": {"frozen": ("20", ""), "lora": ("20", "0.0005")},
+    "loveda": {"frozen": ("30", ""), "lora": ("30", "0.0001")},
+}
+
+FROZEN = "frozen/upernet/vit/canonical"
+LORA = "lora/upernet/vit/canonical"
+VARIANT = "frozen/upernet/vit/epochs=50"
+FROZEN_DEFAULT = "frozen/upernet/default/canonical"
+LORA_DEFAULT = "lora/upernet/default/canonical"
+VARIANT_DEFAULT = "frozen/upernet/default/epochs=50"
+
+NATIVE = "frozen/upernet/vit/image_size=512"
+
 
 def _row(  # noqa: PLR0913 - mirrors the result fields varied by these fixtures
     name: str,
@@ -372,21 +404,6 @@ def assembled() -> tuple[dict[str, object], dict[str, object], dict[str, str]]:
     )
 
 
-ROW_KEYS = {
-    "model",
-    "display",
-    "is_baseline",
-    "gflops_backbone",
-    "pooling",
-    "overall",
-    "overall_ci",
-    "n_tasks",
-    "per_task",
-    "per_task_sd",
-    "per_task_n",
-}
-
-
 def test_assemble_has_the_four_level_rendered_contract(assembled) -> None:
     rankings, _sensitivity, default = assembled
     block = _view_block(rankings)
@@ -476,16 +493,6 @@ def test_inline_replaces_only_the_three_template_anchors() -> None:
         assert json.loads(match.group(1)) == expected
 
 
-SEG_MODELS = {"seg_a": 0.60, "seg_b": 0.50, "seg_c": 0.40}
-SEG_SEEDS = (0, 1, 2)
-# burn_scars is an original grid dataset (20 epochs, LoRA 5e-4); loveda uses the
-# 30-epoch protocol (LoRA 1e-4).
-SEG_CANONICAL_SETUP = {
-    "burn_scars": {"frozen": ("20", ""), "lora": ("20", "0.0005")},
-    "loveda": {"frozen": ("30", ""), "lora": ("30", "0.0001")},
-}
-
-
 def _seg_row(  # noqa: PLR0913 - mirrors the setup columns varied by these fixtures
     name: str,
     dataset: str,
@@ -555,14 +562,6 @@ def _seg_raw_df() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-FROZEN = "frozen/upernet/vit/canonical"
-LORA = "lora/upernet/vit/canonical"
-VARIANT = "frozen/upernet/vit/epochs=50"
-FROZEN_DEFAULT = "frozen/upernet/default/canonical"
-LORA_DEFAULT = "lora/upernet/default/canonical"
-VARIANT_DEFAULT = "frozen/upernet/default/epochs=50"
-
-
 def test_segmentation_protocol_table_is_per_dataset() -> None:
     assert rl.segmentation_protocol("burn_scars") == (20, 5e-4)
     assert rl.segmentation_protocol("flair2") == (20, 1e-4)
@@ -616,9 +615,6 @@ def test_oscd_is_excluded_from_all_segmentation_protocols() -> None:
     out = rl.harmonize(raw)
     assert set(out["dataset"]) == {"burn_scars"}
     assert set(out["probe"]) == {FROZEN}
-
-
-NATIVE = "frozen/upernet/vit/image_size=512"
 
 
 def _seg_native_df() -> pd.DataFrame:

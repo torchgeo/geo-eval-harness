@@ -19,6 +19,8 @@ from geo_eval_harness.resume import (
 )
 from tests.support.runner import _resume_row
 
+_SWINV2_L_512 = {"auto_resize": False, "img_size": 512}
+
 
 def _cfg(**sections) -> RunConfig:
     return RunConfig.model_validate(
@@ -247,9 +249,6 @@ def test_config_hash_includes_resolved_model_target_and_kwargs() -> None:
 def test_config_hash_reflects_dataset_resolved_preset_overrides() -> None:
     config = _cfg(model={"name": "torchgeo/scalemae_large_fmow"})
     assert _hash(config, "m-eurosat") != _hash(config, "forestnet")
-
-
-_SWINV2_L_512 = {"auto_resize": False, "img_size": 512}
 
 
 @pytest.mark.parametrize(

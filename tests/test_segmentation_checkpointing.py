@@ -25,6 +25,35 @@ requires_terratorch = pytest.mark.skipif(
 )
 PRITHVI = pytest.param("terratorch_prithvi", marks=requires_terratorch)
 
+_PRETRAINED_512 = {
+    "swinv2_base": (
+        "timm/vit/swinv2_base_window12to16_192to256",
+        {"auto_resize": False, "img_size": 512},
+    ),
+    "swinv2_large": (
+        "timm/vit/swinv2_large_window12to16_192to256",
+        {"auto_resize": False, "img_size": 512},
+    ),
+    "prithvi_600": ("terratorch/prithvi_eo_v2_600", {"target_size": None}),
+    "olmoearth_v1_2_base": ("olmoearth_v1_2_base", {}),
+}
+#: (model, adaptation, decoder): the 11 setups of the 82 rows stop-listed for OOM at 512.
+_OOM_SETUPS = [
+    ("olmoearth_v1_2_base", "full", "neck"),
+    ("olmoearth_v1_2_base", "lora", "neck-unet"),
+    ("swinv2_base", "full", "native"),
+    ("swinv2_large", "full", "native"),
+    ("swinv2_large", "full", "native-unet"),
+    ("swinv2_large", "lora", "native"),
+    ("swinv2_large", "lora", "native-unet"),
+    ("prithvi_600", "full", "neck"),
+    ("prithvi_600", "full", "neck-unet"),
+    ("prithvi_600", "lora", "neck"),
+    ("prithvi_600", "lora", "neck-unet"),
+]
+#: Patch grid at 512 px of the shallowest hooked layer (Prithvi-600 is ViT-H/14: 512 // 14 = 36).
+_GRID_512 = {"swinv2_base": 128, "swinv2_large": 128, "prithvi_600": 36, "olmoearth_v1_2_base": 64}
+
 
 def _rgb() -> list:
     return get_bench_dataset_class("loveda")().resolve_band_specs("rgb")
@@ -236,35 +265,6 @@ def test_checkpointing_saves_fewer_activations(
 
 
 # --- 512 px with pretrained weights: the setups that ran out of memory --------------------------
-
-_PRETRAINED_512 = {
-    "swinv2_base": (
-        "timm/vit/swinv2_base_window12to16_192to256",
-        {"auto_resize": False, "img_size": 512},
-    ),
-    "swinv2_large": (
-        "timm/vit/swinv2_large_window12to16_192to256",
-        {"auto_resize": False, "img_size": 512},
-    ),
-    "prithvi_600": ("terratorch/prithvi_eo_v2_600", {"target_size": None}),
-    "olmoearth_v1_2_base": ("olmoearth_v1_2_base", {}),
-}
-#: (model, adaptation, decoder): the 11 setups of the 82 rows stop-listed for OOM at 512.
-_OOM_SETUPS = [
-    ("olmoearth_v1_2_base", "full", "neck"),
-    ("olmoearth_v1_2_base", "lora", "neck-unet"),
-    ("swinv2_base", "full", "native"),
-    ("swinv2_large", "full", "native"),
-    ("swinv2_large", "full", "native-unet"),
-    ("swinv2_large", "lora", "native"),
-    ("swinv2_large", "lora", "native-unet"),
-    ("prithvi_600", "full", "neck"),
-    ("prithvi_600", "full", "neck-unet"),
-    ("prithvi_600", "lora", "neck"),
-    ("prithvi_600", "lora", "neck-unet"),
-]
-#: Patch grid at 512 px of the shallowest hooked layer (Prithvi-600 is ViT-H/14: 512 // 14 = 36).
-_GRID_512 = {"swinv2_base": 128, "swinv2_large": 128, "prithvi_600": 36, "olmoearth_v1_2_base": 64}
 
 
 @pytest.mark.slow

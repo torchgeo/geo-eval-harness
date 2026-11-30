@@ -19,6 +19,86 @@ from .interface import BenchModel
 
 logger = logging.getLogger(__name__)
 
+PRITHVI_BANDS: list[str] = ["blue", "green", "red", "nir_narrow", "swir1", "swir2"]
+
+# Pretraining statistics published with the checkpoints, in HLS DN, ordered as
+# PRITHVI_BANDS (HLS B02, B03, B04, B05, B06, B07).  v2 shares one set across
+# 100M/300M/600M.
+#   v1: hf.co/ibm-nasa-geospatial/Prithvi-EO-1.0-100M  config.json
+#   v2: hf.co/ibm-nasa-geospatial/Prithvi-EO-2.0-300M  config.json
+PRITHVI_PRETRAIN_STATS: dict[str, tuple[list[float], list[float]]] = {
+    "v1": (
+        [775.23, 1080.99, 1228.59, 2497.20, 2204.21, 1610.83],
+        [1281.53, 1270.03, 1399.48, 1368.34, 1291.68, 1154.51],
+    ),
+    "v2": (
+        [1087.0, 1342.0, 1433.0, 2734.0, 1958.0, 1363.0],
+        [2248.0, 2179.0, 2178.0, 1850.0, 1242.0, 1049.0],
+    ),
+}
+
+# Canonical band name -> TerraTorch HLSBands member used for patch-embed selection.
+_PRITHVI_HLS_BANDS: dict[str, str] = {
+    "blue": "BLUE",
+    "green": "GREEN",
+    "red": "RED",
+    "nir_narrow": "NIR_NARROW",
+    "swir1": "SWIR_1",
+    "swir2": "SWIR_2",
+}
+
+CLAY_BANDS: list[str] = ["blue", "green", "red", "nir", "swir1", "swir2"]
+_CLAY_WAVELENGTHS_UM: list[float] = [0.493, 0.560, 0.665, 0.842, 1.610, 2.190]
+# Use Clay's pretrained wavelengths, not dataset metadata.
+# For example, Clay uses 0.493 µm for blue; CloudSen12 records 0.49 µm.
+# The table also covers bands whose BandSpec.wavelength_um is missing.
+_CLAY_WAVELENGTH_BY_BAND: dict[str, float] = dict(
+    zip(CLAY_BANDS, _CLAY_WAVELENGTHS_UM, strict=True)
+)
+
+# Sentinel-2-L2A per-band pretraining stats, raw DN scale, from Clay's own
+# https://github.com/Clay-foundation/model/blob/main/configs/metadata.yaml
+# (nir/swir16/swir22 renamed to this file's nir/swir1/swir2).
+_CLAY_PRETRAIN_MEAN_BY_BAND: dict[str, float] = dict(
+    zip(CLAY_BANDS, [1105.0, 1355.0, 1552.0, 2743.0, 2388.0, 1835.0], strict=True)
+)
+_CLAY_PRETRAIN_STD_BY_BAND: dict[str, float] = dict(
+    zip(CLAY_BANDS, [1809.0, 1757.0, 1888.0, 1742.0, 1470.0, 1379.0], strict=True)
+)
+
+# Canonical name -> TerraTorch band token, in pretrained channel order.
+TERRAMIND_MODALITY_BANDS: dict[str, dict[str, str]] = {
+    "S2L2A": {
+        "coastal": "COASTAL_AEROSOL",
+        "blue": "BLUE",
+        "green": "GREEN",
+        "red": "RED",
+        "rededge1": "RED_EDGE_1",
+        "rededge2": "RED_EDGE_2",
+        "rededge3": "RED_EDGE_3",
+        "nir": "NIR_BROAD",
+        "nir_narrow": "NIR_NARROW",
+        "watervapor": "WATER_VAPOR",
+        "swir1": "SWIR_1",
+        "swir2": "SWIR_2",
+    },
+    "RGB": {"red": "RED", "green": "GREEN", "blue": "BLUE"},
+    "S1GRD": {"vv": "VV", "vh": "VH"},
+    "S1RTC": {"vv": "VV", "vh": "VH"},
+}
+
+_TERRAMIND_MODALITY_KEYS = {
+    "S2L2A": "untok_sen2l2a@224",
+    "RGB": "untok_sen2rgb@224",
+    "S1GRD": "untok_sen1grd@224",
+    "S1RTC": "untok_sen1rtc@224",
+}
+_TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.UINT8}
+# Sentinel-1 modalities are pretrained on sigma0 in dB.  ``InputUnit`` has no SAR scale,
+# so these inputs are converted per band from the declared ``BandSpec.unit``.
+_TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
+_SAR_SENSORS = ("s1", "sar")
+
 
 def _build_backbone(name: str, **kwargs: Any) -> nn.Module:
     if name == "clay_v1_5_large":
@@ -95,35 +175,6 @@ class _TerraTorchBench(BenchModel):
         return _reduce_to_vec(self.backbone(x), pool=self.pool)
 
 
-PRITHVI_BANDS: list[str] = ["blue", "green", "red", "nir_narrow", "swir1", "swir2"]
-
-# Pretraining statistics published with the checkpoints, in HLS DN, ordered as
-# PRITHVI_BANDS (HLS B02, B03, B04, B05, B06, B07).  v2 shares one set across
-# 100M/300M/600M.
-#   v1: hf.co/ibm-nasa-geospatial/Prithvi-EO-1.0-100M  config.json
-#   v2: hf.co/ibm-nasa-geospatial/Prithvi-EO-2.0-300M  config.json
-PRITHVI_PRETRAIN_STATS: dict[str, tuple[list[float], list[float]]] = {
-    "v1": (
-        [775.23, 1080.99, 1228.59, 2497.20, 2204.21, 1610.83],
-        [1281.53, 1270.03, 1399.48, 1368.34, 1291.68, 1154.51],
-    ),
-    "v2": (
-        [1087.0, 1342.0, 1433.0, 2734.0, 1958.0, 1363.0],
-        [2248.0, 2179.0, 2178.0, 1850.0, 1242.0, 1049.0],
-    ),
-}
-
-# Canonical band name -> TerraTorch HLSBands member used for patch-embed selection.
-_PRITHVI_HLS_BANDS: dict[str, str] = {
-    "blue": "BLUE",
-    "green": "GREEN",
-    "red": "RED",
-    "nir_narrow": "NIR_NARROW",
-    "swir1": "SWIR_1",
-    "swir2": "SWIR_2",
-}
-
-
 class TerraTorchPrithviBench(_TerraTorchBench):
     """IBM/NASA Prithvi-EO v1/v2 — maps dataset bands onto its HLS slots @ 224.
 
@@ -186,26 +237,6 @@ class TerraTorchPrithviBench(_TerraTorchBench):
             policy=BandMappingPolicy(preferred_sensors=("s2",)),
         )
         return mapped
-
-
-CLAY_BANDS: list[str] = ["blue", "green", "red", "nir", "swir1", "swir2"]
-_CLAY_WAVELENGTHS_UM: list[float] = [0.493, 0.560, 0.665, 0.842, 1.610, 2.190]
-# Use Clay's pretrained wavelengths, not dataset metadata.
-# For example, Clay uses 0.493 µm for blue; CloudSen12 records 0.49 µm.
-# The table also covers bands whose BandSpec.wavelength_um is missing.
-_CLAY_WAVELENGTH_BY_BAND: dict[str, float] = dict(
-    zip(CLAY_BANDS, _CLAY_WAVELENGTHS_UM, strict=True)
-)
-
-# Sentinel-2-L2A per-band pretraining stats, raw DN scale, from Clay's own
-# https://github.com/Clay-foundation/model/blob/main/configs/metadata.yaml
-# (nir/swir16/swir22 renamed to this file's nir/swir1/swir2).
-_CLAY_PRETRAIN_MEAN_BY_BAND: dict[str, float] = dict(
-    zip(CLAY_BANDS, [1105.0, 1355.0, 1552.0, 2743.0, 2388.0, 1835.0], strict=True)
-)
-_CLAY_PRETRAIN_STD_BY_BAND: dict[str, float] = dict(
-    zip(CLAY_BANDS, [1809.0, 1757.0, 1888.0, 1742.0, 1470.0, 1379.0], strict=True)
-)
 
 
 class TerraTorchClayBench(_TerraTorchBench):
@@ -292,41 +323,6 @@ class TerraTorchClayBench(_TerraTorchBench):
             self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd),
             pool=self.pool,
         )
-
-
-# Canonical name -> TerraTorch band token, in pretrained channel order.
-TERRAMIND_MODALITY_BANDS: dict[str, dict[str, str]] = {
-    "S2L2A": {
-        "coastal": "COASTAL_AEROSOL",
-        "blue": "BLUE",
-        "green": "GREEN",
-        "red": "RED",
-        "rededge1": "RED_EDGE_1",
-        "rededge2": "RED_EDGE_2",
-        "rededge3": "RED_EDGE_3",
-        "nir": "NIR_BROAD",
-        "nir_narrow": "NIR_NARROW",
-        "watervapor": "WATER_VAPOR",
-        "swir1": "SWIR_1",
-        "swir2": "SWIR_2",
-    },
-    "RGB": {"red": "RED", "green": "GREEN", "blue": "BLUE"},
-    "S1GRD": {"vv": "VV", "vh": "VH"},
-    "S1RTC": {"vv": "VV", "vh": "VH"},
-}
-
-
-_TERRAMIND_MODALITY_KEYS = {
-    "S2L2A": "untok_sen2l2a@224",
-    "RGB": "untok_sen2rgb@224",
-    "S1GRD": "untok_sen1grd@224",
-    "S1RTC": "untok_sen1rtc@224",
-}
-_TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.UINT8}
-# Sentinel-1 modalities are pretrained on sigma0 in dB.  ``InputUnit`` has no SAR scale,
-# so these inputs are converted per band from the declared ``BandSpec.unit``.
-_TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
-_SAR_SENSORS = ("s1", "sar")
 
 
 class TerraTorchTerraMindBench(_TerraTorchBench):

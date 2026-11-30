@@ -104,6 +104,10 @@ S2_WAVELENGTHS_UM: dict[str, float] = {
     "swir2": 2.190,
 }
 
+#: Substitute blue (0.49 um) for missing coastal aerosol (0.443 um), its nearest spectral neighbor.
+#: Callers can override or disable this approximation with ``band_fallbacks``.
+DEFAULT_BAND_FALLBACKS: dict[str, str] = {"coastal": "blue"}
+
 
 def canonical_band_name(name: str) -> str:
     """Map an input band name to the canonical short name."""
@@ -176,11 +180,6 @@ def select_src_bands(
             f"Available canonical bands: {available}."
         )
     return indices, selected
-
-
-#: Substitute blue (0.49 um) for missing coastal aerosol (0.443 um), its nearest spectral neighbor.
-#: Callers can override or disable this approximation with ``band_fallbacks``.
-DEFAULT_BAND_FALLBACKS: dict[str, str] = {"coastal": "blue"}
 
 
 @dataclass(frozen=True, kw_only=True)

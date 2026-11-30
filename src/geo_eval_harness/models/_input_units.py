@@ -13,6 +13,15 @@ import torch
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
+# ESA's L1C TCI saturates at 255 for DN 3558 (reflectance 0.3558):
+# https://sentinel.esa.int/web/sentinel/user-guides/sentinel-2-msi/definitions
+_S2_TCI_SATURATION_DN = 3558.0
+
+# USGS Landsat Collection 2 Level-2 surface reflectance scale and additive offset:
+# https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products
+_LANDSAT_C2_L2_SCALE = 0.0000275
+_LANDSAT_C2_L2_OFFSET = -0.2
+
 
 class InputUnit(StrEnum):
     """Input scales used by GeoBench image tensors."""
@@ -22,16 +31,6 @@ class InputUnit(StrEnum):
     REFLECTANCE_0_1 = "reflectance_0_1"  # already-normalised, ~0..1 (2.8 max in m-so2sat)
     UINT8 = "uint8"  # 0..255 NAIP / Landsat L1
     S2_TCI = "s2_tci"  # 0..255 Sentinel-2 L1C true-colour image; never detected from data
-
-
-# ESA's L1C TCI saturates at 255 for DN 3558 (reflectance 0.3558):
-# https://sentinel.esa.int/web/sentinel/user-guides/sentinel-2-msi/definitions
-_S2_TCI_SATURATION_DN = 3558.0
-
-# USGS Landsat Collection 2 Level-2 surface reflectance scale and additive offset:
-# https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products
-_LANDSAT_C2_L2_SCALE = 0.0000275
-_LANDSAT_C2_L2_OFFSET = -0.2
 
 
 def detect_input_unit(bands: list[BandSpec]) -> InputUnit:

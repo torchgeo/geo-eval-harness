@@ -1,17 +1,19 @@
 """Segmentation decoder heads for use with SegmentationProbe."""
 
-import functools
 import itertools
-from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from transformers import BeitConfig, DPTConfig, UperNetConfig
+from transformers.models.beit.modeling_beit import BeitFPNNeck
+from transformers.models.dpt.modeling_dpt import DPTFeatureFusionLayer
+from transformers.models.upernet.modeling_upernet import UperNetHead as ReferenceUperNetHead
+from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
 
 from geo_eval_harness.devices import float64_device
 
-if TYPE_CHECKING:
-    from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
+_INTERPOLATION_MATRICES: dict[tuple[int, int, torch.device], torch.Tensor] = {}
 
 
 def _resize_bilinear(x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
@@ -407,9 +409,6 @@ class FPNHead(nn.Module):
         return _resize_bilinear(logits, (input_h, input_w))
 
 
-_INTERPOLATION_MATRICES: dict[tuple[int, int, torch.device], torch.Tensor] = {}
-
-
 def _bilinear_matrix(size_in: int, size_out: int, device: torch.device) -> torch.Tensor:
     """Return the float32 ``(size_out, size_in)`` weights of 1-D bilinear resizing.
 
@@ -453,18 +452,13 @@ def separable_bilinear_upsample(x: torch.Tensor, size: tuple[int, int]) -> torch
     return out.to(dtype)
 
 
-@functools.cache
-def _separable_pyramid_pooling_class() -> "type[UperNetPyramidPoolingModule]":
-    from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
+class SeparablePyramidPoolingModule(UperNetPyramidPoolingModule):
+    """The ``transformers`` PSP module with matmul upsampling of its pooled maps."""
 
-    class SeparablePyramidPoolingModule(UperNetPyramidPoolingModule):
-        """The ``transformers`` PSP module with matmul upsampling of its pooled maps."""
-
-        def forward(self, x: torch.Tensor) -> list[torch.Tensor]:
-            size = (x.shape[-2], x.shape[-1])
-            return [separable_bilinear_upsample(ppm(x), size) for ppm in self.blocks]
-
-    return SeparablePyramidPoolingModule
+    def forward(self, x: torch.Tensor) -> list[torch.Tensor]:
+        """Return every pooled map upsampled to the size of ``x``."""
+        size = (x.shape[-2], x.shape[-1])
+        return [separable_bilinear_upsample(ppm(x), size) for ppm in self.blocks]
 
 
 def _separable_pyramid_pooling(module: nn.Module) -> None:
@@ -472,11 +466,9 @@ def _separable_pyramid_pooling(module: nn.Module) -> None:
 
     Only the pyramid-pooling upsampling changes; the FPN and logit resizing stay ``F.interpolate``.
     """
-    from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
-
     if type(module) is not UperNetPyramidPoolingModule or module.align_corners:
         raise TypeError(f"Expected a transformers PSP module without align_corners, got {module}")
-    module.__class__ = _separable_pyramid_pooling_class()
+    module.__class__ = SeparablePyramidPoolingModule
 
 
 class UPerNetHead(nn.Module):
@@ -508,12 +500,9 @@ class UPerNetHead(nn.Module):
 
     def __init__(self, channels_list: list[int], num_classes: int, hidden_dim: int = 256) -> None:
         super().__init__()
-        from transformers import UperNetConfig
-        from transformers.models.upernet.modeling_upernet import UperNetHead as ReferenceHead
-
         config = UperNetConfig(hidden_size=hidden_dim)
         config.num_labels = num_classes
-        self.decoder = ReferenceHead(config, list(reversed(channels_list)))
+        self.decoder = ReferenceUperNetHead(config, list(reversed(channels_list)))
         _separable_pyramid_pooling(self.decoder.psp_modules)
         for module in self.decoder.modules():
             if isinstance(module, nn.Conv2d):
@@ -615,12 +604,7 @@ def _dpt_fusion_layer(hidden_dim: int) -> nn.Module:
 
     Stock ViT-DPT uses ``use_batch_norm_in_fusion_residual=False``.
     This disables BatchNorm and enables biased residual convolutions.
-
-    The ``transformers`` import is deferred because only the optional ``dpt`` head needs it.
     """
-    from transformers import DPTConfig
-    from transformers.models.dpt.modeling_dpt import DPTFeatureFusionLayer
-
     config = DPTConfig(
         fusion_hidden_size=hidden_dim,
         use_batch_norm_in_fusion_residual=False,
@@ -735,9 +719,6 @@ class ViTNeck(nn.Module):
         native_finest: bool = False,
     ) -> None:
         super().__init__()
-        from transformers import BeitConfig
-        from transformers.models.beit.modeling_beit import BeitFPNNeck
-
         self.single_input = len(channels_list) == 1
         if self.single_input and native_finest:
             raise ValueError("native_finest needs 4 inputs; a single-map pyramid has none finer.")
