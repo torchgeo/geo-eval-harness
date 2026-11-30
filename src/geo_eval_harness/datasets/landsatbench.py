@@ -115,8 +115,7 @@ class _LandsatBenchDataset(BenchDataset):
     ) -> Dataset:
         """Return the split as a PyTorch dataset."""
         del partition
-        if split not in ("train", "val", "test"):
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         root = self.data_root()
         index_path = root / "index.parquet"
         if not index_path.is_file():
@@ -128,7 +127,7 @@ class _LandsatBenchDataset(BenchDataset):
         split_df = df[df[self.split_column] == split]
         paths = [root / rel for rel in split_df["path"]]
         labels = split_df["label"].tolist()
-        band_indices = [self.bands.index(spec) + 1 for spec in self.select_band_specs(bands)]
+        band_indices = [index + 1 for index in self.band_indices(bands)]
         return _LandsatSplit(paths, labels, band_indices, self.tile_size, transform)
 
 

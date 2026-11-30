@@ -119,8 +119,7 @@ class InfraBenchCLS(BenchDataset):
     ) -> Dataset:
         """Return the tiles the paper's split assigns to *split*."""
         del partition
-        if split not in ("train", "val", "test"):
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         root = self.data_root()
         split_file = root / SPLIT_FILE
         cells = sorted(p for p in root.glob(CELL_GLOB) if p.is_dir())
@@ -146,6 +145,5 @@ class InfraBenchCLS(BenchDataset):
                 paths.append(cell / "images" / record["image_file"])
                 labels.append(ASSET_TYPE_LABELS[record["asset_type"]])
 
-        specs = self.select_band_specs(bands)
-        indices = [self.bands.index(spec) for spec in specs]
+        indices = self.band_indices(bands)
         return InfraBenchSplit(paths, labels, select_bands(indices, len(self.bands), transform))

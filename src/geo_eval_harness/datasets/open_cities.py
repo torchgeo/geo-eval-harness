@@ -278,12 +278,10 @@ class OpenCities(BenchDataset):
         transform: Callable[[dict], dict] | None = None,
     ) -> Dataset:
         """Return the split with ``image`` (float32 CHW, 0-255) and ``mask`` (int64 HW)."""
-        if split not in self.split_sizes:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         if partition not in PARTITIONS:
             raise ValueError(f"Unknown Open Cities partition {partition!r}. Expected {PARTITIONS}.")
-        specs = self.select_band_specs(bands)
-        indices = [self.bands.index(spec) for spec in specs]
+        indices = self.band_indices(bands)
         index = load_index()
         rows = index[index.split == split].reset_index(drop=True)
         if split == "train" and partition == "default":
