@@ -124,12 +124,12 @@ class PatchLinearHead(nn.Module):
 
 
 class SweepPatchLinearHead(nn.Module):
-    """``n_heads`` independent :class:`PatchLinearHead` probes trained in one vectorised pass.
+    """``n_heads`` independent :class:`PatchLinearHead` probes trained in one vectorized pass.
 
     Each head is LayerNorm + per-token linear projection to ``C * P^2`` logits + pixel shuffle,
     as in :class:`PatchLinearHead`. Every head has its own LayerNorm affine; the shared
-    normalisation is computed once and the affine is folded into the projection, so no head
-    materialises its own normalised copy of the features. This is the batched LayerNorm-linear
+    normalization is computed once and the affine is folded into the projection, so no head
+    materializes its own normalized copy of the features. This is the batched LayerNorm-linear
     probe of UniverSat's ``LP_eval.py`` (one head per learning-rate x weight-decay cell).
 
     Until :attr:`selected` is set, :meth:`forward` returns ``(n_heads, B, C, H, W)`` logits;
@@ -163,7 +163,7 @@ class SweepPatchLinearHead(nn.Module):
     def head_parameters(self, index: int) -> list[nn.Parameter]:
         """Return the trainable parameters of head ``index``."""
         if self.weight is None or self.bias is None:
-            raise RuntimeError("SweepPatchLinearHead has not been materialised by a dry run.")
+            raise RuntimeError("SweepPatchLinearHead has not been materialized by a dry run.")
         return [
             self.ln_weight[index],
             self.ln_bias[index],
@@ -473,7 +473,7 @@ class UPerNetHead(nn.Module):
     **coarse-to-fine order**; they may share one resolution (ViT blocks) or form a pyramid
     (CNN or Swin stages).
 
-    Convolutions use the ``N(0, 0.02)`` initialisation of ``UperNetForSemanticSegmentation``.
+    Convolutions use the ``N(0, 0.02)`` initialization of ``UperNetForSemanticSegmentation``.
     The pool-scale-1 branch applies BatchNorm to a ``1x1`` map, so training batches need at
     least two samples; :class:`~geo_eval_harness.segmentation_task.SegmentationSolver` skips
     smaller ones (``min_train_batch_size``) and rejects a training batch size below it.
@@ -513,14 +513,14 @@ class UPerNetHead(nn.Module):
 class UNetHead(nn.Module):
     """U-Net decoder head using the ``segmentation_models_pytorch`` ``UnetDecoder``.
 
-    The coarsest map is the decoder input and each finer map is one skip (no centre block, no
+    The coarsest map is the decoder input and each finer map is one skip (no center block, no
     attention, nearest upsampling, BatchNorm). Decoding stops at the finest hooked map (stride 4 for
     ConvNeXt stages or the ViT neck), the same resolution as :class:`UPerNetHead`; a 1x1 classifier
     then gives logits that are upsampled bilinearly to the input. There is no raw-image skip, so
     ViT blocks need ``neck: vit`` to form the pyramid.
 
     Every stage has ``hidden_dim`` channels, so at the default 256 the decoder is about as large as
-    :class:`UPerNetHead`. Convolutions use UPerNet's ``N(0, 0.02)`` initialisation, and
+    :class:`UPerNetHead`. Convolutions use UPerNet's ``N(0, 0.02)`` initialization, and
     ``min_train_batch_size`` is 2 like :class:`UPerNetHead`, so both heads see identical batches.
 
     Args:
@@ -612,7 +612,7 @@ class DPTHead(nn.Module):
 
     Requires exactly **4** feature layers in **coarse-to-fine order** (same
     convention as FPN, e.g. ``["layer4", "layer3", "layer2", "layer1"]`` for
-    ResNet). Features are normalised and projected to ``hidden_dim``, then run
+    ResNet). Features are normalized and projected to ``hidden_dim``, then run
     through a top-down cascade of :class:`DPTFeatureFusionLayer`.
 
     Imported fusion layers preserve Intel-ISL DPT's residual and upsampling arithmetic.
@@ -736,7 +736,7 @@ class ViTNeck(nn.Module):
             self.fpn.add_module("fpn1", nn.Identity())
 
     def forward(self, features: list[torch.Tensor]) -> list[torch.Tensor]:
-        """Normalise each level (if enabled), then rescale coarse-to-fine maps by 1/2, 1, 2, 4."""
+        """Normalize each level (if enabled), then rescale coarse-to-fine maps by 1/2, 1, 2, 4."""
         if self.single_input:
             features = list(features) * 4
         normed = [norm(f) for norm, f in zip(self.input_norms, features, strict=True)]

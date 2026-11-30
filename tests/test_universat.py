@@ -76,7 +76,7 @@ def test_hls_and_aerialflair_use_their_registry_resolution_and_subpatch() -> Non
     assert _resolve_subpatch("aerialflair", 32, None) == 8
 
 
-def test_wavelengths_override_sends_grey_sar_as_one_coded_channel() -> None:
+def test_wavelengths_override_sends_gray_sar_as_one_coded_channel() -> None:
     gray = BandSpec("aerial", "red", "gray", mean=0, std=1, min=0, max=1)
     (group,) = _build_sensor_groups([gray], modality="s1", input_res=6.0, wavelengths=["VV"])
     assert (group["modality"], group["wavelengths"], group["input_res"]) == ("s1", ["VV"], 6.0)
@@ -334,7 +334,7 @@ def test_every_vhr_pixel_reaches_the_encoder() -> None:
         assert not torch.allclose(model(x), model(x2))
 
 
-def test_rgb_bands_without_wavelengths_use_standard_centres() -> None:
+def test_rgb_bands_without_wavelengths_use_standard_centers() -> None:
     bands = [
         BandSpec("aerial", name, "gray", mean=0, std=1, min=0, max=1)
         for name in ("red", "green", "blue")

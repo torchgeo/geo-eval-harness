@@ -76,7 +76,7 @@ Required class-level attributes:
 * ``num_classes`` — integer label count
 * ``class_names`` — for classification datasets, a tuple of ``num_classes`` distinct class names indexed by label
 * ``bands`` — list of :class:`~geo_eval_harness.datasets.BandSpec` objects
-  supplying per-channel sensor / wavelength / normalisation stats.  See
+  supplying per-channel sensor / wavelength / normalization stats.  See
   `Compute the band statistics`_ — these must be measured, not copied.
 * ``rgb_bands`` — short names of the bands used in RGB-only mode
 * ``split_sizes`` — dict with ``train``, ``val``, and ``test`` keys
@@ -108,7 +108,7 @@ Band selection when the loader has no ``bands`` argument
 
 The runner passes ``get_dataset`` the band subset a model asked for, and then
 checks that the loaded tensor's channel count matches the ``BandSpec`` list it
-built.  How you honour that subset depends on the upstream loader:
+built.  How you honor that subset depends on the upstream loader:
 
 * **The loader accepts bands.** Forward them and you are done —
   :class:`~geo_eval_harness.datasets.EuroSAT` passes ``source_name`` codes
@@ -130,7 +130,7 @@ Each :class:`~geo_eval_harness.datasets.BandSpec` carries ``mean``, ``std``, ``m
 Measure statistics from the training data:
 
 * **Train split only.**  Statistics that include val or test leak evaluation
-  data into the normalisation every model sees.
+  data into the normalization every model sees.
 * **Raw sensor units.**  Do not pre-scale to ``[0, 1]``; unit detection depends
   on the raw magnitudes.
 

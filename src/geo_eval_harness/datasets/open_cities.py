@@ -2,7 +2,7 @@
 
 The upstream drone scenes stay byte-identical on disk. A committed chip index
 (``open_cities_index.csv.gz``) fixes 512 px chips on each scene's native pixel grid and assigns
-them to train/val/test by 500 m geographic block. Masks are rasterised once, on the same
+them to train/val/test by 500 m geographic block. Masks are rasterized once, on the same
 native grid, into one sparse GeoTIFF per scene. Chips are read by window; nothing is resampled.
 """
 
@@ -227,7 +227,7 @@ class OpenCities(BenchDataset):
 
     Open Cities AI Challenge (GFDRR Labs 2020, DOI 10.34911/rdnt.f94cxb), tier 1 only:
     31 scenes over Accra, Dar es Salaam, Kampala, Monrovia, Niamey, Pointe-Noire and
-    Zanzibar, labelled with OpenStreetMap / Zanzibar Mapping Initiative footprints.
+    Zanzibar, labeled with OpenStreetMap / Zanzibar Mapping Initiative footprints.
 
     Samples are 512x512 RGB chips cut on each scene's native pixel grid, so the ground
     sampling distance varies from 0.02 m to 0.20 m (a chip spans 10-100 m). Resizing is left

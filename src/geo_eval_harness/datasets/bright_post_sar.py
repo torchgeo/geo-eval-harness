@@ -49,16 +49,16 @@ class BRIGHTPostSAR(BenchDataset):
     """Building damage segmentation from very-high-resolution post-event SAR (BRIGHT).
 
     BRIGHT pairs pre-event optical and post-event SAR tiles over 14 disasters. This benchmark
-    uses only the post-event SAR (Capella and Umbra X-band, single-polarisation, 0.3-0.6 m GSD,
+    uses only the post-event SAR (Capella and Umbra X-band, single-polarization, 0.3-0.6 m GSD,
     1024 x 1024 px) and the authors' ``standard_ML`` split (2,918 / 450 / 878 tiles; every event
     appears in every split). Images are 8-bit display-scaled amplitude, read as raw float32 in
-    0..255; zero is the swath fill value but is kept, because labelled buildings overlap it.
+    0..255; zero is the swath fill value but is kept, because labeled buildings overlap it.
     Masks keep the native classes: 0 background, 1 intact, 2 damaged, 3 destroyed. No pixel is
     ignored.
 
     Source: Chen et al., "BRIGHT", ESSD 17, 2025 (https://github.com/ChenHongruixuan/BRIGHT),
     files ``post-event.zip`` and ``target.zip`` from the ``Kullervo/BRIGHT`` Hugging Face
-    dataset. SAR is CC-BY-4.0; labels follow the per-event optical licence (mostly CC-BY-NC-4.0).
+    dataset. SAR is CC-BY-4.0; labels follow the per-event optical license (mostly CC-BY-NC-4.0).
     """
 
     name = "bright-post-sar"
@@ -144,7 +144,7 @@ class BRIGHTPostSARRGB(BRIGHTPostSAR):
     sensor ``aerial`` without wavelengths, with the SAR statistics on each, as CaFFe-as-RGB does.
     Every model then uses its standard RGB setup (timm stems, DOFA/Panopticon default RGB
     wavelengths, TerraMind's RGB modality, OlmoEarth's aerial RGB path), so models without a
-    single-band SAR input can run BRIGHT. Pseudo-RGB from SAR is a modelling choice; selecting
+    single-band SAR input can run BRIGHT. Pseudo-RGB from SAR is a modeling choice; selecting
     fewer bands gives fewer copies of the same channel.
     """
 

@@ -22,7 +22,7 @@ class RESISC45(BenchDataset):
 
     8-bit imagery has no per-image geolocation, scale, or radiometric calibration.
 
-    Wavelengths are nominal visible-light centres, not measured sensor responses.
+    Wavelengths are nominal visible-light centers, not measured sensor responses.
 
     Images span 0.2--30 m/px; the ``aerial`` tag's 1 m GSD is only an approximation.
 

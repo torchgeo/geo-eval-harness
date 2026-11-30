@@ -68,9 +68,9 @@ class OpenEarthMapSAR(BenchDataset):
         ),
     ]
 
-    #: Opt-in aliases for models that only accept Sentinel-1 polarisations. ``--bands vv``
+    #: Opt-in aliases for models that only accept Sentinel-1 polarizations. ``--bands vv``
     #: (or ``vv,vh``) feeds the single SAR channel under that name (same pixels and statistics).
-    #: The polarisation of the source data is not declared, so this is an adapter for comparison,
+    #: The polarization of the source data is not declared, so this is an adapter for comparison,
     #: not a physical match.
     band_aliases: ClassVar[tuple[str, ...]] = ("vv", "vh")
 

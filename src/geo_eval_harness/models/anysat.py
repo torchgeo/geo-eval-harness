@@ -2,14 +2,14 @@
 
 AnySat (Astruc et al., CVPR 2025; https://github.com/gastruc/AnySat) has one projector per
 modality, built for a fixed band order and ground sampling distance (GSD), and takes a
-``{modality: tensor}`` dict with the patch size in metres. Unlike UniverSat it has no per-call
+``{modality: tensor}`` dict with the patch size in meters. Unlike UniverSat it has no per-call
 resolution, so the wrapper:
 
 * groups input channels by ``BandSpec.sensor`` and maps each group to an AnySat modality;
 * reorders each group's bands by name into the projector's band order, dropping extra bands
   and, only with ``impute_missing``, filling missing ones with 0 (the dataset mean after
   z-scoring);
-* adds the SAR polarisation ratio the ``s1`` and ``alos`` projectors expect, from the raw values;
+* adds the SAR polarization ratio the ``s1`` and ``alos`` projectors expect, from the raw values;
 * resamples the (usually 224 px) input to each modality's GSD, so a tile covers its true ground
   extent (``input_gsd`` is the GSD of the pixels the wrapper receives);
 * passes a constant day of year to the time-series projectors (the harness has no dates).
@@ -141,7 +141,7 @@ SPATIAL_TOKEN_BUDGET = 2**18
 
 
 def _sar_slot(name: str) -> str | None:
-    """Map a SAR band name to its polarisation, accepting only plain or real-part channels."""
+    """Map a SAR band name to its polarization, accepting only plain or real-part channels."""
     n = name.strip().lower()
     for pol in ("vv", "vh", "hh", "hv"):
         if n in (pol, f"{pol}_real"):
@@ -171,7 +171,7 @@ def _build_groups(  # noqa: C901, PLR0912 - one pass over the band mapping rules
 
     Returns one dict per sensor (first-seen order) with ``modality``, ``sources`` (one input
     channel index per non-ratio slot, ``None`` when imputed), ``imputed`` (slot names) and
-    ``ratio`` (indices into ``sources`` of the two polarisations, or ``None``).
+    ``ratio`` (indices into ``sources`` of the two polarizations, or ``None``).
     """
     if band_names is not None and len(band_names) != len(bands):
         raise ValueError(
@@ -388,7 +388,7 @@ class AnySatBenchModel(BenchModel):
             (RGB, 1 m), ``naip`` (RGBN, 1.25 m), ``s2`` (10 bands, 10 m), ``s1`` (VV, VH and their
             ratio, 10 m), ``s1-asc`` (VV, VH, 10 m), ``l7`` (6 bands, 30 m) and ``alos`` (HH, HV
             and their ratio, 30 m).
-        patch_size: Patch size in metres, a multiple of 10 that is a whole number of pixels at
+        patch_size: Patch size in meters, a multiple of 10 that is a whole number of pixels at
             each modality's GSD (e.g. 80 for S2, 240 for ``l7``, 10 for ``spot``).
         input_gsd: GSD (m/px) of the pixels the wrapper receives: native GSD x native tile size /
             image size. Each modality group is resampled to its pretrained GSD, rounded so the
@@ -398,15 +398,15 @@ class AnySatBenchModel(BenchModel):
             after z-scoring. Off by default, so a missing band is an error.
         band_names: Override the name of every input channel for band matching (e.g. ``[vv]``
             for single-channel SAR stored as ``red``).
-        ratio_stats: ``(mean, std)`` of the clamped polarisation ratio over the training split,
+        ratio_stats: ``(mean, std)`` of the clamped polarization ratio over the training split,
             in the dataset's own unit; required by ``s1`` and ``alos``. With several ratio
             modalities, a ``{modality: (mean, std)}`` mapping.
-        ratio_eps: Added to the second polarisation before dividing.
+        ratio_eps: Added to the second polarization before dividing.
         doy: Day of year passed to the time-series projectors (one date per sample).
         pooling: ``cls`` (class token) or ``mean`` (mean of the output patch tokens).
         dense_output: Compute AnySat's dense output and expose it through ``dense_tap``.
         dense_modality: Modality whose sub-patches form the dense output (default: the first).
-        normalize: If True, L2-normalise the embeddings.
+        normalize: If True, L2-normalize the embeddings.
         gradient_checkpointing: Recompute fusion-block activations in backward.
         refuse: If set, raise with this reason instead of building the model. Presets set it for
             datasets that must not be run with AnySat (e.g. pretraining overlap).
@@ -538,7 +538,7 @@ class AnySatBenchModel(BenchModel):
     def _resolve_ratio_stats(
         self, ratio_stats: Sequence[float] | dict[str, Sequence[float]] | None
     ) -> dict[str, tuple[float, float]]:
-        """Validate ``(mean, std)`` of the polarisation ratio for each ratio modality."""
+        """Validate ``(mean, std)`` of the polarization ratio for each ratio modality."""
         resolved: dict[str, tuple[float, float]] = {}
         for g in self._groups:
             if g["ratio"] is None:
@@ -547,7 +547,7 @@ class AnySatBenchModel(BenchModel):
             stats = ratio_stats.get(mod) if isinstance(ratio_stats, dict) else ratio_stats
             if stats is None or len(stats) != 2 or not stats[1] > 0:
                 raise ValueError(
-                    f"AnySat {mod} needs ratio_stats=(mean, std) of its polarisation ratio over "
+                    f"AnySat {mod} needs ratio_stats=(mean, std) of its polarization ratio over "
                     "the training split; or use modality 's1-asc' (VV, VH only)."
                 )
             resolved[mod] = (float(stats[0]), float(stats[1]))
@@ -584,7 +584,7 @@ class AnySatBenchModel(BenchModel):
         return x.unsqueeze(1) if mod in _TIME_SERIES else x
 
     def _ratio_channel(self, images: torch.Tensor, group: dict[str, Any]) -> torch.Tensor:
-        """Z-scored ratio of the two raw polarisations, or 0 when either is imputed."""
+        """Z-scored ratio of the two raw polarizations, or 0 when either is imputed."""
         first, second = (group["sources"][k] for k in group["ratio"])
         if first is None or second is None:
             return images.new_zeros(images.shape[0], *images.shape[-2:])
@@ -594,7 +594,7 @@ class AnySatBenchModel(BenchModel):
         return (ratio - mean) / std
 
     def _raw(self, channel: torch.Tensor, index: int) -> torch.Tensor:
-        """Undo the BandSpec z-score of one normalised channel."""
+        """Undo the BandSpec z-score of one normalized channel."""
         if self.normalization is NormalizationStrategy.IDENTITY:
             return channel.float()
         band = self.bands[index]

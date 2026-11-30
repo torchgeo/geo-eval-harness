@@ -176,7 +176,7 @@ def test_lora_settings_change_the_hash_only_when_lora_is_enabled() -> None:
     assert _seg_hash(vit(**lora, lora_last_blocks=6)) != _seg_hash(vit(**lora, lora_last_blocks=3))
 
 
-def test_regularisation_changes_the_hash_only_when_set() -> None:
+def test_regularization_changes_the_hash_only_when_set() -> None:
     def upernet(**segmentation: object) -> RunConfig:
         return _cfg(segmentation={"head": "upernet", **segmentation})
 

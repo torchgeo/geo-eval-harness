@@ -170,7 +170,7 @@ _MODALITY_INFO["naip"] = _MODALITY_INFO["aerial"]
 _MODALITY_INFO["s1"] = _MODALITY_INFO["sar"]
 
 
-# Sensor GSDs in metres for OlmoEarth's positional encodings.
+# Sensor GSDs in meters for OlmoEarth's positional encodings.
 _SENSOR_INPUT_RES: dict[str, int] = {
     "s2": 10,
     "sar": 10,  # S1 coregistered to S2 10 m grid in OlmoEarth pretraining
@@ -356,7 +356,7 @@ class OlmoEarthBenchModel(BenchModel):
     Missing channels are filled as upstream's ``Normalizer`` fills them for each version.
     With ``missing_bands="impute"`` a missing band copies the raw value of the present band
     nearest in wavelength and is normalized with its own statistics; a band without such a
-    neighbour is set to 0 after normalization. Under dataset statistics the copy carries the
+    neighbor is set to 0 after normalization. Under dataset statistics the copy carries the
     source band's normalized value. With ``missing_bands="zero"`` every missing channel is
     set to 0 after normalization, the value band dropout used for dropped bands during
     pretraining. Masks stay all-visible so ``pool_spatially`` can produce embeddings.

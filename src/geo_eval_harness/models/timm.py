@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 _VALID_INPUT_NORMALIZATIONS = ("bands_zscore", "imagenet", "timm_default", "none")
 
-# Wavelength windows (micrometres) identify RGB despite names such as "red" and "b04".
+# Wavelength windows (micrometers) identify RGB despite names such as "red" and "b04".
 _BLUE_UM = (0.45, 0.515)
 _GREEN_UM = (0.515, 0.60)
 _RED_UM = (0.60, 0.70)

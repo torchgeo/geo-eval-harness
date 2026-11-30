@@ -279,7 +279,7 @@
   </div>
 
   <section class="controls" aria-label="Filters">
-    <div class="controls-title sans">Customise the analysis</div>
+    <div class="controls-title sans">Customize the analysis</div>
     <div class="scope-toggle sans">
       <label class="scope-label" for="snapshot-select">Snapshot</label>
       <select id="snapshot-select" aria-label="Result snapshot"></select>
@@ -345,13 +345,13 @@
       <div class="title">Two-axis explorer</div>
       <div class="subtitle">
         Map any numeric column against any other. By default, embedding
-        dimension is plotted against accuracy — points coloured by model
+        dimension is plotted against accuracy — points colored by model
         family, faceted by dataset.
       </div>
       <div class="fig-controls">
         <label>X-axis <select id="scatter-x"></select></label>
         <label>Y-axis <select id="scatter-y"></select></label>
-        <label>Colour by <select id="scatter-color"></select></label>
+        <label>Color by <select id="scatter-color"></select></label>
         <label>Facet by <select id="scatter-facet">
           <option value="" selected>none</option>
           <option value="dataset">dataset</option>
@@ -1305,7 +1305,7 @@ function renderEfficiency(data) {
   let bars = Array.from(perModel.entries()).map(([k, v]) => ({
     key: k, usd: mean(v.usd), kg_co2: mean(v.kg), throughput: mean(v.tp),
   })).filter(b => b.usd != null || b.kg_co2 != null || b.throughput != null);
-  // Grey out kgCO2 rather than silently substituting dollars behind the label.
+  // Gray out kgCO2 rather than silently substituting dollars behind the label.
   const hasEnergy = bars.some(b => Number.isFinite(b.kg_co2));
   const co2Option = document.querySelector('#efficiency-sort option[value="kg_co2"]');
   if (co2Option) {
@@ -1328,7 +1328,7 @@ function renderEfficiency(data) {
   // throughput is a rate.  Disable it there rather than leave a live control
   // that cannot affect the chart.  Even under $ it is a unit selector, not a
   // shape control: every bar scales by the same constant and the axis
-  // renormalises, so only the ticks and the axis label move.
+  // renormalizes, so only the ticks and the axis label move.
   const samplesSel = document.getElementById("efficiency-samples");
   if (samplesSel) {
     samplesSel.disabled = effectiveSort === "throughput";

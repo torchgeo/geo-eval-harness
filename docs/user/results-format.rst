@@ -44,7 +44,7 @@ These illustrative rows show selected columns; they are not benchmark measuremen
    m-eurosat,linear,accuracy,0.8567,0.8461,0.8673,512,0.1,21600,5400,5400,0,geo_eval_harness.models.RCFBench,rcf,bandspec_zscore,224,bilinear,default,rgb,10
    burn_scars,seg-fpn,mIoU,0.6234,0.0,0.0,768,,1000,200,300,0,geo_eval_harness.models.TimmPatchBenchModel,resnet50,bandspec_zscore,224,bilinear,default,rgb,2
 
-Datasets emit unnormalized tensors; each model wrapper normalises inside
+Datasets emit unnormalized tensors; each model wrapper normalizes inside
 :meth:`~geo_eval_harness.models.BenchModel.normalize_inputs` according to
 the strategy selected by ``input.normalization``. The CSV retains the internal
 names below: ``dataset`` maps to ``bandspec_zscore``, ``model`` to ``model_native``,
@@ -55,7 +55,7 @@ and ``none`` to ``identity``.
    :widths: 25 75
 
    * - Strategy
-     - Behaviour
+     - Behavior
    * - ``bandspec_zscore``
      - Per-channel z-score using ``BandSpec`` mean/std (default).
    * - ``model_native``
@@ -66,7 +66,7 @@ and ``none`` to ``identity``.
    * - ``minmax_zscore``
      - Min-max scaling, then z-scoring with the correspondingly scaled dataset mean/std.
    * - ``identity``
-     - No rescaling (for models that use raw inputs or whose forward owns normalisation).
+     - No rescaling (for models that use raw inputs or whose forward owns normalization).
 
 Method values
 -------------
@@ -130,7 +130,7 @@ Column                 Description
 ``c_range_num``        ``classification.linear.c_count``.
 ``merge_val``          Whether ``train+val`` was merged before final logistic fit.
 ``bootstrap``          Number of bootstrap resamples used for CIs.
-``res``                Ground resolution in metres when recorded by the model
+``res``                Ground resolution in meters when recorded by the model
                        (for example Scale-MAE); empty otherwise.
 ``pool``               Token pooling mode when recorded by the model (for example
                        ``mean``, ``cls``, or ``both``); empty otherwise.

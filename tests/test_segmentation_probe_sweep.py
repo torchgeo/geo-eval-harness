@@ -1,4 +1,4 @@
-"""Linear-probe protocol: vectorised lr x wd sweep heads and train-fit feature standardization."""
+"""Linear-probe protocol: vectorized lr x wd sweep heads and train-fit feature standardization."""
 
 import math
 from collections.abc import Callable

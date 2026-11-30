@@ -73,6 +73,6 @@ dataset_overrides:
   flair2:
     kwargs: {refuse: "FLAIR is in AnySat's GeoPlex pretraining data"}
   openearthmap-sar:
-    kwargs: {refuse: "AnySat has no sub-metre SAR modality"}
+    kwargs: {refuse: "AnySat has no sub-meter SAR modality"}
   bright-post-sar:
-    kwargs: {refuse: "AnySat has no sub-metre SAR modality"}
+    kwargs: {refuse: "AnySat has no sub-meter SAR modality"}

@@ -103,7 +103,7 @@ dataset-level metadata that is available:
    * - Field
      - Meaning
    * - ``wavelength_um``
-     - Centre wavelength in micrometres, or ``None`` where the dataset declares none (always for SAR and elevation bands). Use this to drive wavelength-aware embeddings (e.g. DOFA).
+     - Center wavelength in micrometers, or ``None`` where the dataset declares none (always for SAR and elevation bands). Use this to drive wavelength-aware embeddings (e.g. DOFA).
    * - ``sensor``
      - Sensor family string, such as ``"s2"``, ``"landsat"``, ``"aerial"``, ``"planet"``, or ``"worldview"``. Spellings differ between datasets: radar is ``"s1"``, ``"s1_asc"``, ``"s1_desc"``, or ``"sar"``, and elevation is ``"dem"`` or ``"elevation"``. Use this for sensor-conditional routing or to detect unsupported modalities at construction time.
    * - ``name``

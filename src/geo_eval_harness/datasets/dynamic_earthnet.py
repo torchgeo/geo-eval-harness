@@ -20,7 +20,7 @@ class DynamicEarthNet(_V2Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # Planet Fusion is calibrated to Sentinel-2 band passes, so these use Sentinel-2 centres.
+        # Planet Fusion is calibrated to Sentinel-2 band passes, so these use Sentinel-2 centers.
         BandSpec("planet", "b", "b", mean=664.423, std=639.946, min=10, max=10051, wavelength_um=0.49),
         BandSpec("planet", "g", "g", mean=929.265, std=805.98, min=17, max=10039, wavelength_um=0.56),
         BandSpec("planet", "r", "r", mean=1031.28, std=1072.23, min=9, max=10057, wavelength_um=0.665),

@@ -64,7 +64,7 @@ def test_treesatai_sentinel1_is_decoded_to_signed_db() -> None:
 
 def test_pastis_sentinel1_declares_db() -> None:
     units = {band.name: band.unit for band in PASTIS.bands if band.sensor != "s2"}
-    # The VV/VH channels hold VV - VH in dB, the polarisation ratio on the dB scale.
+    # The VV/VH channels hold VV - VH in dB, the polarization ratio on the dB scale.
     names = ["vv_asc", "vh_asc", "vv_vh_asc", "vv_desc", "vh_desc", "vv_vh_desc"]
     assert units == dict.fromkeys(names, "db")
 

@@ -61,7 +61,7 @@ def _assert_only_lora_trains(model: nn.Module, layers: list[str], images: torch.
     probe = SegmentationProbe(model, layers, num_classes=3, freeze_backbone=False, head_type="fpn")
     model.eval()
     with torch.no_grad():
-        # A zero-initialised lora_B blocks the gradient of lora_A.
+        # A zero-initialized lora_B blocks the gradient of lora_A.
         for name, param in model.named_parameters():
             if "lora_B" in name:
                 param.normal_(0, 1e-3)
@@ -90,7 +90,7 @@ def test_apply_lora_trains_every_adapter_and_no_base_weight(model_kind: str) -> 
         model = TimmPatchBenchModel(
             bands(3), model_name="swinv2_tiny_window8_256", pretrained=False, auto_resize=True
         )
-        # Untrained Swin V2 zero-initialises its residual post-norms, which blocks every gradient.
+        # Untrained Swin V2 zero-initializes its residual post-norms, which blocks every gradient.
         for module in model.modules():
             if isinstance(module, nn.LayerNorm):
                 nn.init.ones_(module.weight)

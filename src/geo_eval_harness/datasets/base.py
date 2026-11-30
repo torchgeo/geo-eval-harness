@@ -37,7 +37,7 @@ class BenchDataset(ABC):
         split_sizes: Number of samples per split for the *default* partition,
             keyed by ``"train"``, ``"val"``, ``"test"``.
         multilabel: Whether labels are multi-hot (e.g. BigEarthNet).
-        supports_partitions: Whether the dataset honours a non-default
+        supports_partitions: Whether the dataset honors a non-default
             ``partition`` argument (V1 GeoBench datasets do; V2 does not).
     """
 

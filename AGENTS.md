@@ -98,6 +98,8 @@ Prioritize readability, clear ownership, and long-term maintainability. Evaluate
 
 Do not manually wrap any writing to a maximum line length unless Ruff requires it. This applies to prose, comments, docstrings, and issue or PR descriptions. Keep each paragraph or list item on one source line, and let the editor or renderer wrap it for display. Preserve structural line breaks in Markdown and code.
 
+Use American English spelling (e.g. `meter`, `center`, `normalize`, `color`) in prose, comments, docstrings, and identifiers, except when matching an upstream dataset or library name.
+
 ## Environment Setup
 
 Two supported workflows — pick **one** (they manage *separate* environments):

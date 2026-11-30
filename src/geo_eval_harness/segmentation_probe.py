@@ -52,7 +52,7 @@ _HIDDEN_DIM_HEADS: dict[str, type[nn.Module]] = {
 class NonFiniteFeaturesError(FloatingPointError):
     """Backbone features contain ``inf`` or ``NaN``, for example after a float16 overflow.
 
-    Raised before the head runs, so the head's normalisation statistics stay untouched.
+    Raised before the head runs, so the head's normalization statistics stay untouched.
     """
 
 
@@ -215,7 +215,7 @@ class SegmentationProbe(nn.Module):
             :class:`~geo_eval_harness.models.ViTNeck` before an ``fpn``, ``upernet``, or ``unet``
             head; it needs exactly four layers at one resolution. ``"vit_fine"`` takes the finest
             level from the last layer at its own resolution, so only the first three must share one.
-        neck_norm: Per-level input normalisation of the ViT neck, ``"layernorm"`` (default) or
+        neck_norm: Per-level input normalization of the ViT neck, ``"layernorm"`` (default) or
             ``"none"``.
         head_dropout: Channel dropout (``nn.Dropout2d``, as mmsegmentation's UPerHead) before the
             UPerNet classifier; ``0`` (default) adds none.

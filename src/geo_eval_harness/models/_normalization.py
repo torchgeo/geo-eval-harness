@@ -1,4 +1,4 @@
-"""Selectable input-normalisation strategies for benchmark models.
+"""Selectable input-normalization strategies for benchmark models.
 
 Input scales include raw S2 DN (m-eurosat), reflectance (m-so2sat), and uint8 (m-pv4ger).
 Normalization is therefore a configurable benchmark parameter.
@@ -62,7 +62,7 @@ def build_normalizer(
     pretrain_mean: list[float] | None = None,
     pretrain_std: list[float] | None = None,
 ) -> Callable[[torch.Tensor], torch.Tensor]:
-    """Build a callable that normalises ``(B, C, H, W)`` tensors per the chosen strategy."""
+    """Build a callable that normalizes ``(B, C, H, W)`` tensors per the chosen strategy."""
     strategy = NormalizationStrategy(strategy)
 
     if strategy is NormalizationStrategy.IDENTITY:
@@ -118,7 +118,7 @@ def build_model_native_normalizer(
     """Convert sensor units before applying pretrained channel statistics."""
     if expected_input_unit is None:
         raise UnsupportedNormalizationError(
-            "model_native normalisation requires expected_input_unit"
+            "model_native normalization requires expected_input_unit"
         )
     src = detect_input_unit(bands)
     if expected_input_unit == InputUnit.S2_DN:
@@ -135,10 +135,10 @@ def build_model_native_normalizer(
         # Wrappers may replace this normalizer before use.
         def _undefined(_x: torch.Tensor) -> torch.Tensor:
             raise UnsupportedNormalizationError(
-                "model_native normalisation is undefined for this model: it declares "
+                "model_native normalization is undefined for this model: it declares "
                 f"expected_input_unit={expected_input_unit.value!r} but no pretrain_mean/"
-                "pretrain_std, and it does not supply its own normaliser.  Converting "
-                "units without standardising leaves raw sensor values.  Set "
+                "pretrain_std, and it does not supply its own normalizer.  Converting "
+                "units without standardizing leaves raw sensor values.  Set "
                 "pretrain_mean/pretrain_std on the wrapper, or evaluate it with "
                 "--normalization dataset."
             )

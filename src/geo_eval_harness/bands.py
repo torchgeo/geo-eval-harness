@@ -28,7 +28,7 @@ class BandSpec:
         std: Train-split standard deviation.
         min: Train-split minimum pixel value.
         max: Train-split maximum pixel value.
-        wavelength_um: Approximate centre wavelength in micrometres.
+        wavelength_um: Approximate center wavelength in micrometers.
             ``None`` for non-optical bands (SAR, DEM, elevation).
         unit: Physical unit where a model's pretrained normalizer depends on
             it; for SAR ``"linear_power"`` or ``"db"``. ``None`` if undeclared.

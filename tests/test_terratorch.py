@@ -382,7 +382,7 @@ def test_terramind_s1_skips_non_sar_bands(mock_registry: dict[str, Any]) -> None
     assert torch.equal(payload, x[:, [0, 1]])
 
 
-def test_terramind_s1_single_polarisation_uses_band_selection(
+def test_terramind_s1_single_polarization_uses_band_selection(
     mock_registry: dict[str, Any],
 ) -> None:
     TerraTorchTerraMindBench(bands=_sar(["vv"], "db"), normalization="identity", modality="S1GRD")

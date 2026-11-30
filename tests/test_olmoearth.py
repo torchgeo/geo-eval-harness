@@ -339,7 +339,7 @@ def test_landsat_dataset_scaling_is_unclipped_and_precedes_imputation(
     images = torch.tensor([0.0, 40.0, 80.0, 120.0, 160.0, 200.0]).view(1, 6, 1, 1)
     group = model._sensor_groups[0]
     actual = model.normalize_sensor_group(images, group)
-    # B8 and B1 copy B3 and B2, B9 copies B6; the thermal bands have no neighbour.
+    # B8 and B1 copy B3 and B2, B9 copies B6; the thermal bands have no neighbor.
     expected = np.array([0, -0.5, -0.5, 0, 0.5, 1, 1.5, 2, 1.5, 0, 0])
     np.testing.assert_allclose(actual, expected.reshape(1, 1, 1, 1, 11))
 

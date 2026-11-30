@@ -39,7 +39,7 @@ Glossary
        Enable these estimators with ``intrinsic_dim.enabled: true``. See :mod:`geo_eval_harness.intrinsic_dim`.
 
    KNN-5
-       5-nearest-neighbour classifier evaluated on backbone-extracted
+       5-nearest-neighbor classifier evaluated on backbone-extracted
        features. Reported as ``method="knn5"`` in the results CSV.
 
    linear probe

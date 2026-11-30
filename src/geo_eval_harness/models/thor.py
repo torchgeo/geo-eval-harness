@@ -49,7 +49,7 @@ S2_CHANNELS: dict[str, str] = {
     "coastal": "S2:CoastAerosal",
     "watervapor": "S2:WaterVapor",
 }
-#: Sentinel-1 IW polarisations; THOR pretrained on GRD sigma0 in dB.
+#: Sentinel-1 IW polarizations; THOR pretrained on GRD sigma0 in dB.
 S1_CHANNELS: dict[str, str] = {
     "vv": "S1:IW-VV",
     "vh": "S1:IW-VH",

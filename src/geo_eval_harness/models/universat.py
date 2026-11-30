@@ -85,7 +85,7 @@ _MODALITY_SUBPATCH: dict[str, int] = {
     "hls": 1,
     "alos": 1,
 }
-# Modalities whose channels are named by polarisation codes rather than wavelengths.
+# Modalities whose channels are named by polarization codes rather than wavelengths.
 _SAR_MODALITIES = frozenset({"s1", "alos"})
 
 # UniverSat's patch encoder (UPE) expands every input pixel x band into a
@@ -105,7 +105,7 @@ UPE_PIXEL_CAP = 2**18
 # fine-tuning. Training chunks are also capped at this many pixels per chunk.
 UPE_GRAD_PIXEL_BUDGET = 2**17
 
-# SAR bands are polarisation codes (not wavelengths) in UniverSat's SAR modalities; the patch
+# SAR bands are polarization codes (not wavelengths) in UniverSat's SAR modalities; the patch
 # encoder holds one learned embedding per code, shared across modalities.
 _SAR_CODES = ("VV", "VH", "Ratio_VV_VH", "HH", "HV", "Ratio_HH_HV")
 
@@ -260,7 +260,7 @@ def _build_sensor_groups(
 
     Returns one dict per sensor (first-seen order) with keys ``modality``,
     ``indices`` (channel positions in ``bands``), ``wavelengths`` (floats, or
-    SAR polarisation codes), ``input_res``, and ``subpatch``. ``modality`` and
+    SAR polarization codes), ``input_res``, and ``subpatch``. ``modality`` and
     ``wavelengths`` overrides need a single-sensor input. ``input_res`` applies to every
     sensor: all channels share the resized pixel grid, so they share one GSD.
     """
@@ -356,7 +356,7 @@ class UniverSatBenchModel(BenchModel):
         bands: Ordered ``BandSpec`` list describing the input channels.
         modality: Force the UniverSat modality (single-sensor inputs only);
             ``None`` (default) maps from ``BandSpec.sensor``.
-        patch_size: Patch size in metres passed to ``encode`` (default 10, i.e.
+        patch_size: Patch size in meters passed to ``encode`` (default 10, i.e.
             one token per Sentinel-2 pixel -- matches UniverSat's own
             ``scale_base=1`` GeoBench recipe for its one 10 m-GSD S2 dataset,
             m-brick-kiln; UniverSat's other GeoBench
@@ -365,15 +365,15 @@ class UniverSatBenchModel(BenchModel):
         output_grid: Side ``G`` of the ``GxG`` token grid. ``None`` (default)
             lets UniverSat infer the natural patch grid; tokens are mean-pooled.
         patch_px: Patch size in input pixels. When set it replaces ``patch_size``
-            with ``patch_px`` times the first sensor's ``input_res`` (metres), so
+            with ``patch_px`` times the first sensor's ``input_res`` (meters), so
             a ``H x W`` input gives an ``H/patch_px`` latent grid regardless of
             sensor, and ``output_grid`` defaults to that grid. The segmentation preset sets it per
-            dataset to UniverSat's own recipes (patch size in metres per sensor).
+            dataset to UniverSat's own recipes (patch size in meters per sensor).
         input_res: Physical resolution (m/px) of the pixels the model sees, for every sensor
             (all channels share the resized pixel grid); ``None`` uses the registry value per
             modality.
         wavelengths: Override the per-channel spectral identity, single-sensor only: one
-            centre wavelength (µm) or SAR polarisation code (``VV``, ``VH``, ``HH``, ``HV``,
+            center wavelength (µm) or SAR polarization code (``VV``, ``VH``, ``HH``, ``HV``,
             ``Ratio_VV_VH``, ``Ratio_HH_HV``) per input channel. ``None`` derives them from
             the band specs (wavelengths, or codes from SAR band names).
         subpatch: Sub-patch factor (pixels per sub-patch side) for every sensor, or a

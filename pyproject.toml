@@ -41,7 +41,7 @@ dependencies = [
   "einops>=0.8",
   "filelock>=3.12",
   "geobenchv2>=0.9",
-  # Open Cities: label GeoJSONs, window reads, and mask rasterisation.
+  # Open Cities: label GeoJSONs, window reads, and mask rasterization.
   "geopandas>=0.14",
   "h5py>=3.8",
   "huggingface-hub>=0.20",

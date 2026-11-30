@@ -35,7 +35,7 @@ class Forestnet(_V2Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # Landsat 8 OLI band centres, as in landsatbench.
+        # Landsat 8 OLI band centers, as in landsatbench.
         BandSpec("landsat", "blue", "B02", mean=72.3759, std=16.2839, min=0, max=255, wavelength_um=0.482),
         BandSpec("landsat", "green", "B03", mean=83.1816, std=15.3587, min=0, max=255, wavelength_um=0.562),
         BandSpec("landsat", "red", "B04", mean=77.0861, std=16.6665, min=0, max=255, wavelength_um=0.655),

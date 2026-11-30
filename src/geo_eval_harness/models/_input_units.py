@@ -28,9 +28,9 @@ class InputUnit(StrEnum):
 
     S2_DN = "s2_dn"  # raw Sentinel-2 sensor counts, 0..~10000+
     LANDSAT_C2_L2_DN = "landsat_c2_l2_dn"  # USGS Landsat C2 L2 SR counts (DN * 2.75e-5 - 0.2)
-    REFLECTANCE_0_1 = "reflectance_0_1"  # already-normalised, ~0..1 (2.8 max in m-so2sat)
+    REFLECTANCE_0_1 = "reflectance_0_1"  # already-normalized, ~0..1 (2.8 max in m-so2sat)
     UINT8 = "uint8"  # 0..255 NAIP / Landsat L1
-    S2_TCI = "s2_tci"  # 0..255 Sentinel-2 L1C true-colour image; never detected from data
+    S2_TCI = "s2_tci"  # 0..255 Sentinel-2 L1C true-color image; never detected from data
 
 
 def detect_input_unit(bands: list[BandSpec]) -> InputUnit:

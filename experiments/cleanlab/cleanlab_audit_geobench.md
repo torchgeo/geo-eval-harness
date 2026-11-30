@@ -14,7 +14,7 @@ For each of 11 classification datasets, we picked the top-1 linear-probe result 
 2. Fit a logistic regression on `train+val` at the recorded best `C`.
 3. Predicted softmax probabilities on train and test.
 4. Ran cleanlab's `find_label_issues` (single-label) or `find_multilabel_issues_per_class` (multi-label) on the predicted probs.
-5. Computed per-class statistics: accuracy / AP, flag rate, top-confused class, Jaccard with neighbouring classes (multi-label only).
+5. Computed per-class statistics: accuracy / AP, flag rate, top-confused class, Jaccard with neighboring classes (multi-label only).
 
 Outputs are saved as:
 
@@ -107,7 +107,7 @@ m-forestnet (V1) and forestnet (V2) show *similar* test-set noise (30% vs 32%), 
 | 11 | 30 | 0.300 | class 4 | 33.3% |
 | 10 | 43 | 0.372 | class 4 | 25.6% |
 
-Five out of twelve classes have accuracy below 40% with confusion to a single neighbouring class > 25%. Either:
+Five out of twelve classes have accuracy below 40% with confusion to a single neighboring class > 25%. Either:
 - the labels are genuinely noisy in those classes (annotator disagreement on similar deforestation-driver categories), or
 - the visual signal isn't in the imagery at all (some categories may need temporal / contextual cues not available in a single tile).
 
@@ -136,7 +136,7 @@ Big classes (n_pos ≥ 700) all have AP ≥ 0.69 and flag-among-positive ≤ 18%
 | 8 ↔ 13 | 0.28 | 1215, 1355 | 0.84, 0.76 | 11%, 17% |
 | 4 ↔ 2 | 0.25 | 901, 1658 | 0.83, 0.93 | 13%, 8% |
 
-Classes 9 and 10 share more than half their positive samples (Jaccard 0.51). This is the "near-duplicate label" hypothesis: in BigEarthNet V2's relabelling, two CORINE land-cover classes are essentially co-occurring nearly always. The model still discriminates them well per-class (AP 0.93 and 0.89), so model rankings on benv2 are probably fine — but the aggregate mAP under-credits models that "merge" 9 and 10, and over-credits models that learn the rare exclusive cases.
+Classes 9 and 10 share more than half their positive samples (Jaccard 0.51). This is the "near-duplicate label" hypothesis: in BigEarthNet V2's relabeling, two CORINE land-cover classes are essentially co-occurring nearly always. The model still discriminates them well per-class (AP 0.93 and 0.89), so model rankings on benv2 are probably fine — but the aggregate mAP under-credits models that "merge" 9 and 10, and over-credits models that learn the rare exclusive cases.
 
 ### m-bigearthnet (43 classes) — long-tailed
 

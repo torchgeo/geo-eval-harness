@@ -3,7 +3,7 @@ target: geo_eval_harness.models.AnySatBenchModel
 # AnySat's projectors have a fixed GSD, so every dataset sets input_gsd, the GSD of the pixels the
 # model receives (native GSD x native tile size / 224 at the default image_size). The wrapper
 # resamples each tile to the projector GSD at its true ground extent. Patch sizes follow the
-# authors' metres-per-sensor recipe (https://github.com/gastruc/AnySat/tree/5f6f475/configs/dataset):
+# authors' meters-per-sensor recipe (https://github.com/gastruc/AnySat/tree/5f6f475/configs/dataset):
 # 10 m for small tiles, 40-80 m for larger S2/S1 tiles, 240 m (8 px) for Landsat.
 # impute_missing fills projector bands absent from the input (e.g. RGB runs on S2 datasets, or
 # S2 subsets without B5/B6) with the dataset mean; the filled bands are logged.

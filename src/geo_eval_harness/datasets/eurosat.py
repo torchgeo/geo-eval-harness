@@ -17,7 +17,7 @@ class EuroSAT(BenchDataset):
     13 Sentinel-2 spectral bands. Identical task and class set as
     :class:`~geo_eval_harness.datasets.MEurosat` (GeoBench V1) but loads
     data through :class:`torchgeo.datasets.EuroSAT`, so file layout and
-    download behaviour are managed by torchgeo.
+    download behavior are managed by torchgeo.
     """
 
     _tg_class: ClassVar[type[TGEuroSAT]] = TGEuroSAT

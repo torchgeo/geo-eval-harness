@@ -26,7 +26,7 @@ from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.hub import fetch_pinned_file
 
-from ._band_mapping import S2_L2A_BANDS, SAR_ORBIT_SENSORS, canonical_band_name, sar_polarisation
+from ._band_mapping import S2_L2A_BANDS, SAR_ORBIT_SENSORS, canonical_band_name, sar_polarization
 from ._input_units import InputUnit, detect_input_unit
 from ._normalization import NormalizationStrategy
 from ._pooling import pool_tokens
@@ -195,7 +195,7 @@ def resolve_projection_plan(bands: list[BandSpec]) -> _BandPlan:
     projections: list[int] = []
     names: list[str] = []
     for i, band in enumerate(bands):
-        name = sar_polarisation(band) if family == "sar" else canonical_band_name(band.name)
+        name = sar_polarization(band) if family == "sar" else canonical_band_name(band.name)
         if family == "s2" and name in _S2_DROPPED:
             logger.info("SMARTIES drops Sentinel-2 cirrus band %r, as upstream does.", band.name)
             continue
@@ -373,7 +373,7 @@ class SmartiesBench(BenchModel):
         img_size: Build the fixed sin-cos position grid for this input size (a multiple of 16)
             instead of 224. The released position embedding is that same analytic table at 224,
             so it is recomputed, not interpolated; all learned weights load unchanged. The model
-            then accepts only ``img_size`` inputs. ``None`` keeps the 224 behaviour.
+            then accepts only ``img_size`` inputs. ``None`` keeps the 224 behavior.
         normalization: Input-normalization strategy; ``model_native`` selects the ``model``
             normalization described above.
         **kwargs: Forwarded to :class:`BenchModel`.
