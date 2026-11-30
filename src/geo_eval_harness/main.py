@@ -331,9 +331,7 @@ def fit_and_score_logistic(
     c: float,
     cfg: RunConfig,
 ) -> tuple[LogisticRegression, float, float, float, dict[str, float]]:
-    """Fit the final probe with ``c`` and score the test split.
-
-    The label shape selects single-label or multilabel scoring.
+    """Fit a probe with ``c`` and score the test split; 2-D labels select multilabel scoring.
 
     Returns:
         The fitted probe, the primary metric with its bootstrap bounds, and raw calibration.
@@ -843,15 +841,15 @@ def _epoch_metrics_writer(
     return EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
 
 
-def _held_out_score(
+def _held_out_accuracy(
     train: FeatureSplit[np.ndarray],
     folds: Sequence[tuple[np.ndarray, np.ndarray]],
     c: float,
     cfg: RunConfig,
-) -> tuple[float, float] | None:
-    """Return pooled held-out accuracy and negative log-loss, or ``None`` if a fold diverges."""
+) -> float | None:
+    """Return pooled held-out accuracy over ``folds``, or ``None`` if a fold diverges."""
     x, y = train.features, train.labels
-    correct, log_loss = 0, 0.0
+    correct = 0
     for fit_idx, held_idx in folds:
         model = LogisticRegression(
             C=c,
@@ -864,12 +862,9 @@ def _held_out_score(
         scores = model.predict_proba(torch.from_numpy(x[held_idx]))
         if not np.all(np.isfinite(scores)):
             return None
-        classes, y_held = model.classes_, y[held_idx]
-        assert classes is not None
-        p_true = scores[np.arange(len(held_idx)), np.searchsorted(classes, y_held)]
-        correct += int(np.sum(classes[scores.argmax(axis=1)] == y_held))
-        log_loss -= float(np.sum(np.log(np.clip(p_true, 1e-12, None))))
-    return correct / len(y), -log_loss / len(y)
+        assert model.classes_ is not None
+        correct += int(np.sum(model.classes_[scores.argmax(axis=1)] == y[held_idx]))
+    return correct / len(y)
 
 
 def select_few_shot_c(
@@ -882,21 +877,22 @@ def select_few_shot_c(
 ) -> float:
     """Choose C by stratified ``min(shots, 5)``-fold cross-validation inside one episode.
 
-    Every fold keeps at least one example of every class on each side. A candidate is scored on
-    the pooled held-out examples by accuracy, with ties broken by the lower held-out log-loss,
-    since accuracy over a few held-out examples ties often. If every candidate produces non-finite
-    held-out scores, it raises ``LinearProbeDivergedError``.
+    The highest pooled held-out accuracy wins. Ties, which are common with few held-out examples,
+    go to the smallest C.
+
+    Raises:
+        LinearProbeDivergedError: If every candidate produces non-finite held-out scores.
     """
     from sklearn.model_selection import StratifiedKFold
 
     splitter = StratifiedKFold(n_splits=min(shots, 5), shuffle=True, random_state=episode_seed)
     folds = list(splitter.split(train.features, train.labels))
     best_c: float | None = None
-    best_score = (-np.inf, -np.inf)
-    for c in c_values:
-        score = _held_out_score(train, folds, c, cfg)
-        if score is not None and score > best_score:
-            best_score, best_c = score, c
+    best_accuracy = -1.0
+    for c in sorted(c_values):
+        accuracy = _held_out_accuracy(train, folds, c, cfg)
+        if accuracy is not None and accuracy > best_accuracy:
+            best_accuracy, best_c = accuracy, c
     if best_c is None:
         raise LinearProbeDivergedError(
             f"Every candidate C in {list(c_values)} produced non-finite held-out scores."
@@ -923,11 +919,9 @@ def evaluate_few_shot_episode(
 ) -> tuple[float, float, float, float, dict[str, float]]:
     """Fit a linear probe on one episode's training split and score the test split.
 
-    The validation split is never used. With ``feature_standardize`` the episode's own training
-    mean and variance standardize it; features are then divided by their root mean squared distance
-    from the training mean, so C means the same regularization for every model. C comes from
-    :func:`select_few_shot_c`, or is ``few_shot.c`` for one shot, which leaves no example to hold
-    out.
+    Features are standardized with the episode's own statistics when ``feature_standardize`` is set,
+    then divided by the episode scale so C has the same meaning for every model. C comes from
+    :func:`select_few_shot_c`, or is ``few_shot.c`` for one shot.
 
     Returns:
         Accuracy and bootstrap bounds, the C used, and raw calibration.
@@ -959,11 +953,9 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
     *,
     strict: bool = False,
 ) -> Iterator[dict]:
-    """Yield one linear-probe row per planned few-shot episode.
+    """Yield one row per planned few-shot episode from unstandardized ``splits``.
 
-    ``splits`` holds unstandardized features. Each episode draws ``shots`` training examples of
-    every class and is evaluated by :func:`evaluate_few_shot_episode`. A shot count above the size
-    of the smallest training class is skipped with one warning and stays pending for ``--resume``.
+    A shot count above the smallest training class size is skipped with a warning.
     """
     if not plan.few_shot_episodes:
         return
@@ -1001,7 +993,6 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 exc,
             )
             continue
-        # Episodes use no validation examples.
         episode_meta: ResultMetadata = {**common_meta, "n_train": len(indices), "n_val": 0}
         yield FewShotResult(
             **episode_meta,
@@ -1118,7 +1109,6 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
         "config_hash": plan.few_shot_hash,
         "merge_val": False,
     }
-    # Episodes standardize with their own statistics, so they take the raw features.
     for row in evaluate_few_shot(
         raw_splits, c_values_list, cfg, plan, few_shot_meta, strict=strict
     ):
@@ -1283,8 +1273,7 @@ def run_dataset(
         interpolation=cfg.input.interpolation,
         bands=cfg.input.bands,
         time_steps=cfg.input.time_steps,
-        # Only segmentation trains on loader minibatches. Classification embeds the training
-        # split once, and few-shot episodes index it, so every model sees it in one order.
+        # A fixed training order makes few-shot episodes identical across models.
         shuffle_train=ds_cls.task == "segmentation",
     )
 
@@ -1306,10 +1295,7 @@ def run_dataset(
 
 
 def load_completed_outputs(cfg: RunConfig, output_paths: Mapping[OutputKind, str]) -> ResumeState:
-    """Read each distinct output once, merging side files only into metric resume keys.
-
-    Few-shot episodes are keyed from the few-shot file by :data:`FEW_SHOT_KEY_COLS`.
-    """
+    """Read each distinct output once, merging side files only into metric resume keys."""
     completed = ResumeState(set(), {})
     if cfg.output.resume:
         for path in set(output_paths.values()):

@@ -7,7 +7,12 @@ import pytest
 
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.few_shot import few_shot_indices
-from geo_eval_harness.main import ResultMetadata, evaluate_few_shot, select_few_shot_c
+from geo_eval_harness.main import (
+    ResultMetadata,
+    evaluate_few_shot,
+    evaluate_few_shot_episode,
+    select_few_shot_c,
+)
 from geo_eval_harness.resume import DatasetRunPlan
 from geo_eval_harness.utils import FeatureSplit, FeatureSplits
 
@@ -44,20 +49,39 @@ def test_episode_rejects_invalid_requests(
         few_shot_indices(labels, shots, episode_seed=0, num_classes=num_classes)
 
 
-def test_cross_validation_breaks_accuracy_ties_by_held_out_log_loss() -> None:
-    labels = np.repeat([0, 1], 4)
-    noise = np.random.default_rng(0).standard_normal((8, 2))
-    features = (0.1 * noise + 4 * labels[:, None]).astype(np.float32)
-    cfg = RunConfig.model_validate(
-        {"model": {"name": "rcf"}, "datasets": ["m-eurosat"], "runtime": {"device": "cpu"}}
-    )
+CPU_CFG = RunConfig.model_validate(
+    {"model": {"name": "rcf"}, "datasets": ["m-eurosat"], "runtime": {"device": "cpu"}}
+)
 
-    c = select_few_shot_c(
-        FeatureSplit(features, labels), [1e-2, 1.0, 1e2], cfg, shots=4, episode_seed=0
-    )
 
-    # Every candidate separates the held-out examples; the largest C is the most confident.
-    assert c == 1e2
+def _separable(n_per_class: int, seed: int = 0) -> FeatureSplit[np.ndarray]:
+    labels = np.repeat([0, 1], n_per_class)
+    noise = np.random.default_rng(seed).standard_normal((2 * n_per_class, 2))
+    return FeatureSplit((0.1 * noise + 4 * labels[:, None]).astype(np.float32), labels)
+
+
+def test_cross_validation_accuracy_ties_go_to_the_smallest_c() -> None:
+    c = select_few_shot_c(_separable(4), [1e2, 1.0, 1e-2], CPU_CFG, shots=4, episode_seed=0)
+
+    assert c == 1e-2
+
+
+@pytest.mark.parametrize("shots", [1, 2])
+def test_episode_results_do_not_depend_on_the_feature_scale(shots: int) -> None:
+    train, test = _separable(shots), _separable(4, seed=1)
+
+    def run(scale: float) -> tuple[float, float, float]:
+        episode = FeatureSplits(
+            FeatureSplit(train.features * scale, train.labels),
+            FeatureSplit(test.features[:0], test.labels[:0]),
+            FeatureSplit(test.features * scale, test.labels),
+        )
+        metric, _, _, c, calibration = evaluate_few_shot_episode(
+            episode, [1e-2, 1.0, 1e2], CPU_CFG, shots=shots, episode_seed=0
+        )
+        return metric, c, calibration["ece"]
+
+    assert run(1e3) == pytest.approx(run(1.0))
 
 
 def test_runs_without_few_shot_episodes_never_read_the_labels() -> None:

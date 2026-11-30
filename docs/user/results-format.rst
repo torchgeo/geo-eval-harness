@@ -21,7 +21,7 @@ All evaluation runs append rows to CSV files under ``results/`` (or ``--output-d
      - Intrinsic-dimension and feature-spectrum estimates — one-time per model.
    * - ``results/few_shot/``
      - ``linear-fewshot`` (and ``-std``)
-     - Few-shot linear probe episodes, one row per episode, with the ``shots`` and ``episode_seed`` columns.
+     - Few-shot linear probe episodes, one row each.
    * - ``results/compute_cost.csv`` (and ``compute_cost.md``, ``compute_cost_coverage.csv``, ``compute_cost_provenance.json``)
      - Compute-cost schema
      - Per-sample GFLOPs, parameter counts, and timing from ``geo-eval-harness flops``, plus curated sweep notes, coverage, and provenance.
@@ -78,8 +78,7 @@ Method values
                               when ``classification.feature_standardize`` is enabled. -> ``results/models/``
 ``linear`` / ``linear-std``   L-BFGS logistic regression with C-sweep on the validation set; ``-std`` is appended
                               when ``classification.feature_standardize`` is enabled. -> ``results/models/``
-``linear-fewshot``            The linear probe trained on one few-shot episode (see ``classification.few_shot``);
-                              ``-std`` is appended as for ``linear``. -> ``results/few_shot/``
+``linear-fewshot``            Linear probe on one few-shot episode; ``-std`` as for ``linear``. -> ``results/few_shot/``
 ``intrinsic_dim``             Intrinsic-dimension estimates and centered feature-spectrum diagnostics on extracted embeddings.
                               Enable both with ``intrinsic_dim.enabled: true`` or set ``estimators: []`` for
                               spectrum-only output. -> ``results/intrinsic_dim/``
@@ -149,7 +148,7 @@ Column                 Description
 ``calibration_n_bins`` Number of histogram bins used for calibration metrics.
 ====================== ============================================================
 
-Few-shot rows in ``results/few_shot/`` add ``shots`` (examples per class) and ``episode_seed`` (the seed that drew the episode), which also join their resume key.
+Few-shot rows add ``shots`` (examples per class) and ``episode_seed``, both part of their resume key.
 
 Segmentation rows also include ``boundary_iou`` (mean Boundary IoU) and ``boundary_iou_width`` (the boundary tolerance in pixels, rounded from 2% of the image diagonal), plus ``best_val_epoch`` and ``best_val_miou``: the epoch restored for test evaluation and its validation mIoU (see :ref:`segmentation-model-selection`).
 

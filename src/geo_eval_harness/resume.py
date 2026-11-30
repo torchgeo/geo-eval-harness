@@ -33,8 +33,7 @@ KEY_COLS = (
     "config_hash",
 )
 
-#: A few-shot row is one episode: its shot count and the seed that drew its training set. They key
-#: rows of the few-shot side file only; files without them key them as empty.
+#: Extra key columns of few-shot rows.
 EPISODE_COLS = ("shots", "episode_seed")
 FEW_SHOT_KEY_COLS = (*KEY_COLS, *EPISODE_COLS)
 
@@ -112,12 +111,10 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
 
 
 def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
-    """Fingerprint few-shot rows, which skip KNN, the validation split, and temperature scaling.
+    """Fingerprint few-shot rows like :func:`resume_config_hash`, minus settings they never use.
 
-    Hashes the run as :func:`resume_config_hash` does, with the KNN settings (``knn_k``,
-    ``calibration.n_bins_knn``) at their defaults and ``linear.refit_train_val`` and
-    ``calibration.temp_scale`` off, as every episode runs, so those settings never rerun episodes.
-    ``few_shot.c`` counts only when it is not the default.
+    ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and
+    ``calibration.temp_scale`` are fixed; ``few_shot.c`` counts only when it is not the default.
     """
     classification = config.classification
     defaults = ClassificationConfig()
@@ -263,7 +260,6 @@ class ResumeState:
 
     completed_runs: set[tuple[str, ...]]
     completed_metrics: dict[str, set[tuple[str, ...]]]
-    #: Keys of completed few-shot episodes, over :data:`FEW_SHOT_KEY_COLS`.
     completed_few_shot: set[tuple[str, ...]] = field(default_factory=set)
 
 
@@ -291,11 +287,7 @@ def plan_dataset_run(
     *,
     few_shot_hash: str | None = None,
 ) -> DatasetRunPlan:
-    """Plan which work remains for a dataset before loading data or a model.
-
-    ``few_shot_hash`` is the ``config_hash`` of few-shot rows (:func:`few_shot_config_hash`); it
-    defaults to the run's ``config_hash``.
-    """
+    """Plan which work remains for a dataset before loading data or a model."""
     ds_name = common_meta["dataset"]
     model_key = (*(_canonical_key_cell(common_meta[key]) for key in KEY_COLS[2:]),)
     completed_runs, completed_metrics = completed.completed_runs, completed.completed_metrics

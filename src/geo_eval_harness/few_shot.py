@@ -6,10 +6,9 @@ import numpy as np
 def few_shot_indices(
     labels: np.ndarray, shots: int, episode_seed: int, num_classes: int
 ) -> np.ndarray:
-    """Return the sorted indices of exactly ``shots`` training examples of every class.
+    """Return the sorted indices of ``shots`` training examples of every class.
 
-    Each class's examples are shuffled by ``episode_seed`` alone, and the first ``shots`` are
-    kept, so for one episode seed a smaller shot count selects a subset of a larger one.
+    For one ``episode_seed``, a smaller shot count selects a subset of a larger one.
 
     Args:
         labels: Single-label training labels in ``[0, num_classes)``, shape ``(n_samples,)``.
@@ -21,9 +20,8 @@ def few_shot_indices(
         Indices into ``labels``, ``shots`` per class.
 
     Raises:
-        ValueError: If ``labels`` is not a one-dimensional integer array or has a label outside
-            ``[0, num_classes)``, if ``shots`` is not positive, or if a class (including one
-            absent from ``labels``) has fewer than ``shots`` examples.
+        ValueError: If ``labels`` is not 1-D integers in ``[0, num_classes)``, ``shots`` is not
+            positive, or a class has fewer than ``shots`` examples.
     """
     if labels.ndim != 1:
         raise ValueError(f"few-shot episodes need single-label labels; got shape {labels.shape}")

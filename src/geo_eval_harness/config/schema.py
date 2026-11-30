@@ -231,8 +231,7 @@ class FewShotConfig(StrictModel):
         default_factory=lambda: [1, 5, 10, 20], min_length=1
     )
     episodes: StrictInt = Field(default=5, gt=0)
-    #: Regularization strength of one-shot episodes, which have no example to hold out for choosing
-    #: C. It applies to features divided by the episode scale, so one value suits every model.
+    #: C for one-shot episodes, which have no example to hold out.
     c: StrictFloat = Field(default=1.0, gt=0)
 
     @field_validator("shots")
