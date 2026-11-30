@@ -22,9 +22,12 @@ from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
 from ._band_mapping import (
-    S2_WAVELENGTHS_UM,
+    S2_L2A_BANDS,
+    SAR_SENSORS,
     BandMappingPolicy,
+    band_wavelength_um,
     canonical_band_name,
+    is_ordered_rgb,
     map_to_model_bands,
     resolve_src_indices,
 )
@@ -56,7 +59,6 @@ _SCALEMAE_PATCH_SIZE = 16
 #: Source: github.com/zhu-xlab/DOFA, ``pretraining/datasets/waves.json``.
 #: This value marks a radar channel; it is not a physical optical wavelength.
 _DOFA_SAR_WAVELENGTH_UM = 3.75
-_SAR_SENSORS = frozenset({"s1", "sar"})
 
 _DEO_RGB_BANDS = ["red", "green", "blue"]
 _DEO_S2_BANDS = [
@@ -102,20 +104,7 @@ _DEO_S2_STD = (
     1087.6020813,
 )
 
-_CROMA_S2_12 = [
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-]
+_CROMA_S2_12 = list(S2_L2A_BANDS)
 
 # Negative SAR polarization codes ignore orbit direction, which BandSpec does not provide.
 # github.com/Panopticon-FM/panopticon/blob/main/dinov2/configs/data/satellites/sentinel1.yaml.
@@ -451,7 +440,7 @@ class TorchGeoResNetBench(_TorchGeoBackboneBench):
         if (
             self._seco_weights
             and self.normalization is NormalizationStrategy.MODEL_NATIVE
-            and [canonical_band_name(band.name) for band in bands] != ["red", "green", "blue"]
+            and not is_ordered_rgb(bands)
         ):
             raise UnsupportedNormalizationError(
                 "SeCo model normalization requires exactly three ordered RGB bands; "
@@ -666,11 +655,10 @@ def _resolve_dofa_wavelengths(
         return [float(w) for w in wavelengths]
 
     def _resolved(b: BandSpec) -> float | None:
-        if b.wavelength_um is not None:
-            return float(b.wavelength_um)
-        if b.sensor in _SAR_SENSORS:
+        if b.wavelength_um is None and b.sensor in SAR_SENSORS:
             return _DOFA_SAR_WAVELENGTH_UM
-        return S2_WAVELENGTHS_UM.get(canonical_band_name(b.name))
+        wavelength = band_wavelength_um(b)
+        return None if wavelength is None else float(wavelength)
 
     resolved = [_resolved(b) for b in bands]
     missing = [b.name for b, w in zip(bands, resolved, strict=True) if w is None]
@@ -1010,7 +998,7 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
             raise ValueError(f"CROMA modality must be 'optical' or 'sar', got {modality!r}.")
         if modality == "sar":
             if _kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE and {
-                b.unit for b in bands if b.sensor in _SAR_SENSORS
+                b.unit for b in bands if b.sensor in SAR_SENSORS
             } != {"db"}:
                 raise UnsupportedNormalizationError(
                     "CROMA radar model normalization needs Sentinel-1 bands in dB; "
@@ -1072,12 +1060,10 @@ def _resolve_panopticon_chn_ids(bands: list[BandSpec]) -> list[float]:
     """
 
     def _resolved(b: BandSpec) -> float | None:
-        if b.sensor in _SAR_SENSORS:
+        if b.sensor in SAR_SENSORS:
             return _PANOPTICON_SAR_MU.get(canonical_band_name(b.name))
-        if b.wavelength_um is not None:
-            return float(b.wavelength_um) * 1000.0
-        wl = S2_WAVELENGTHS_UM.get(canonical_band_name(b.name))
-        return wl * 1000.0 if wl is not None else None
+        wavelength = band_wavelength_um(b)
+        return None if wavelength is None else float(wavelength) * 1000.0
 
     resolved = [_resolved(b) for b in bands]
     missing = [b.name for b, w in zip(bands, resolved, strict=True) if w is None]

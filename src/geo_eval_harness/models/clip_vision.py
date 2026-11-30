@@ -12,7 +12,7 @@ from torchvision.transforms import functional as TF
 from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import is_ordered_rgb
 from ._input_units import detect_input_unit, to_rgb_display_scale
 from ._normalization import NormalizationStrategy
 from ._pooling import VALID_MODES, pool_tokens
@@ -42,7 +42,7 @@ class CLIPVisionBench(BenchModel):
         normalize: bool = False,
         normalization: NormalizationStrategy | str = NormalizationStrategy.MODEL_NATIVE,
     ) -> None:
-        if [canonical_band_name(b.name) for b in bands] != ["red", "green", "blue"]:
+        if not is_ordered_rgb(bands):
             raise BandCompatibilityError("CLIP expects RGB channels in order. Use --bands rgb.")
         is_vit = is_model_in_modules(model_name, {"vision_transformer"})
         pools = ("proj", *VALID_MODES) if is_vit else ("proj", "mean")

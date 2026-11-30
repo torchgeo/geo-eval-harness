@@ -20,7 +20,7 @@ import torch.nn.functional as F
 
 from geo_eval_harness.datasets.base import BandSpec
 
-from ._band_mapping import S2_WAVELENGTHS_UM, canonical_band_name
+from ._band_mapping import band_wavelength_um
 from ._hub_helpers import (
     check_hub_namespace,
     group_by_sensor,
@@ -314,14 +314,7 @@ def _group_wavelengths(
         return list(override)
     if modality in _SAR_MODALITIES:
         return [_sar_code(b.name) for b in bands]
-    # Bands without wavelength_um fall back to the Sentinel-2 centre of their canonical
-    # name (red/green/blue/nir/...), as DOFA and Panopticon do.
-    band_wavelengths = [
-        b.wavelength_um
-        if b.wavelength_um is not None
-        else S2_WAVELENGTHS_UM.get(canonical_band_name(b.name))
-        for b in bands
-    ]
+    band_wavelengths = [band_wavelength_um(b) for b in bands]
     missing = [b.name for b, w in zip(bands, band_wavelengths, strict=True) if w is None]
     if missing:
         raise ValueError(
