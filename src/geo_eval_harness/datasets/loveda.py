@@ -7,7 +7,7 @@ import hashlib
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 import torch
 from torch.utils.data import Dataset
@@ -102,6 +102,7 @@ class LoveDA(BenchDataset):
             )
         return dataset
 
+    @override
     def get_dataset(
         self,
         split: str,

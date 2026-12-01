@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import override
 
 import numpy as np
 import rasterio
@@ -45,6 +46,7 @@ class UInt8TilePairs(Dataset[Sample]):
                 )
             return raster.read(1)
 
+    @override
     def __getitem__(self, index: int) -> Sample:
         image_path, mask_path = self.paths[index]
         image = self._read(image_path).astype(np.float32)

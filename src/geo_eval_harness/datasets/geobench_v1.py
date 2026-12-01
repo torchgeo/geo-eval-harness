@@ -7,7 +7,7 @@ Standard V1 downloads use JSON tar shards instead.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, Literal, Protocol, cast
+from typing import Any, ClassVar, Literal, Protocol, cast, override
 
 import h5py
 import numpy as np
@@ -82,6 +82,7 @@ class GeoBenchv1(Dataset[dict[str, Any]]):
             dtype=np.int64,
         )
 
+    @override
     def __getitem__(self, index: int) -> dict[str, Any]:
         sample_id = self.sample_ids[index]
         sample_path = self.dataset_dir / f"{sample_id}.hdf5"
@@ -104,9 +105,11 @@ class _V1Dataset(BenchDataset):
     supports_partitions = True
 
     @classmethod
+    @override
     def data_root(cls) -> Path:
         return V1_ROOT
 
+    @override
     def get_dataset(
         self,
         split: str,
@@ -151,6 +154,7 @@ class _V1Dataset(BenchDataset):
             transform=transform,
         )
 
+    @override
     def split_labels(self, dataset: Dataset[Any]) -> np.ndarray | None:
         """Return each sample's class index from its metadata, or ``None`` for multi-label sets."""
         if self.multilabel:

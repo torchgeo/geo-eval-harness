@@ -3,7 +3,7 @@
 import warnings
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 import numpy as np
 import rasterio
@@ -69,6 +69,7 @@ class OSCDTileDataset(Dataset[Sample]):
     def __len__(self) -> int:
         return len(self.tiles)
 
+    @override
     def __getitem__(self, index: int) -> Sample:
         city, top, left, overlap_rows, overlap_cols = self.tiles[index]
         size = OSCDPost.tile_size
@@ -185,6 +186,7 @@ class OSCDPost(BenchDataset):
             )
         return tiles
 
+    @override
     def get_dataset(
         self,
         split: str,

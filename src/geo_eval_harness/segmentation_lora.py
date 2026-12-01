@@ -6,6 +6,7 @@ import math
 import re
 from collections.abc import Generator
 from contextlib import contextmanager
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -39,6 +40,7 @@ class _LoRAWeightDelta(nn.Module):
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
         self.scaling = alpha / rank
 
+    @override
     def forward(self, weight: torch.Tensor) -> torch.Tensor:
         """Return the adapted weight."""
         return weight + (self.lora_B @ self.lora_A) * self.scaling

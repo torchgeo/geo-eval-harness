@@ -23,7 +23,7 @@ import logging
 import math
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Any, ClassVar, Literal, cast
+from typing import Any, ClassVar, Literal, cast, override
 
 import torch
 import torch.nn.functional as F
@@ -603,6 +603,7 @@ class AnySatBenchModel(BenchModel):
         band = self.bands[index]
         return channel.float() * band.std + band.mean
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, 768)`` and fill the segmentation taps."""
         if images.shape[-1] != images.shape[-2]:

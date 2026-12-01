@@ -31,7 +31,7 @@ checkpoint and are omitted, as in upstream's raw frozen-feature setting.
 import logging
 import re
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import NamedTuple, cast, override
 
 import timm
 import torch
@@ -303,6 +303,7 @@ class EoSFMBenchModel(BenchModel):
             spec = self.specialists[view.encoder]
             logger.debug("EoS-FM %s %s <- %s", spec.name, spec.bands, view.channels)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         stages = [
             self.encoders[str(view.encoder)](adapt_input(images, view.channels))

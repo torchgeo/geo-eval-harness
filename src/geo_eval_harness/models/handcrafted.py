@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from copy import deepcopy
+from typing import override
 
 import torch
 
@@ -112,6 +113,7 @@ class HandcraftedBench(BenchModel):
             raise ValueError("HandcraftedBench requires finite, real input values.")
 
     @torch.no_grad()
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Return float32 features on the input device, without image gradients.
 

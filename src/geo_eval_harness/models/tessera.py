@@ -2,7 +2,7 @@
 
 import logging
 from pathlib import Path
-from typing import Literal
+from typing import Literal, override
 
 import torch
 from torch import nn
@@ -185,6 +185,7 @@ class TesseraBenchModel(BenchModel):
         )
         self._reported_missing = False
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Map physical S2 bands and standardize exactly once."""
         if images.ndim != 4 or images.shape[1] != self.num_channels:
@@ -260,9 +261,11 @@ class TesseraBenchModel(BenchModel):
             level(features)
         return features
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         return self._dense_features(images).mean(dim=(-2, -1))
 
+    @override
     def forward_batch(
         self, images: torch.Tensor, *, doy: torch.Tensor | None = None
     ) -> torch.Tensor:

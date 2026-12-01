@@ -6,7 +6,7 @@ import logging
 import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, Self
+from typing import Any, ClassVar, Self, override
 
 import numpy as np
 import torch
@@ -205,6 +205,7 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
         self._permutation = [read_order.index(i) for i in band_indices]
         self._arrays: dict[str, np.ndarray] = {}
 
+    @override
     def __getstate__(self) -> dict[str, Any]:
         """Drop open memory maps so workers reopen them instead of copying the split."""
         return {**self.__dict__, "_arrays": {}}
@@ -221,6 +222,7 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
         """Return the number of loaded patches."""
         return len(self.rows)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         """Return ``image`` (float32, raw values) and ``mask`` (int64 HW, 255 = void)."""
         split, row = self.rows[index]
@@ -242,6 +244,7 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
         size = np.load(self.data_root() / f"{split}_mask.npy", mmap_mode="r").shape[0]
         return [(split, row) for row in range(size)]
 
+    @override
     def get_dataset(
         self,
         split: str,
@@ -282,6 +285,7 @@ class _PLANTEURLOIO(PLANTEUR):
 
     held_out: ClassVar[str]
 
+    @override
     def _split_rows(self, split: str) -> list[tuple[str, int]]:
         """Return the converted-array rows of this fold's *split*, in ``loio.json`` order."""
         root = self.data_root()

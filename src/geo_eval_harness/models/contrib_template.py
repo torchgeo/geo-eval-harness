@@ -7,6 +7,7 @@ contribution guide at ``docs/user/eval_own_model.rst`` (Stage 1) or
 """
 
 import logging
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -52,6 +53,7 @@ class NewModel(BenchModel):
             pretrained,
         )
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Return embeddings ``(B, K)`` from already-normalized inputs.
 

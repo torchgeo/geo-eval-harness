@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, cast, override
 
 import numpy as np
 import pandas as pd
@@ -60,6 +60,7 @@ class InfraBenchSplit(Dataset[dict[str, torch.Tensor]]):
     def __len__(self) -> int:
         return len(self.paths)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         image = torch.from_numpy(np.load(self.paths[index]).astype(np.float32))
         if image.shape[-2:] != (TILE_SIZE, TILE_SIZE):
@@ -105,6 +106,7 @@ class InfraBenchCLS(BenchDataset):
     ]
     # fmt: on
 
+    @override
     def get_dataset(
         self,
         split: str,
@@ -141,6 +143,7 @@ class InfraBenchCLS(BenchDataset):
         indices = self.band_indices(bands)
         return InfraBenchSplit(paths, labels, select_bands(indices, len(self.bands), transform))
 
+    @override
     def split_labels(self, dataset: Dataset[Any]) -> np.ndarray:
         """Return the asset-type label of every tile in the split."""
         return np.array(cast(InfraBenchSplit, dataset).labels, dtype=np.int64)

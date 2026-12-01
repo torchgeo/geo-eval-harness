@@ -13,7 +13,7 @@ Model code loads via ``torch.hub`` and weights from the HuggingFace Hub
 import functools
 import logging
 from collections.abc import Callable
-from typing import Any, ClassVar, Protocol, Self, cast
+from typing import Any, ClassVar, Protocol, Self, cast, override
 
 import torch
 import torch.nn.functional as F
@@ -496,6 +496,7 @@ class UniverSatBenchModel(BenchModel):
         )
         self._warned_remainder = False
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, 768)`` mean-pooled tile features."""
         x, wavelengths, input_res, subpatches = {}, {}, {}, {}

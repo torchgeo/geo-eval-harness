@@ -4,7 +4,7 @@ import argparse
 import math
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
-from typing import Literal, cast
+from typing import Literal, cast, override
 
 import torch
 from timm.layers import LayerNorm2d
@@ -155,12 +155,14 @@ class MMEarthBench(BenchModel):
         if pretrained:
             self.load_state_dict(_load_encoder_weights(checkpoint_path))
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Select the 12 Sentinel-2 bands in encoder order and normalize them."""
         if images.shape[1] != self.num_channels:
             raise ValueError(f"Expected {self.num_channels} channels, got {images.shape[1]}.")
         return self._normalizer(images[:, self.band_indices])
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         features = self.stages[0](self.stem(self.initial_conv(images)))
         for downsample, stage in zip(self.downsample_layers, self.stages[1:], strict=True):

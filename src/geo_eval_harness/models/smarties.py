@@ -14,7 +14,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Literal, cast
+from typing import Any, ClassVar, Literal, cast, override
 
 import numpy as np
 import torch
@@ -500,5 +500,6 @@ class SmartiesBench(BenchModel):
             x = block(x)
         return self.norm(x)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         return pool_tokens(self.forward_tokens(images), mode=self.pool)

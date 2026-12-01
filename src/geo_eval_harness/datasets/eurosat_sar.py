@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, cast, override
 
 import numpy as np
 import rasterio
@@ -32,6 +32,7 @@ class _EuroSATSARSplit(Dataset[Sample]):
     def __len__(self) -> int:
         return len(self.samples)
 
+    @override
     def __getitem__(self, index: int) -> Sample:
         path, label = self.samples[index]
         with rasterio.open(path) as src:
@@ -63,6 +64,7 @@ class EuroSATSAR(BenchDataset):
     ]
     # fmt: on
 
+    @override
     def get_dataset(
         self,
         split: str,
@@ -86,6 +88,7 @@ class EuroSATSAR(BenchDataset):
             samples.append((path, self.class_names.index(class_name)))
         return _EuroSATSARSplit(samples, band_indices, transform)
 
+    @override
     def split_labels(self, dataset: Dataset[Any]) -> np.ndarray:
         """Return the class index of every scene in the split file's order."""
         samples = cast(_EuroSATSARSplit, dataset).samples

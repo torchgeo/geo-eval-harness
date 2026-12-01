@@ -8,6 +8,7 @@ https://github.com/VisionXLab/CrossEarth-SAR at commit ``6932827`` without ``mms
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -119,6 +120,7 @@ class _SARMoEFFN(nn.Module):
         self.experts = nn.ModuleList([Mlp(dim, hidden_dim) for _ in range(num_experts)])
         self.router = nn.Linear(dim + _SAR_DESC_DIM, num_experts)
 
+    @override
     def forward(self, x: torch.Tensor, sar_feat: torch.Tensor) -> torch.Tensor:
         """Route each token with concatenated image-level SAR descriptors to its top-1 expert."""
         batch, tokens, dim = x.shape
@@ -147,6 +149,7 @@ class _SARMoEBlock(nn.Module):
         self.mlp = _SARMoEFFN(dim, dim * 4, num_experts=num_experts)
         self.ls2 = LayerScale(dim, init_values=1e-5)
 
+    @override
     def forward(self, x: torch.Tensor, sar_feat: torch.Tensor) -> torch.Tensor:
         """Apply attention and MoE residual sublayers."""
         x = x + self.ls1(self.attn(self.norm1(x)))
@@ -319,6 +322,7 @@ class CrossEarthSARBench(BenchModel):
             )
             self.backbone.load_state_dict(load_file(path, device="cpu"), strict=True)
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Select SAR channels, apply the configured normalization, and expand to 3 channels."""
         images = super().normalize_inputs(images)[:, self.band_indices]
@@ -334,6 +338,7 @@ class CrossEarthSARBench(BenchModel):
             tokens[:, 1:].permute(0, 2, 1).reshape(tokens.shape[0], -1, height, width).contiguous()
         )
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed normalized 3-channel SAR images ``(B, 3, H, W)`` into ``(B, K)`` vectors."""
         self._last_grid_hw = (images.shape[-2] // _PATCH_SIZE, images.shape[-1] // _PATCH_SIZE)

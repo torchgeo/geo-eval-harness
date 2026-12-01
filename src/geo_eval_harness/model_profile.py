@@ -10,6 +10,7 @@ import time
 from collections.abc import Generator
 from dataclasses import dataclass
 from statistics import median
+from typing import override
 
 import torch
 from torch import nn
@@ -74,6 +75,7 @@ class _DatedModel(nn.Module):
         self.model = model
         self.register_buffer("doy", doy.detach())
 
+    @override
     def forward(self, images: torch.Tensor) -> torch.Tensor:
         """Use the same metadata-aware dispatch as feature extraction."""
         return forward_model_batch(self.model, images, doy=self.doy[: images.shape[0]])

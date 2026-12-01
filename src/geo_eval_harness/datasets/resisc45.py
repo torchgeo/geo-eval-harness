@@ -1,7 +1,7 @@
 """NWPU-RESISC45 aerial scene classification via torchgeo."""
 
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 from torch.utils.data import Dataset
 from torchgeo.datasets import RESISC45 as TGRESISC45
@@ -88,6 +88,7 @@ class RESISC45(BenchDataset):
         mean=(93.8939, 97.1123, 87.5678), std=(51.8492, 47.2366, 47.0631)
     )
 
+    @override
     def get_dataset(
         self,
         split: str,

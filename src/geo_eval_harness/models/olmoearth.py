@@ -11,7 +11,7 @@ Reference implementations (canonical first):
 import logging
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, override
 
 import numpy as np
 import torch
@@ -580,6 +580,7 @@ class OlmoEarthBenchModel(BenchModel):
     handles_own_normalization = True
     fixed_normalization = NormalizationStrategy.MODEL_NATIVE
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Identity — OlmoEarth's internal Normalizer handles raw values."""
         return images
@@ -691,6 +692,7 @@ class OlmoEarthBenchModel(BenchModel):
 
         return g_nhwtc
 
+    @override
     def _forward_patch_features(
         self,
         images: torch.Tensor,

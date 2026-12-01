@@ -1,6 +1,6 @@
 """TreeSatAI (GeoBench V2) benchmark dataset."""
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 import torch
 
@@ -78,6 +78,7 @@ class TreeSatAI(_V2Dataset):
     ]
     # fmt: on
 
+    @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Decode Sentinel-1 to signed values and fill its no-data pixels.
 

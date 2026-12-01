@@ -1,6 +1,7 @@
 """Explicit arguments and YAML loading for standalone profiling."""
 
 import argparse
+from typing import override
 
 from ..config.presets import NORMALIZATIONS
 from ..config.profile import ProfileConfig
@@ -35,6 +36,7 @@ _FLAG_OVERRIDES = (
 class _SingleDatasetAction(argparse.Action):
     """Store one profile dataset, rejecting repeated flags."""
 
+    @override
     def __call__(
         self,
         parser: argparse.ArgumentParser,

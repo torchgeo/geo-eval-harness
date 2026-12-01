@@ -18,7 +18,7 @@ import logging
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, override
 
 import torch
 import torch.nn.functional as F
@@ -257,6 +257,7 @@ class ThorBenchModel(BenchModel):
             grids.append(grid)
         return self._merge(grids)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, K)`` and fill the segmentation taps."""
         groups = self._group_inputs(images)

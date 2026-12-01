@@ -139,6 +139,7 @@ class AnyUpClassifier(nn.Module):
         self.upsampler.eval()
         return self
 
+    @override
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         """Return classifier logits at the guidance resolution."""
         if self.guidance is None:
