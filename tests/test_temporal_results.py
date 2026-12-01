@@ -4,8 +4,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 
+from geo_eval_harness import results
 from geo_eval_harness.results import (
     TemporalResult,
     load_results,
@@ -75,7 +77,7 @@ def test_temporal_rows_dedup_by_temporal_axes(tmp_path: Path) -> None:
         ("ltae", 0.6),
         ("mean", 0.7),
     ]
-    assert len(list((tmp_path / "temporal" / "olmoearth_v1_base").glob("*.npz"))) == 2
+    assert len(list((tmp_path / "temporal" / "olmoearth_v1_base").glob("*.npz"))) == 3
 
 
 def test_temporal_sidecar_round_trips_from_a_loaded_row(tmp_path: Path) -> None:
@@ -89,3 +91,21 @@ def test_temporal_sidecar_round_trips_from_a_loaded_row(tmp_path: Path) -> None:
     assert sidecar.confusion.dtype == np.int64
     np.testing.assert_array_equal(sidecar.confusion, np.full((3, 3), 4))
     np.testing.assert_array_equal(sidecar.sample_miou, [0.25, np.nan, 0.4])
+
+
+def test_interrupted_rerun_leaves_the_stored_row_with_its_own_arrays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    csv_path = tmp_path / "temporal" / "olmoearth_v1_base.csv"
+    _write(csv_path, _result(), 1)
+
+    def fail(path: str, rows: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(results, "_append_rows_locked", fail)
+    with pytest.raises(OSError, match="disk full"):
+        _write(csv_path, _result(config_hash="def456"), 4)
+
+    (row,) = load_results(csv_path.parent).to_dict("records")
+    assert row["config_hash"] == "abc123"
+    np.testing.assert_array_equal(load_temporal_sidecar(csv_path, row).confusion, np.ones((3, 3)))

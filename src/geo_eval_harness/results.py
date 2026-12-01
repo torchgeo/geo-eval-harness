@@ -538,47 +538,49 @@ def append_rows_atomic(path: str, rows: list[dict[str, Any]]) -> None:
 
     if not rows:
         return
-    df_local = pd.DataFrame(rows)
     with FileLock(f"{path}.lock"):
-        fd = os.open(path, os.O_RDWR | os.O_CREAT)
-        # Disable newline translation to avoid blank CSV rows on Windows.
-        with os.fdopen(fd, "r+", newline="", closefd=True) as f:
-            f.seek(0, os.SEEK_END)
-            empty = f.tell() == 0
-            buf = io.StringIO()
-            if empty:
-                df_local.to_csv(buf, header=True, index=False)
+        _append_rows_locked(path, pd.DataFrame(rows))
+
+
+def _append_rows_locked(path: str, df_local: pd.DataFrame) -> None:
+    """Append ``df_local`` to ``path``; the caller holds the CSV's file lock."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT)
+    # Disable newline translation to avoid blank CSV rows on Windows.
+    with os.fdopen(fd, "r+", newline="", closefd=True) as f:
+        f.seek(0, os.SEEK_END)
+        empty = f.tell() == 0
+        buf = io.StringIO()
+        if empty:
+            df_local.to_csv(buf, header=True, index=False)
+            f.write(buf.getvalue())
+        else:
+            f.seek(0)
+            existing_df = pd.read_csv(f, dtype=str, keep_default_na=False)
+            if set(df_local.columns) <= set(existing_df.columns):
+                df_local.reindex(columns=existing_df.columns).to_csv(buf, header=False, index=False)
+                f.seek(0, os.SEEK_END)
                 f.write(buf.getvalue())
             else:
-                f.seek(0)
-                existing_df = pd.read_csv(f, dtype=str, keep_default_na=False)
-                if set(df_local.columns) <= set(existing_df.columns):
-                    df_local.reindex(columns=existing_df.columns).to_csv(
-                        buf, header=False, index=False
-                    )
-                    f.seek(0, os.SEEK_END)
-                    f.write(buf.getvalue())
-                else:
-                    extra = [c for c in existing_df.columns if c not in df_local.columns]
-                    ordered = list(df_local.columns) + extra
-                    logger.warning(
-                        "CSV schema drift detected at %s: existing columns %s, "
-                        "new columns %s. Rewriting with unioned schema %s.",
-                        path,
-                        list(existing_df.columns),
-                        list(df_local.columns),
-                        ordered,
-                    )
-                    existing_df.reindex(columns=ordered, fill_value="").to_csv(
-                        buf, header=True, index=False
-                    )
-                    df_local.reindex(columns=ordered).to_csv(buf, header=False, index=False)
-                    # Windows requires the destination handle to close before replacement.
-                    f.close()
-                    _replace_csv(path, buf.getvalue())
-                    return
-            f.flush()
-            os.fsync(f.fileno())
+                extra = [c for c in existing_df.columns if c not in df_local.columns]
+                ordered = list(df_local.columns) + extra
+                logger.warning(
+                    "CSV schema drift detected at %s: existing columns %s, "
+                    "new columns %s. Rewriting with unioned schema %s.",
+                    path,
+                    list(existing_df.columns),
+                    list(df_local.columns),
+                    ordered,
+                )
+                existing_df.reindex(columns=ordered, fill_value="").to_csv(
+                    buf, header=True, index=False
+                )
+                df_local.reindex(columns=ordered).to_csv(buf, header=False, index=False)
+                # Windows requires the destination handle to close before replacement.
+                f.close()
+                _replace_csv(path, buf.getvalue())
+                return
+        f.flush()
+        os.fsync(f.fileno())
 
 
 @dataclass(frozen=True)
@@ -596,13 +598,14 @@ class TemporalSidecar:
 
 
 def temporal_row_id(row: Mapping[str, object]) -> str:
-    """Return a short hash of a temporal row's :data:`TEMPORAL_DEDUP_KEY_COLS` cells.
+    """Return a short hash of a temporal row's :data:`TEMPORAL_DEDUP_KEY_COLS` and ``config_hash``.
 
-    Rows that :func:`load_results` treats as one measurement share an id, so a rerun replaces
-    the sidecar of the row it supersedes. Missing, ``None``, and NaN cells key as empty.
+    Rows with different config hashes get separate sidecars, so a superseded row keeps its own
+    arrays until the row replacing it is stored; only a rerun with an identical config hash
+    overwrites a sidecar. Missing, ``None``, and NaN cells key as empty.
     """
     cells = []
-    for col in TEMPORAL_DEDUP_KEY_COLS:
+    for col in (*TEMPORAL_DEDUP_KEY_COLS, "config_hash"):
         value = row.get(col)
         if value is None or (isinstance(value, float) and math.isnan(value)):
             cells.append("")
@@ -650,8 +653,9 @@ def write_temporal_result(
 ) -> Path:
     """Append a temporal row to ``csv_path`` and store its sidecar arrays.
 
-    The sidecar is written first, so a stored row always has one; an interrupted write leaves
-    at most a sidecar that the rerun overwrites.
+    Both writes happen under the CSV's file lock, the sidecar first, so a stored row always has
+    its own arrays. An interrupted write leaves at most a sidecar without a row, which leaves
+    every stored row's arrays untouched unless it repeats the same config hash.
 
     Args:
         csv_path: Temporal results CSV, normally ``<output root>/temporal/<model name>.csv``.
@@ -668,11 +672,14 @@ def write_temporal_result(
         raise ValueError(f"Expected a square (K, K) confusion matrix, got {confusion.shape}")
     if sample_miou.ndim != 1:
         raise ValueError(f"Expected per-sample mIoUs of shape (N,), got {sample_miou.shape}")
+    from filelock import FileLock
+
     row = result.to_row()
     sidecar = temporal_sidecar_path(csv_path, row)
-    _save_npz_atomic(sidecar, {"confusion": confusion, "sample_miou": sample_miou})
     Path(csv_path).parent.mkdir(parents=True, exist_ok=True)
-    append_rows_atomic(str(csv_path), [row])
+    with FileLock(f"{csv_path}.lock"):
+        _save_npz_atomic(sidecar, {"confusion": confusion, "sample_miou": sample_miou})
+        _append_rows_locked(str(csv_path), pd.DataFrame([row]))
     return sidecar
 
 
@@ -681,7 +688,8 @@ def load_temporal_sidecar(csv_path: str | Path, row: Mapping[str, object]) -> Te
 
     Args:
         csv_path: CSV holding the row.
-        row: The row, for example one record of :func:`load_results` on the CSV's directory.
+        row: The row, including its ``config_hash``, for example the winning record of
+            :func:`load_results` on the CSV's directory.
 
     Returns:
         The stored arrays.
