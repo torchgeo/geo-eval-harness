@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from geo_eval_harness.datasets import get_bench_dataset_class
+from geo_eval_harness.datasets import get_bench_dataset_class, get_dataset_task, list_datasets
 from tests.support.cli import cli_output, run_cli
 from tests.support.data import require_dataset_data
 
@@ -124,31 +124,16 @@ def test_real_segmentation_program(tmp_path: Path, *, cached: bool) -> None:
 
 @pytest.mark.parametrize(
     "dataset",
-    [
-        "m-eurosat",
-        "m-forestnet",
-        "m-so2sat",
-        "m-pv4ger",
-        "m-brick-kiln",
-        "so2sat",
-        "forestnet",
-        "eurosat",
-        "eurosat-spatial",
-        "eurosat-sar",
-        "eurosat-sar-spatial",
-        "resisc45",
-        "ucmerced",
-        "aid",
-        "infrabench-cls",
-        "eurosat-l",
-        "eurosat-l-spatial",
-    ],
+    [name for name in list_datasets() if get_dataset_task(name) == "classification"],
 )
 def test_split_labels_match_the_loaded_training_samples(dataset: str) -> None:
     require_dataset_data(dataset)
     bench = get_bench_dataset_class(dataset)()
     train = bench.get_dataset("train", bands=tuple(bench.rgb_bands))
     labels = bench.split_labels(train)
+    if bench.multilabel:
+        assert labels is None
+        return
     assert labels is not None
     assert labels.shape == (len(train),)
     checked = np.random.default_rng(0).choice(len(train), size=min(len(train), 32), replace=False)

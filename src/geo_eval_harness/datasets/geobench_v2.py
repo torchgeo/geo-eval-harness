@@ -143,9 +143,9 @@ class GeoBenchv2(Dataset):
 
     def labels(self) -> np.ndarray:
         """Return every sample's class index from the upstream metadata table, reading no images."""
-        classes = list(self._inner.classes)  # type: ignore[attr-defined]
-        names = self._inner.data_df["labels"]  # type: ignore[attr-defined]
-        return np.array([classes.index(name) for name in names], dtype=np.int64)
+        inner: Any = self._inner
+        index = {name: i for i, name in enumerate(inner.classes)}
+        return np.array([index[name] for name in inner.data_df["labels"]], dtype=np.int64)
 
 
 class _TimeFirstDataset(Dataset):

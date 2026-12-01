@@ -81,6 +81,7 @@ def test_registered_dataset_appears_in_catalog(
         "task": registered_dataset.task,
     }
     assert get_bench_dataset_class(registered_dataset.name) is registered_dataset
+    assert registered_dataset().split_labels(object()) is None
 
 
 @pytest.mark.parametrize("source", ["flags", "yaml"])

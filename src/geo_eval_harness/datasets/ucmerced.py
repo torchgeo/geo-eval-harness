@@ -6,12 +6,10 @@
 from collections.abc import Callable
 from typing import ClassVar
 
-import numpy as np
 from torch.utils.data import Dataset
 from torchgeo.datasets import UCMerced as TGUCMerced
 from torchgeo.datasets.utils import Sample
 
-from ._labels import image_folder_labels
 from ._transforms import select_bands
 from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
@@ -67,7 +65,3 @@ class UCMerced(BenchDataset):
         split = self.check_split(split)
         transform = select_bands(self.band_indices(bands), len(self.bands), transform)
         return TGUCMerced(root=str(self.data_root()), split=split, transforms=transform)
-
-    def split_labels(self, dataset: Dataset) -> np.ndarray:
-        """Return the class index of every sample in the split's folder listing."""
-        return image_folder_labels(dataset)

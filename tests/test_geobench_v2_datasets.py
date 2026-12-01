@@ -40,6 +40,8 @@ class MockV2Dataset:
         else:
             self.c = 3
         self.h, self.w = 32, 32
+        self.classes = ("a", "b")
+        self.data_df = pd.DataFrame({"labels": [self.classes[i % 2] for i in range(10)]})
 
     def __len__(self) -> int:
         return 10
@@ -58,7 +60,11 @@ class MockV2Dataset:
 @pytest.fixture
 def mock_v2_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
     upstream = {}
-    for dataset, name in {"benv2": "GeoBenchBENV2", "burn_scars": "GeoBenchBurnScars"}.items():
+    for dataset, name in {
+        "benv2": "GeoBenchBENV2",
+        "burn_scars": "GeoBenchBurnScars",
+        "so2sat": "GeoBenchSo2Sat",
+    }.items():
         upstream[dataset] = MagicMock(side_effect=MockV2Dataset)
         monkeypatch.setattr(f"geobench_v2.datasets.{name}", upstream[dataset])
     return upstream
@@ -105,6 +111,7 @@ class TestV2Loading:
         assert isinstance(train_dl, DataLoader)
         assert len(ds) == 10
         assert get_bench_dataset_class("benv2").task == "classification"
+        assert get_bench_dataset_class("benv2")().split_labels(ds) is None
 
         batch = next(iter(train_dl))
         assert batch["image"].shape == (4, 3, 32, 32)
@@ -115,7 +122,7 @@ class TestV2Loading:
         )
 
     def test_burn_scars_segmentation(self, mock_v2_env: dict[str, MagicMock]) -> None:
-        _, train_dl, _ = get_datasets(
+        ds, train_dl, _ = get_datasets(
             dataset_name="burn_scars",
             batch_size=2,
             return_val=False,
@@ -123,10 +130,16 @@ class TestV2Loading:
         )
 
         assert get_bench_dataset_class("burn_scars").task == "segmentation"
+        assert get_bench_dataset_class("burn_scars")().split_labels(ds) is None
         batch = next(iter(train_dl))
         assert batch["image"].shape == (2, 3, 32, 32)
         assert batch["mask"].shape == (2, 32, 32)
         assert batch["mask"].dtype == torch.long
+
+    def test_so2sat_split_labels(self, mock_v2_env: dict[str, MagicMock]) -> None:
+        bench = get_bench_dataset_class("so2sat")()
+        ds = bench.get_dataset("train", bands=("b04", "b03", "b02"))
+        assert bench.split_labels(ds).tolist() == [i % 2 for i in range(10)]
 
     def test_unsupported_partition_is_rejected(self, mock_v2_env: dict[str, MagicMock]) -> None:
         with pytest.raises(ValueError, match="supports only the default partition"):

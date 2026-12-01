@@ -862,25 +862,6 @@ def evaluate_few_shot_episode(
     return metric, lo, hi, float(c), calibration
 
 
-@dataclass(frozen=True)
-class FewShotPool:
-    """Pending few-shot episodes and the embedded training samples they draw from.
-
-    ``episodes`` maps ``(shots, episode_seed)`` to training-split indices, and ``features[i]`` and
-    ``labels[i]`` belong to training sample ``indices[i]``, with ``indices`` sorted.
-    """
-
-    episodes: Mapping[tuple[int, int], np.ndarray]
-    indices: np.ndarray
-    features: np.ndarray
-    labels: np.ndarray
-
-    def episode_train(self, indices: np.ndarray) -> FeatureSplit[np.ndarray]:
-        """Return the features and labels of the training samples ``indices``."""
-        rows = np.searchsorted(self.indices, indices)
-        return FeatureSplit(self.features[rows], self.labels[rows])
-
-
 def plan_few_shot_episodes(
     labels: np.ndarray, plan: DatasetRunPlan, common_meta: ResultMetadata
 ) -> dict[tuple[int, int], np.ndarray]:
@@ -909,19 +890,24 @@ def plan_few_shot_episodes(
 
 
 def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
-    pool: FewShotPool,
+    train: FeatureSplit[np.ndarray],
     test: FeatureSplit[np.ndarray],
-    c_values: Sequence[float],
+    episodes: Mapping[tuple[int, int], np.ndarray],
     cfg: RunConfig,
     plan: DatasetRunPlan,
     common_meta: ResultMetadata,
     *,
     strict: bool = False,
 ) -> Iterator[dict]:
-    """Yield one row per episode of ``pool`` from unstandardized features."""
-    empty = FeatureSplit(pool.features[:0], pool.labels[:0])
-    for (shots, episode_seed), indices in pool.episodes.items():
-        episode = FeatureSplits(pool.episode_train(indices), empty, test)
+    """Yield one row per planned few-shot episode from unstandardized features."""
+    if not episodes:
+        return
+    c_values = _c_values(cfg)
+    empty = FeatureSplit(train.features[:0], train.labels[:0])
+    for (shots, episode_seed), indices in episodes.items():
+        episode = FeatureSplits(
+            FeatureSplit(train.features[indices], train.labels[indices]), empty, test
+        )
         try:
             score, lo, hi, c, calibration = evaluate_few_shot_episode(
                 episode, c_values, cfg, shots=shots, episode_seed=episode_seed
@@ -937,7 +923,13 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 exc,
             )
             continue
-        episode_meta: ResultMetadata = {**common_meta, "n_train": len(indices), "n_val": 0}
+        episode_meta: ResultMetadata = {
+            **common_meta,
+            "config_hash": plan.few_shot_hash,
+            "merge_val": False,
+            "n_train": len(indices),
+            "n_val": 0,
+        }
         yield FewShotResult(
             **episode_meta,
             method=cfg.classification.few_shot_method,
@@ -958,10 +950,6 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
 def _c_values(cfg: RunConfig) -> list[float]:
     linear = cfg.classification.linear
     return (10 ** np.linspace(linear.c_log10_start, linear.c_log10_stop, linear.c_count)).tolist()
-
-
-def _few_shot_meta(plan: DatasetRunPlan, common_meta: ResultMetadata) -> ResultMetadata:
-    return {**common_meta, "config_hash": plan.few_shot_hash, "merge_val": False}
 
 
 def run_few_shot_on_episode_samples(  # noqa: PLR0913 - keep the CLI failure policy explicit
@@ -999,15 +987,15 @@ def run_few_shot_on_episode_samples(  # noqa: PLR0913 - keep the CLI failure pol
             f"{common_meta['dataset']}: split_labels disagrees with the training loader's labels"
         )
     x_test, y_test = embed_split(model, loaders.test, device, verbose=True, split="test")
-    pool = FewShotPool(episodes, indices, x_train, y_train)
+    local_episodes = {key: np.searchsorted(indices, ep) for key, ep in episodes.items()}
     meta: ResultMetadata = {**common_meta, "feature_dim": x_train.shape[1], "n_test": len(x_test)}
     for row in evaluate_few_shot(
-        pool,
+        FeatureSplit(x_train, y_train),
         FeatureSplit(x_test, y_test),
-        _c_values(cfg),
+        local_episodes,
         cfg,
         plan,
-        _few_shot_meta(plan, meta),
+        meta,
         strict=strict,
     ):
         yield "few_shot", [row]
@@ -1024,7 +1012,6 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
 ) -> Iterator[tuple[OutputKind, list[dict]]]:
     """Yield each completed measurement's output kind and rows for immediate persistence."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
-    c_values_list = _c_values(cfg)
     device = torch.device(cfg.runtime.device)
     metric_name = plan.metric_name
     x_train, y_train = embed_split(model, train_loader, device, verbose=True, split="train")
@@ -1066,7 +1053,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     if not plan.skip_linear:
         try:
             lin_score, lin_lo, lin_hi, best_c, lin_cal, lin_cal_ts = evaluate_logistic(
-                splits, c_values_list, cfg
+                splits, _c_values(cfg), cfg
             )
         except LinearProbeDivergedError as exc:  # allow-except: Other metrics remain usable.
             if strict:
@@ -1098,19 +1085,13 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 calibration_n_bins=cfg.classification.calibration.n_bins_linear,
             ).to_row()
             yield "models", [row]
-    pool = FewShotPool(
-        plan_few_shot_episodes(y_train, plan, common_meta),
-        np.arange(len(y_train)),
-        x_train,
-        y_train,
-    )
     for row in evaluate_few_shot(
-        pool,
+        FeatureSplit(x_train, y_train),
         FeatureSplit(x_test, y_test),
-        c_values_list,
+        plan_few_shot_episodes(y_train, plan, common_meta),
         cfg,
         plan,
-        _few_shot_meta(plan, common_meta),
+        common_meta,
         strict=strict,
     ):
         yield "few_shot", [row]

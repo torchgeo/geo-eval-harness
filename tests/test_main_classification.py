@@ -504,6 +504,30 @@ def test_few_shot_only_runs_embed_the_episode_samples_and_match_full_runs(
     pd.testing.assert_frame_equal(only_rows, full_rows[only_rows.columns], check_dtype=False)
 
 
+def test_few_shot_only_edge_cases(tmp_path: Path, runner: RunnerMocks) -> None:
+    # No valid shots -> nothing is embedded.
+    too_large = {"methods": ["few_shot"], "few_shot": {"shots": [5], "episodes": 1}}
+    main(_compose_cfg(tmp_path / "empty.csv", overrides={"classification": too_large}))
+    runner.embed.assert_not_called()
+
+    # Datasets without split_labels fall back to embedding all three splits.
+    with mock.patch("geo_eval_harness.datasets.m_eurosat.MEurosat.split_labels", return_value=None):
+        main(_compose_cfg(tmp_path / "fallback.csv", overrides={"classification": FEW_SHOT}))
+    assert [call.kwargs["split"] for call in runner.embed.call_args_list] == [
+        "train",
+        "val",
+        "test",
+    ]
+
+    # Disagreement between split_labels and the loaded training labels fails loudly.
+    wrong = (np.arange(16) + 1) % 10
+    with (
+        mock.patch("geo_eval_harness.datasets.m_eurosat.MEurosat.split_labels", return_value=wrong),
+        pytest.raises(ValueError, match="split_labels disagrees"),
+    ):
+        main(_compose_cfg(tmp_path / "mismatch.csv", overrides={"classification": FEW_SHOT}))
+
+
 def test_few_shot_episodes_standardize_with_their_own_training_statistics(
     tmp_path: Path, runner: RunnerMocks
 ) -> None:

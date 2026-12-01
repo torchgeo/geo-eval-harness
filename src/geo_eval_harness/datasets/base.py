@@ -165,7 +165,9 @@ class BenchDataset(ABC):
         """Return the label of every sample of a :meth:`get_dataset` split without reading images.
 
         Few-shot runs use these labels to embed only the training samples their episodes draw.
-        The default ``None`` means the dataset cannot list its labels this way.
+        Single-label :class:`torchvision.datasets.ImageFolder` splits are read from
+        ``dataset.targets``; subclasses with other split types override this method or keep the
+        ``None`` fallback.
 
         Args:
             dataset: A split returned by this object's :meth:`get_dataset`.
@@ -173,5 +175,11 @@ class BenchDataset(ABC):
         Returns:
             Integer class indices in dataset order, shape ``(len(dataset),)``, or ``None``.
         """
-        del dataset
+        if self.task != "classification" or self.multilabel:
+            return None
+        import numpy as np
+        from torchvision.datasets import ImageFolder
+
+        if isinstance(dataset, ImageFolder):
+            return np.asarray(dataset.targets, dtype=np.int64)
         return None
