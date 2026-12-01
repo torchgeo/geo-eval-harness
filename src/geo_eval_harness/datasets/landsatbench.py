@@ -6,7 +6,7 @@ from Corley et al. (2025), https://github.com/isaaccorley/landsatbench.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, cast
 
 import numpy as np
 import pandas as pd
@@ -119,6 +119,12 @@ class _LandsatBenchDataset(BenchDataset):
         labels = split_df["label"].tolist()
         band_indices = [index + 1 for index in self.band_indices(bands)]
         return _LandsatSplit(paths, labels, band_indices, self.tile_size, transform)
+
+    def split_labels(self, dataset: Dataset) -> np.ndarray | None:
+        """Return the single-label class index of every chip, or ``None`` for multi-label sets."""
+        if self.multilabel:
+            return None
+        return np.array(cast(_LandsatSplit, dataset).labels, dtype=np.int64)
 
 
 class EuroSATL(_LandsatBenchDataset):

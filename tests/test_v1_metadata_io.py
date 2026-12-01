@@ -17,6 +17,7 @@ from geo_eval_harness.datasets import geobench_v1, get_datasets
 from geo_eval_harness.datasets._metadata import decode_metadata
 from geo_eval_harness.datasets._v1_webdataset import GeoBenchv1Sharded
 from geo_eval_harness.datasets.geobench_v1 import GeoBenchv1
+from geo_eval_harness.datasets.m_bigearthnet import MBigEarthNet
 from geo_eval_harness.datasets.m_eurosat import MEurosat
 from geo_eval_harness.geography import _v1_origin, _v1_shard_origins, extract_geography
 from scripts.repack_geobench_v1 import repack, validate
@@ -209,6 +210,8 @@ def test_v1_wrapper_loads_data_only_metadata(
     monkeypatch.setattr(geobench_v1, "V1_ROOT", hdf_root)
     monkeypatch.setattr(geobench_v1, "V1_SHARDED_ROOT", shard_root)
     dataset = MEurosat().get_dataset("train", bands=("red", "green"))
+    assert MEurosat().split_labels(dataset).tolist() == [1]
+    assert MBigEarthNet().split_labels(dataset) is None
     assert dataset[0]["image"].shape == (2, 2, 3)
     assert dataset[0]["label"].item() == 1
 

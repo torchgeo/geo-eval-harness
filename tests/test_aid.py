@@ -46,6 +46,7 @@ def test_split_and_band_selection(
     torch.testing.assert_close(seen[0][:, 0, 0], torch.tensor(expected))
     torch.testing.assert_close(sample["image"], seen[0] + 1)
     assert sample["label"].item() == 0
+    assert AID().split_labels(dataset).tolist() == [0]
 
 
 def test_missing_split_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

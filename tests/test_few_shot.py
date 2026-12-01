@@ -9,8 +9,8 @@ from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.few_shot import few_shot_indices
 from geo_eval_harness.main import (
     ResultMetadata,
-    evaluate_few_shot,
     evaluate_few_shot_episode,
+    plan_few_shot_episodes,
     select_few_shot_c,
 )
 from geo_eval_harness.resume import DatasetRunPlan
@@ -85,8 +85,6 @@ def test_episode_results_do_not_depend_on_the_feature_scale(shots: int) -> None:
 
 
 def test_runs_without_few_shot_episodes_never_read_the_labels() -> None:
-    multilabel = FeatureSplit(np.zeros((4, 2), dtype=np.float32), np.ones((4, 3), dtype=np.int64))
-    splits = FeatureSplits(multilabel, multilabel, multilabel)
     plan = DatasetRunPlan(
         metric_name="micro_mAP",
         skip_dataset=False,
@@ -95,7 +93,6 @@ def test_runs_without_few_shot_episodes_never_read_the_labels() -> None:
         skip_id=True,
         skip_profile=True,
     )
-    cfg = RunConfig.model_validate({"model": {"name": "rcf"}, "datasets": ["m-eurosat"]})
     common_meta = cast("ResultMetadata", {"dataset": "m-bigearthnet", "num_classes": 3})
 
-    assert list(evaluate_few_shot(splits, [1.0], cfg, plan, common_meta)) == []
+    assert plan_few_shot_episodes(np.ones((4, 3), dtype=np.int64), plan, common_meta) == {}

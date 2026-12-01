@@ -7,9 +7,10 @@ Standard V1 downloads use JSON tar shards instead.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, Protocol, cast
 
 import h5py
+import numpy as np
 from torch.utils.data import Dataset
 
 from ._metadata import read_hdf5_metadata
@@ -18,6 +19,14 @@ from .base import BenchDataset
 
 V1_ROOT = Path("data/classification_v1.0")
 V1_SHARDED_ROOT = Path("data/classification_v1.0_wds")
+
+
+class _V1Reader(Protocol):
+    """Metadata-only label reader implemented by both V1 split datasets."""
+
+    def labels(self) -> np.ndarray:
+        """Return every sample's metadata label in index order without reading its bands."""
+        ...
 
 
 class GeoBenchv1(Dataset):
@@ -65,6 +74,13 @@ class GeoBenchv1(Dataset):
 
     def __len__(self) -> int:
         return len(self.sample_ids)
+
+    def labels(self) -> np.ndarray:
+        """Return every sample's metadata label in index order without reading its bands."""
+        return np.array(
+            [self._load_sample_metadata(sid)["label"] for sid in self.sample_ids],
+            dtype=np.int64,
+        )
 
     def __getitem__(self, index: int) -> dict:
         sample_id = self.sample_ids[index]
@@ -131,3 +147,9 @@ class _V1Dataset(BenchDataset):
             bands=source_bands,
             transform=transform,
         )
+
+    def split_labels(self, dataset: Dataset) -> np.ndarray | None:
+        """Return each sample's class index from its metadata, or ``None`` for multi-label sets."""
+        if self.multilabel:
+            return None
+        return cast(_V1Reader, dataset).labels()

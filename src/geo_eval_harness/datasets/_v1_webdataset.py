@@ -127,6 +127,10 @@ class GeoBenchv1Sharded(Dataset):
     def __len__(self) -> int:
         return len(self.sample_ids)
 
+    def labels(self) -> np.ndarray:
+        """Return every sample's metadata label in index order without reading its bands."""
+        return np.array([self._load_meta(sid)["label"] for sid in self.sample_ids], dtype=np.int64)
+
     def __getitem__(self, index: int) -> dict:
         sid = self.sample_ids[index]
         parts = self._index[sid]

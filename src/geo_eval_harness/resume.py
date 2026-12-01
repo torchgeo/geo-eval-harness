@@ -277,6 +277,13 @@ class DatasetRunPlan:
     few_shot_episodes: frozenset[tuple[int, int]] = frozenset()
     few_shot_hash: str = ""
 
+    @property
+    def only_few_shot(self) -> bool:
+        """Whether few-shot episodes are the only pending work."""
+        return bool(self.few_shot_episodes) and all(
+            (self.skip_knn, self.skip_linear, self.skip_id, self.skip_profile)
+        )
+
 
 def plan_dataset_run(
     cfg: RunConfig,

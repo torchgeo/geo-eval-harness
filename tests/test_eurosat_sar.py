@@ -24,7 +24,9 @@ def test_paired_eurosat_scenes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         (root / class_name / f"{stem}.tif").write_bytes(geotiff_bytes(pixels))
         (root / manifest).write_text(f"{stem}.jpg\n")
 
-    standard = EuroSATSAR().get_dataset("train")[0]
+    standard_split = EuroSATSAR().get_dataset("train")
+    assert EuroSATSAR().split_labels(standard_split).tolist() == [9]
+    standard = standard_split[0]
     spatial = EuroSATSARSpatial().get_dataset("train", bands=("vh", "vv"))[0]
     assert standard["label"].item() == 9
     assert spatial["label"].item() == 1

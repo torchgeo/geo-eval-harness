@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Subset
 from tqdm.auto import tqdm
 
 from geo_eval_harness.calibration import (
@@ -862,22 +862,15 @@ def evaluate_few_shot_episode(
     return metric, lo, hi, float(c), calibration
 
 
-def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
-    splits: FeatureSplits[np.ndarray],
-    c_values: Sequence[float],
-    cfg: RunConfig,
-    plan: DatasetRunPlan,
-    common_meta: ResultMetadata,
-    *,
-    strict: bool = False,
-) -> Iterator[dict]:
-    """Yield one row per planned few-shot episode from unstandardized ``splits``.
+def plan_few_shot_episodes(
+    labels: np.ndarray, plan: DatasetRunPlan, common_meta: ResultMetadata
+) -> dict[tuple[int, int], np.ndarray]:
+    """Return the training indices of each pending few-shot episode, given every training label.
 
     A shot count above the smallest training class size is skipped with a warning.
     """
     if not plan.few_shot_episodes:
-        return
-    labels = splits.train.labels
+        return {}
     num_classes = common_meta["num_classes"]
     fewest = int(np.bincount(labels, minlength=num_classes)[:num_classes].min())
     episodes = sorted(plan.few_shot_episodes)
@@ -889,12 +882,31 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
             skipped,
             fewest,
         )
-    for shots, episode_seed in episodes:
-        if shots > fewest:
-            continue
-        indices = few_shot_indices(labels, shots, episode_seed, num_classes)
-        episode = replace(
-            splits, train=FeatureSplit(splits.train.features[indices], labels[indices])
+    return {
+        (shots, seed): few_shot_indices(labels, shots, seed, num_classes)
+        for shots, seed in episodes
+        if shots <= fewest
+    }
+
+
+def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
+    train: FeatureSplit[np.ndarray],
+    test: FeatureSplit[np.ndarray],
+    episodes: Mapping[tuple[int, int], np.ndarray],
+    cfg: RunConfig,
+    plan: DatasetRunPlan,
+    common_meta: ResultMetadata,
+    *,
+    strict: bool = False,
+) -> Iterator[dict]:
+    """Yield one row per planned few-shot episode from unstandardized features."""
+    if not episodes:
+        return
+    c_values = _c_values(cfg)
+    empty = FeatureSplit(train.features[:0], train.labels[:0])
+    for (shots, episode_seed), indices in episodes.items():
+        episode = FeatureSplits(
+            FeatureSplit(train.features[indices], train.labels[indices]), empty, test
         )
         try:
             score, lo, hi, c, calibration = evaluate_few_shot_episode(
@@ -911,7 +923,13 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 exc,
             )
             continue
-        episode_meta: ResultMetadata = {**common_meta, "n_train": len(indices), "n_val": 0}
+        episode_meta: ResultMetadata = {
+            **common_meta,
+            "config_hash": plan.few_shot_hash,
+            "merge_val": False,
+            "n_train": len(indices),
+            "n_val": 0,
+        }
         yield FewShotResult(
             **episode_meta,
             method=cfg.classification.few_shot_method,
@@ -929,6 +947,60 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
         ).to_row()
 
 
+def _c_values(cfg: RunConfig) -> list[float]:
+    linear = cfg.classification.linear
+    return (10 ** np.linspace(linear.c_log10_start, linear.c_log10_stop, linear.c_count)).tolist()
+
+
+def run_few_shot_on_episode_samples(  # noqa: PLR0913 - keep the CLI failure policy explicit
+    cfg: RunConfig,
+    plan: DatasetRunPlan,
+    model: BenchModel,
+    loaders: LoaderSplits,
+    train_labels: np.ndarray,
+    common_meta: ResultMetadata,
+    *,
+    strict: bool = False,
+) -> Iterator[tuple[OutputKind, list[dict]]]:
+    """Score pending few-shot episodes, embedding only their training samples and the test split.
+
+    ``train_labels`` lists every training label, so the episodes match those of a full run.
+
+    Raises:
+        ValueError: If ``train_labels`` disagree with the labels the training loader yields.
+    """
+    episodes = plan_few_shot_episodes(train_labels, plan, common_meta)
+    if not episodes:
+        return
+    indices = np.unique(np.concatenate(list(episodes.values())))
+    train = loaders.train
+    subset = DataLoader(
+        Subset(train.dataset, indices.tolist()),
+        batch_size=train.batch_size,
+        num_workers=train.num_workers,
+        pin_memory=train.pin_memory,
+    )
+    device = torch.device(cfg.runtime.device)
+    x_train, y_train = embed_split(model, subset, device, verbose=True, split="train")
+    if not np.array_equal(y_train, train_labels[indices]):
+        raise ValueError(
+            f"{common_meta['dataset']}: split_labels disagrees with the training loader's labels"
+        )
+    x_test, y_test = embed_split(model, loaders.test, device, verbose=True, split="test")
+    local_episodes = {key: np.searchsorted(indices, ep) for key, ep in episodes.items()}
+    meta: ResultMetadata = {**common_meta, "feature_dim": x_train.shape[1], "n_test": len(x_test)}
+    for row in evaluate_few_shot(
+        FeatureSplit(x_train, y_train),
+        FeatureSplit(x_test, y_test),
+        local_episodes,
+        cfg,
+        plan,
+        meta,
+        strict=strict,
+    ):
+        yield "few_shot", [row]
+
+
 def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     cfg: RunConfig,
     plan: DatasetRunPlan,
@@ -940,10 +1012,6 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
 ) -> Iterator[tuple[OutputKind, list[dict]]]:
     """Yield each completed measurement's output kind and rows for immediate persistence."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
-    linear = cfg.classification.linear
-    c_values_list = (
-        10 ** np.linspace(linear.c_log10_start, linear.c_log10_stop, linear.c_count)
-    ).tolist()
     device = torch.device(cfg.runtime.device)
     metric_name = plan.metric_name
     x_train, y_train = embed_split(model, train_loader, device, verbose=True, split="train")
@@ -953,7 +1021,6 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     splits = FeatureSplits(
         FeatureSplit(x_train, y_train), FeatureSplit(x_val, y_val), FeatureSplit(x_test, y_test)
     )
-    raw_splits = splits
     if cfg.classification.feature_standardize:
         splits = standardize_features(splits)
     common_meta = {
@@ -986,7 +1053,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     if not plan.skip_linear:
         try:
             lin_score, lin_lo, lin_hi, best_c, lin_cal, lin_cal_ts = evaluate_logistic(
-                splits, c_values_list, cfg
+                splits, _c_values(cfg), cfg
             )
         except LinearProbeDivergedError as exc:  # allow-except: Other metrics remain usable.
             if strict:
@@ -1018,13 +1085,14 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 calibration_n_bins=cfg.classification.calibration.n_bins_linear,
             ).to_row()
             yield "models", [row]
-    few_shot_meta: ResultMetadata = {
-        **common_meta,
-        "config_hash": plan.few_shot_hash,
-        "merge_val": False,
-    }
     for row in evaluate_few_shot(
-        raw_splits, c_values_list, cfg, plan, few_shot_meta, strict=strict
+        FeatureSplit(x_train, y_train),
+        FeatureSplit(x_test, y_test),
+        plan_few_shot_episodes(y_train, plan, common_meta),
+        cfg,
+        plan,
+        common_meta,
+        strict=strict,
     ):
         yield "few_shot", [row]
     if not plan.skip_id:
@@ -1187,6 +1255,13 @@ def run_dataset(
         for rows in run_segmentation(cfg, model, loaders, common_meta):
             yield "models", rows
         return
+    if plan.only_few_shot:
+        train_labels = bench.split_labels(train_dataset)
+        if train_labels is not None:
+            yield from run_few_shot_on_episode_samples(
+                cfg, plan, model, loaders, train_labels, common_meta, strict=strict
+            )
+            return
     for kind, rows in run_classification(cfg, plan, model, loaders, common_meta, strict=strict):
         if cfg.output.resume and kind in ("intrinsic_dim", "profiles"):
             rows = filter_completed_metric_rows(rows, completed.completed_metrics, KEY_COLS)

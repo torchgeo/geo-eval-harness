@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
@@ -12,6 +13,7 @@ from torchgeo.datasets import DatasetNotFoundError
 
 from geo_eval_harness.config.presets import resolve_run_config
 from geo_eval_harness.config.run import RunConfig, validate_run_config
+from geo_eval_harness.few_shot import few_shot_indices
 from geo_eval_harness.main import (
     LinearProbeDivergedError,
     evaluate_few_shot_episode,
@@ -480,6 +482,50 @@ def test_few_shot_episodes_skip_the_validation_split_and_resume_one_at_a_time(
 
     episode.assert_called_once()
     assert pd.read_csv(out)["episode_seed"].tolist() == [0, 1]
+
+
+def test_few_shot_only_runs_embed_the_episode_samples_and_match_full_runs(
+    tmp_path: Path, runner: RunnerMocks
+) -> None:
+    full, only = tmp_path / "full.csv", tmp_path / "only.csv"
+    with_knn = {**FEW_SHOT, "methods": ["knn", "few_shot"]}
+    main(_compose_cfg(full, overrides={"classification": with_knn}))
+    runner.embed.reset_mock()
+
+    main(_compose_cfg(only, overrides={"classification": FEW_SHOT}))
+
+    assert [call.kwargs["split"] for call in runner.embed.call_args_list] == ["train", "test"]
+    labels = np.arange(16) % 10
+    drawn = [few_shot_indices(labels, 1, seed, num_classes=10) for seed in (0, 1)]
+    subset = runner.embed.call_args_list[0].args[1].dataset
+    assert subset.indices == np.unique(np.concatenate(drawn)).tolist()
+    only_rows = pd.read_csv(only)
+    full_rows = pd.read_csv(full).query("method == 'linear-fewshot'").reset_index(drop=True)
+    pd.testing.assert_frame_equal(only_rows, full_rows[only_rows.columns], check_dtype=False)
+
+
+def test_few_shot_only_edge_cases(tmp_path: Path, runner: RunnerMocks) -> None:
+    # No valid shots -> nothing is embedded.
+    too_large = {"methods": ["few_shot"], "few_shot": {"shots": [5], "episodes": 1}}
+    main(_compose_cfg(tmp_path / "empty.csv", overrides={"classification": too_large}))
+    runner.embed.assert_not_called()
+
+    # Datasets without split_labels fall back to embedding all three splits.
+    with mock.patch("geo_eval_harness.datasets.m_eurosat.MEurosat.split_labels", return_value=None):
+        main(_compose_cfg(tmp_path / "fallback.csv", overrides={"classification": FEW_SHOT}))
+    assert [call.kwargs["split"] for call in runner.embed.call_args_list] == [
+        "train",
+        "val",
+        "test",
+    ]
+
+    # Disagreement between split_labels and the loaded training labels fails loudly.
+    wrong = (np.arange(16) + 1) % 10
+    with (
+        mock.patch("geo_eval_harness.datasets.m_eurosat.MEurosat.split_labels", return_value=wrong),
+        pytest.raises(ValueError, match="split_labels disagrees"),
+    ):
+        main(_compose_cfg(tmp_path / "mismatch.csv", overrides={"classification": FEW_SHOT}))
 
 
 def test_few_shot_episodes_standardize_with_their_own_training_statistics(
