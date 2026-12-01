@@ -48,6 +48,7 @@ from geo_eval_harness.datasets.loading import _ResizeTransform
 from geo_eval_harness.epoch_metrics import EpochMetricsWriter
 from geo_eval_harness.results import (
     TemporalResult,
+    bootstrap_miou,
     format_setup_value,
     sanitize_name,
     segmentation_setup_columns,
@@ -87,7 +88,6 @@ METHOD = "seg-temporal"
 #: ``temporal.aggregator`` value that trains the decoder on fused (already aggregated) embeddings.
 NO_AGGREGATOR = "none"
 _SPLITS = ("train", "val", "test")
-_CI = 95.0
 
 
 def validate_temporal_setup(
@@ -452,30 +452,6 @@ class TemporalOutcome:
     n_test: int
 
 
-def bootstrap_pooled_miou(
-    confusions: torch.Tensor, exclude_labels: Sequence[int], n_boot: int, seed: int
-) -> tuple[float, float]:
-    """Return the central :data:`_CI` % bootstrap interval of the pooled mIoU over samples.
-
-    Like :func:`~geo_eval_harness.results.bootstrap_miou`, but leaves ``exclude_labels`` out of
-    each resample's class average.
-    """
-    generator = torch.Generator().manual_seed(seed)
-    count = len(confusions)
-    scores = torch.tensor(
-        [
-            pooled_miou(
-                confusions[torch.randint(count, (count,), generator=generator)],
-                exclude_labels=exclude_labels,
-            )
-            for _ in range(n_boot)
-        ],
-        dtype=torch.float64,
-    )
-    tail = (100.0 - _CI) / 200.0
-    return float(torch.nanquantile(scores, tail)), float(torch.nanquantile(scores, 1 - tail))
-
-
 def fit_and_score(
     cfg: RunConfig, directory: Path, subset: np.ndarray, dataset: type[BenchDataset]
 ) -> TemporalOutcome:
@@ -508,11 +484,11 @@ def fit_and_score(
         confusions=confusions,
         miou=pooled_miou(confusions, exclude_labels=recipe.exclude_labels),
         sample_miou=sample_mious(confusions, exclude_labels=recipe.exclude_labels),
-        ci=bootstrap_pooled_miou(
+        ci=bootstrap_miou(
             confusions,
-            recipe.exclude_labels,
-            cfg.classification.bootstrap_samples,
-            cfg.runtime.seed,
+            n_boot=cfg.classification.bootstrap_samples,
+            seed=cfg.runtime.seed,
+            exclude_labels=recipe.exclude_labels,
         ),
         feature_dim=features[0].shape[2],
         n_train=len(train),
