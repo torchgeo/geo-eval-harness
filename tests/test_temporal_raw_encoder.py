@@ -46,6 +46,7 @@ def test_bands_without_a_fixed_scaling_are_rejected():
 def test_every_pastis_band_has_a_scaling():
     encoder = RawBandsEncoder(PASTIS.bands)
     assert isinstance(encoder, SeriesEncoder)
+    assert encoder.fuses_time is False
     assert encoder.embed_dim == len(PASTIS.bands) + 1
     assert not list(encoder.parameters())
 

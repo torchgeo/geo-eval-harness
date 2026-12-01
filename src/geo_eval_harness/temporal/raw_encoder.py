@@ -73,6 +73,8 @@ class RawBandsEncoder(nn.Module):
             :func:`band_affine`).
     """
 
+    fuses_time = False
+
     def __init__(self, bands: Sequence[BandSpec]) -> None:
         super().__init__()
         if not bands:
