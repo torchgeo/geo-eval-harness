@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -114,6 +115,25 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
 
+def temporal_config_hash(config: RunConfig, model_cfg: ModelPreset) -> str:
+    """Fingerprint a time-series segmentation row of a run with a ``temporal`` section.
+
+    Extends the segmentation :func:`resume_config_hash` with every ``temporal`` setting except
+    ``embedding_dir``, which only places the embedding stores.
+
+    Raises:
+        ValueError: If the run has no ``temporal`` section.
+    """
+    if config.temporal is None:
+        raise ValueError("temporal_config_hash requires a temporal section")
+    payload = {
+        "config_hash": resume_config_hash(config, model_cfg, task="segmentation"),
+        "temporal": config.temporal.model_dump(mode="json", exclude={"embedding_dir"}),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
+
+
 def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
     """Fingerprint few-shot rows like :func:`resume_config_hash`, minus settings they never use.
 
@@ -210,6 +230,22 @@ def _completed_run_keys(
 
 def _row_key(row: dict[str, Any], key_cols: Sequence[str]) -> tuple[str, ...]:
     return tuple(_canonical_key_cell(row.get(col, "")) for col in key_cols)
+
+
+def completed_temporal_keys(output_path: str | Path) -> set[tuple[str, ...]]:
+    """Return the :data:`KEY_COLS` keys of the temporal ``mIoU`` rows stored in ``output_path``.
+
+    A temporal row's ``config_hash`` (:func:`temporal_config_hash`) covers every temporal axis
+    and the seed, so the generic key identifies the measurement. A missing file has no rows.
+    """
+    if not Path(output_path).exists():
+        return set()
+    return load_completed(str(output_path))[1].get("mIoU", set())
+
+
+def temporal_row_key(row: Mapping[str, object]) -> tuple[str, ...]:
+    """Return the resume key of a temporal row, comparable with :func:`completed_temporal_keys`."""
+    return _row_key(dict(row), KEY_COLS)
 
 
 def filter_completed_metric_rows(
