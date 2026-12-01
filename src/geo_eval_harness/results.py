@@ -11,7 +11,9 @@ Intrinsic-dimension results go to ``results/intrinsic_dim/<model name>.csv``.
 Few-shot probe rows (:class:`FewShotResult`) go to ``results/few_shot/<model name>.csv``.
 Time-series segmentation rows (:class:`TemporalResult`) go to ``results/temporal/<model name>.csv``
 through :func:`write_temporal_result`, which also stores each row's pooled test confusion matrix and
-per-sample mIoUs in an ``.npz`` sidecar (:func:`temporal_sidecar_path`).
+per-sample mIoUs in an ``.npz`` sidecar (:func:`temporal_sidecar_path`). Time-series regression
+rows go to the same file through :func:`write_temporal_regression_result`, whose sidecars hold
+per-sample RMSEs instead of a confusion matrix.
 Routine metric runs leave these files untouched.
 :func:`load_results` combines a directory into one DataFrame.
 """
@@ -24,7 +26,7 @@ import math
 import os
 import re
 import stat
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -703,3 +705,87 @@ def load_temporal_sidecar(csv_path: str | Path, row: Mapping[str, object]) -> Te
     """
     with np.load(temporal_sidecar_path(csv_path, row)) as arrays:
         return TemporalSidecar(confusion=arrays["confusion"], sample_miou=arrays["sample_miou"])
+
+
+@dataclass(frozen=True)
+class TemporalRegressionSidecar:
+    """Arrays stored beside each row of a time-series regression run.
+
+    Attributes:
+        sample_rmse: Each test sample's RMSE over its valid target pixels (N,), float64; NaN for
+            samples without one. Its NaN-skipping mean is the ``RMSE`` row's value.
+        sample_pixels: Each test sample's valid target pixels (N,), int64, so the pooled RMSE is
+            ``sqrt(nansum(sample_rmse**2 * sample_pixels) / sum(sample_pixels))``.
+        val_rmse: Per-sample validation RMSE after each training epoch (E,), float64.
+    """
+
+    sample_rmse: np.ndarray
+    sample_pixels: np.ndarray
+    val_rmse: np.ndarray
+
+
+def write_temporal_regression_result(
+    csv_path: str | Path,
+    results: Sequence[TemporalResult],
+    *,
+    sample_rmse: np.ndarray | torch.Tensor,
+    sample_pixels: np.ndarray | torch.Tensor,
+    val_rmse: Sequence[float],
+) -> list[Path]:
+    """Append the rows of one regression run to ``csv_path``, each with the same sidecar arrays.
+
+    As in :func:`write_temporal_result`, everything is written under the CSV's file lock, the
+    sidecars first, and the rows are appended together.
+
+    Args:
+        csv_path: Temporal results CSV, normally ``<output root>/temporal/<model name>.csv``.
+        results: The rows of the run, such as its ``RMSE`` and ``RMSE_pooled`` rows.
+        sample_rmse: Per-sample test RMSEs (N,).
+        sample_pixels: Per-sample valid test pixels (N,).
+        val_rmse: Validation RMSE of each epoch.
+
+    Returns:
+        The sidecar path of each row.
+    """
+    arrays = {
+        "sample_rmse": torch.as_tensor(sample_rmse).cpu().numpy().astype(np.float64),
+        "sample_pixels": torch.as_tensor(sample_pixels).cpu().numpy().astype(np.int64),
+        "val_rmse": np.asarray(val_rmse, dtype=np.float64),
+    }
+    if (
+        arrays["sample_rmse"].ndim != 1
+        or arrays["sample_rmse"].shape != arrays["sample_pixels"].shape
+    ):
+        raise ValueError("Expected per-sample RMSEs and pixel counts of the same shape (N,)")
+    if not results:
+        raise ValueError("Expected at least one result row")
+    from filelock import FileLock
+
+    rows = [result.to_row() for result in results]
+    sidecars = [temporal_sidecar_path(csv_path, row) for row in rows]
+    Path(csv_path).parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(f"{csv_path}.lock"):
+        for sidecar in sidecars:
+            _save_npz_atomic(sidecar, arrays)
+        _append_rows_locked(str(csv_path), pd.DataFrame(rows))
+    return sidecars
+
+
+def load_temporal_regression_sidecar(
+    csv_path: str | Path, row: Mapping[str, object]
+) -> TemporalRegressionSidecar:
+    """Load the sidecar arrays of a row written by :func:`write_temporal_regression_result`.
+
+    Args:
+        csv_path: CSV holding the row.
+        row: The row, including its ``config_hash``.
+
+    Returns:
+        The stored arrays.
+    """
+    with np.load(temporal_sidecar_path(csv_path, row)) as arrays:
+        return TemporalRegressionSidecar(
+            sample_rmse=arrays["sample_rmse"],
+            sample_pixels=arrays["sample_pixels"],
+            val_rmse=arrays["val_rmse"],
+        )
