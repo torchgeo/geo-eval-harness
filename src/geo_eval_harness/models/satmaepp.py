@@ -14,6 +14,7 @@ from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
 from ._band_mapping import resolve_src_indices
+from ._fmow import FMOW_RGB_MEAN, FMOW_RGB_STD, FMOW_S2_DN_STATS
 from ._input_units import InputUnit, detect_input_unit, to_rgb_display_scale, to_s2_dn
 from ._normalization import NormalizationStrategy
 from ._pooling import VALID_MODES, pool_tokens
@@ -25,21 +26,8 @@ _PRETRAINING_PREFIXES = ("decoder_", "mask_token", "proj_up_", "up_block", "head
 # fMoW-Sentinel groups 10 m BGR + NIR, 20 m red-edge + narrow NIR, and 20 m SWIR.
 _S2_GROUPS = ((0, 1, 2, 6), (3, 4, 5, 7), (8, 9))
 
-# Training DN statistics in the checkpoint's band order (techmn/satmae_pp, util/datasets.py).
-_S2_DN_STATS = {
-    "blue": (1184.3824625, 650.2842772),
-    "green": (1120.77120066, 712.12507725),
-    "red": (1136.26026392, 965.23119807),
-    "rededge1": (1263.73947144, 948.9819932),
-    "rededge2": (1645.40315151, 1108.06650639),
-    "rededge3": (1846.87040806, 1258.36394548),
-    "nir": (1762.59530783, 1233.1492281),
-    "nir_narrow": (1972.62420416, 1364.38688993),
-    "swir1": (1732.16362238, 1310.36996126),
-    "swir2": (1247.91870117, 1087.6020813),
-}
-_S2_DN_LOW = [mean - 2 * std for mean, std in _S2_DN_STATS.values()]
-_S2_DN_SPAN = [4 * std for _, std in _S2_DN_STATS.values()]
+_S2_DN_LOW = [mean - 2 * std for mean, std in FMOW_S2_DN_STATS.values()]
+_S2_DN_SPAN = [4 * std for _, std in FMOW_S2_DN_STATS.values()]
 
 
 class SatMAEPPBench(BenchModel):
@@ -131,11 +119,7 @@ class SatMAEPPBench(BenchModel):
 
     def _native_pixels(self, images: torch.Tensor, unit: InputUnit) -> torch.Tensor:
         """Apply the checkpoint's display scale and fMoW BGR channel statistics."""
-        return normalize(
-            to_rgb_display_scale(images, unit),
-            [0.4182007312774658, 0.4214799106121063, 0.3991275727748871],
-            [0.28774282336235046, 0.27541765570640564, 0.2764017581939697],
-        )
+        return normalize(to_rgb_display_scale(images, unit), FMOW_RGB_MEAN, FMOW_RGB_STD)
 
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Select checkpoint bands and apply the requested normalization."""
@@ -187,7 +171,7 @@ class _GroupedViT(VisionTransformer):
 class SatMAEPPSentinelBench(SatMAEPPBench):
     """SatMAE++ grouped ViT-L/8 for the ten fMoW-Sentinel bands."""
 
-    band_order = tuple(_S2_DN_STATS)
+    band_order = tuple(FMOW_S2_DN_STATS)
     native_units = (InputUnit.S2_DN, InputUnit.REFLECTANCE_0_1)
     patch_size = 8
     num_patch_groups = len(_S2_GROUPS)

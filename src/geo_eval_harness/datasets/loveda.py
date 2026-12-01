@@ -15,7 +15,7 @@ from torchgeo.datasets import LoveDA as TGLoveDA
 from torchgeo.datasets.utils import Sample
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 
 def carve_official_train(
@@ -63,10 +63,9 @@ class LoveDA(BenchDataset):
     """
 
     name = "loveda"
+    data_dir = "loveda"
     task = "segmentation"
     num_classes = 7
-    multilabel = False
-    supports_partitions = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 2269, "val": 253, "test": 1669}
     splits_dir: ClassVar[Path | None] = None
@@ -74,18 +73,9 @@ class LoveDA(BenchDataset):
     # Train-split statistics in raw 0-255 units over pixels with a valid label (native 0 is
     # near-black padding). ``scripts/compute_band_statistics.py --dataset loveda`` counts all
     # pixels: mean 74.0049/79.6154/76.0393, std 41.2897/36.6897/35.2258.
-    # fmt: off
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec("aerial", "red", "R", mean=76.8131, std=39.4186, min=0, max=255, wavelength_um=0.65),
-        BandSpec("aerial", "green", "G", mean=82.6363, std=33.8757, min=0, max=255, wavelength_um=0.55),
-        BandSpec("aerial", "blue", "B", mean=78.9246, std=32.5609, min=0, max=255, wavelength_um=0.45),
-    ]
-    # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/loveda")``; torchgeo's ``Train``/``Val`` layout lies below."""
-        return Path("data") / "loveda"
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(76.8131, 82.6363, 78.9246), std=(39.4186, 33.8757, 32.5609)
+    )
 
     @classmethod
     def split_members(cls, split: str) -> set[str]:
@@ -108,8 +98,7 @@ class LoveDA(BenchDataset):
         dataset.files = [pair for pair in dataset.files if _member(pair["image"]) in members]
         if len(dataset.files) != len(members):
             raise FileNotFoundError(
-                f"LoveDA: {len(members) - len(dataset.files)} {split} tiles are missing under "
-                f"{root}. Run: geo-eval-harness download loveda"
+                f"LoveDA: {len(members) - len(dataset.files)} {split} tiles are missing under {root}"
             )
         return dataset
 

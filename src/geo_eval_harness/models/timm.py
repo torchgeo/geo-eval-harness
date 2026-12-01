@@ -11,7 +11,8 @@ from timm.models import is_model_in_modules
 
 from geo_eval_harness.datasets.base import BandSpec
 
-from ._normalization import InputUnit, NormalizationStrategy
+from ._image_size import resize_to_square
+from ._normalization import InputUnit, NormalizationStrategy, bandspec_min_max
 from .interface import BenchModel
 
 logger = logging.getLogger(__name__)
@@ -319,13 +320,7 @@ class TimmPatchBenchModel(BenchModel):
             self.register_buffer("_rgb_mean", mean)
             self.register_buffer("_rgb_std", std)
 
-            spec_min = torch.tensor([b.min for b in self.bands], dtype=torch.float32).view(
-                1, self.num_channels, 1, 1
-            )
-            spec_max = torch.tensor([b.max for b in self.bands], dtype=torch.float32).view(
-                1, self.num_channels, 1, 1
-            )
-            spec_range = (spec_max - spec_min).clamp_min(1e-8)
+            spec_min, spec_range = bandspec_min_max(self.bands)
             self.register_buffer("_band_min", spec_min)
             self.register_buffer("_band_range", spec_range)
 
@@ -356,15 +351,8 @@ class TimmPatchBenchModel(BenchModel):
     ) -> torch.Tensor:
         """Return pooled patch embeddings of shape ``(B, K)`` from normalized inputs."""
         images = self._permute_channels(images)
-        if self.auto_resize and self.target_size is not None:
-            h, w = images.shape[-2], images.shape[-1]
-            if h != self.target_size or w != self.target_size:
-                images = F.interpolate(
-                    images,
-                    size=(self.target_size, self.target_size),
-                    mode="bilinear",
-                    align_corners=False,
-                )
+        if self.auto_resize:
+            images = resize_to_square(images, self.target_size)
         x = self.backbone(images)
 
         # timm returns (B, C) for pooled models, a 4D feature map or (B, N, C) tokens otherwise.

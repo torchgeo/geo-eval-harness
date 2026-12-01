@@ -28,6 +28,7 @@ from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
 from ._band_mapping import SAR_SENSORS, canonical_band_name
+from ._image_size import require_square_tiles
 from ._normalization import NormalizationStrategy
 from ._thor_encoder import THOR_GROUP_GSD, THOR_GROUPS, GroupInput, ThorEncoder
 from .interface import BenchModel
@@ -212,9 +213,7 @@ class ThorBenchModel(BenchModel):
         return max(1, round(side * self.input_gsd / unit)) * unit
 
     def _group_inputs(self, images: torch.Tensor) -> list[GroupInput]:
-        side = images.shape[-1]
-        if images.ndim != 4 or images.shape[-2] != side:
-            raise ValueError(f"THOR needs square (B, C, H, W) tiles; got {tuple(images.shape)}.")
+        side = require_square_tiles("THOR", images)
         cover = self.ground_cover(side)
         sides = [cover // THOR_GROUP_GSD[g] for g, _ in self.groups]
         tokens = sum((s // self.patch_size) ** 2 for s in sides)

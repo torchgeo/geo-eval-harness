@@ -157,7 +157,6 @@ def test_download_geobench_v1_uses_verified_json_shards(
         revision="18c293d3a963c73e8e055a2fef6fca9e029c6e95",
         local_dir=tmp_path / "classification_v1.0_wds",
         allow_patterns=[f"{name}/*" for name in selected],
-        cache_dir=None,
     )
     assert not (tmp_path / "classification_v1.0").exists()
     for name in selected:
@@ -200,7 +199,7 @@ def test_v1_requires_explicit_download_before_loading(
     monkeypatch.setattr(geobench_v1, "V1_ROOT", tmp_path / "hdf5")
     monkeypatch.setattr(geobench_v1, "V1_SHARDED_ROOT", root)
     bench = get_bench_dataset_class("m-eurosat")()
-    with pytest.raises(FileNotFoundError, match="download m-eurosat"):
+    with pytest.raises(FileNotFoundError, match="'m-eurosat' is not downloaded"):
         bench.get_dataset("train", bands=tuple(bench.rgb_bands))
     v1_download.assert_not_called()
 
@@ -320,7 +319,6 @@ def test_download_geobench_v2_uses_dataset_specific_huggingface_root(
         revision="a31f44bd17e4889c33777576068a14461c9e436a",
         local_dir=tmp_path / "burn_scars",
         allow_patterns=None,
-        cache_dir=None,
     )
 
 

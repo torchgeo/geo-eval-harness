@@ -13,7 +13,6 @@ class MForestnet(_V1Dataset):
     """
 
     name = "m-forestnet"
-    task = "classification"
     num_classes = 12
     class_names: ClassVar[tuple[str, ...]] = (
         "Oil palm plantation",
@@ -29,8 +28,6 @@ class MForestnet(_V1Dataset):
         "Secondary forest",
         "Other",
     )
-    multilabel = False
-    rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 6464, "val": 989, "test": 993}
 
     # fmt: off

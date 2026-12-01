@@ -33,7 +33,11 @@ Unreleased
 * CoordBench, the ``coord`` command, the location-encoder presets (``mind``, ``sincos``, ``satclip``, ``geoclip``, ``climplicit``, ``sinr``), and the ``coordbench`` extra are removed; location-encoder evaluation lives in `neuralftw <https://github.com/taylor-geospatial/neuralftw>`__. Model presets no longer accept a ``track`` field.
 * Inference profiling supports Apple GPUs with ``--device mps`` in ``profile``, ``flops``, and image runs.
 
-* KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` argument, and the ``cosine`` and ``ip`` metrics now apply on CPU as well as GPU.
+* ``extract_features`` pools only tensor model outputs; models that return dictionaries are not supported.
+
+* ``LogisticRegression`` drops its unused ``verbose`` argument.
+
+* KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` and ``metric`` arguments and its ``multi_label`` property; neighbors are always found by Euclidean distance.
 
 * RAMEN ViT-B (``ramen_base``) supports optical and Sentinel-1 dB classification and segmentation with resolution-aware token resampling and SHA-256-verified weights. See :doc:`models`.
 

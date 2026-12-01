@@ -13,7 +13,6 @@ from typing import Any, cast
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 import torchgeo.models as tgm
 from torchvision.transforms import Normalize as NormalizeV1
 from torchvision.transforms.v2 import Normalize as NormalizeV2
@@ -31,6 +30,8 @@ from ._band_mapping import (
     map_to_model_bands,
     resolve_src_indices,
 )
+from ._fmow import FMOW_RGB_MEAN, FMOW_RGB_STD, FMOW_S2_DN_STATS
+from ._image_size import require_input_size, resize_to_square, validate_fixed_img_size
 from ._input_units import (
     InputUnit,
     convert_unit,
@@ -76,33 +77,10 @@ _DEO_S2_BANDS = [
 # DEO-FM (github.com/wolfilip/DEO-FM, DEO/utils/augmentations.py) has two 10-channel
 # Normalize objects with the same 7 multispectral values: normalize_hr (aerial RGB in
 # reflectance, ~0.4; torchgeo's DEO_SWIN.transforms) for the RGB patch embedding, and
-# normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles.
-_DEO_RGB_MEAN = (0.4182007312774658, 0.4214799106121063, 0.3991275727748871)
-_DEO_RGB_STD = (0.28774282336235046, 0.27541765570640564, 0.2764017581939697)
-_DEO_S2_MEAN = (
-    1136.26026392,
-    1120.77120066,
-    1184.3824625,
-    1263.73947144,
-    1645.40315151,
-    1846.87040806,
-    1762.59530783,
-    1972.62420416,
-    1732.16362238,
-    1247.91870117,
-)
-_DEO_S2_STD = (
-    965.23119807,
-    712.12507725,
-    650.2842772,
-    948.9819932,
-    1108.06650639,
-    1258.36394548,
-    1233.1492281,
-    1364.38688993,
-    1310.36996126,
-    1087.6020813,
-)
+# normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles. Both hold fMoW statistics.
+_DEO_RGB_MEAN, _DEO_RGB_STD = FMOW_RGB_MEAN, FMOW_RGB_STD
+_DEO_S2_MEAN = tuple(FMOW_S2_DN_STATS[band][0] for band in _DEO_S2_BANDS)
+_DEO_S2_STD = tuple(FMOW_S2_DN_STATS[band][1] for band in _DEO_S2_BANDS)
 
 _CROMA_S2_12 = list(S2_L2A_BANDS)
 
@@ -175,44 +153,6 @@ def _adapt_first_conv(model: nn.Module, attr_path: str, in_chans: int) -> None:
     if conv.bias is not None:
         cast(nn.Parameter, new_conv.bias).data.copy_(conv.bias.data)
     setattr(parent, parts[-1], new_conv)
-
-
-def _auto_resize(images: torch.Tensor, target_size: int) -> torch.Tensor:
-    h, w = images.shape[-2], images.shape[-1]
-    if h != target_size or w != target_size:
-        images = F.interpolate(
-            images,
-            size=(target_size, target_size),
-            mode="bilinear",
-            align_corners=False,
-        )
-    return images
-
-
-def _validate_fixed_img_size(
-    name: str, img_size: int, patch_size: int, *, auto_resize: bool, target_size: int | None
-) -> None:
-    """Reject an ``img_size`` that the patch grid or the configured resize cannot honor."""
-    if isinstance(img_size, bool) or not isinstance(img_size, int) or img_size <= 0:
-        raise ValueError(f"{name} img_size must be a positive integer, got {img_size!r}.")
-    if img_size % patch_size:
-        lower = img_size // patch_size * patch_size
-        raise ValueError(
-            f"{name} img_size must be a multiple of the patch size {patch_size}, got {img_size}; "
-            f"the nearest valid sizes are {lower} and {lower + patch_size}."
-        )
-    if auto_resize and target_size != img_size:
-        raise ValueError(
-            f"{name} img_size={img_size} needs target_size={img_size} (or auto_resize: false), "
-            f"got target_size={target_size}."
-        )
-
-
-def _require_input_size(name: str, images: torch.Tensor, img_size: int) -> None:
-    if tuple(images.shape[-2:]) != (img_size, img_size):
-        raise ValueError(
-            f"{name} was built for {img_size}x{img_size} inputs, got {tuple(images.shape[-2:])}."
-        )
 
 
 def _extract_normalize_transforms(weights: Any) -> nn.Sequential | None:
@@ -356,7 +296,7 @@ class _TorchGeoBackboneBench(BenchModel):
     def _resize(self, images: torch.Tensor) -> torch.Tensor:
         """Bilinearly resize to ``target_size`` when ``auto_resize`` is enabled."""
         if self.auto_resize and self.target_size:
-            return _auto_resize(images, self.target_size)
+            return resize_to_square(images, self.target_size)
         return images
 
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
@@ -604,7 +544,7 @@ class TorchGeoScaleMAEBench(_TorchGeoBackboneBench):
             raise ValueError("Scale-MAE pool must be 'cls' or 'mean'.")
 
         image_size = image_size or target_size or 224
-        _validate_fixed_img_size(
+        validate_fixed_img_size(
             "Scale-MAE",
             image_size,
             _SCALEMAE_PATCH_SIZE,
@@ -729,7 +669,7 @@ class TorchGeoDOFABench(_TorchGeoBackboneBench):
         from timm.layers import resample_abs_pos_embed
 
         patch_size = int(self.backbone.patch_size)
-        _validate_fixed_img_size(
+        validate_fixed_img_size(
             "DOFA",
             img_size,
             patch_size,
@@ -748,7 +688,7 @@ class TorchGeoDOFABench(_TorchGeoBackboneBench):
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         images = self._resize(images)
         if self.img_size is not None:
-            _require_input_size("DOFA", images, self.img_size)
+            require_input_size("DOFA", images, self.img_size)
         return self.backbone.forward_features(images, wavelengths=self.wavelengths)
 
 
@@ -942,7 +882,7 @@ class TorchGeoDEOBench(BenchModel):
         # gradients for LoRA; frozen probes and classification extraction already run
         # without gradients.
         if self.auto_resize:
-            images = _auto_resize(images, self.target_size)
+            images = resize_to_square(images, self.target_size)
         features = self.backbone(images)
         if features.ndim != 4 or features.shape[-1] != 1024:
             raise RuntimeError(
@@ -1114,7 +1054,7 @@ class TorchGeoPanopticonBench(_TorchGeoBackboneBench):
         **_kwargs: Any,
     ) -> None:
         if img_size is not None:
-            _validate_fixed_img_size(
+            validate_fixed_img_size(
                 "Panopticon",
                 img_size,
                 _PANOPTICON_PATCH_SIZE,
@@ -1142,6 +1082,6 @@ class TorchGeoPanopticonBench(_TorchGeoBackboneBench):
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         images = self._resize(images)
         if self.img_size is not None:
-            _require_input_size("Panopticon", images, self.img_size)
+            require_input_size("Panopticon", images, self.img_size)
         chn_ids = self._chn_ids.unsqueeze(0).expand(images.shape[0], -1)
         return self.backbone({"imgs": images, "chn_ids": chn_ids})

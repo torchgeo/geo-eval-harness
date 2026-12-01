@@ -6,7 +6,6 @@ import pandas as pd
 import pytest
 
 from geo_eval_harness.config.run import RunConfig
-from geo_eval_harness.main import _resolve_output_path
 from geo_eval_harness.results import (
     load_results,
     model_results_path,
@@ -32,23 +31,7 @@ def test_model_results_path_sanitizes_names(tmp_path: Path) -> None:
     assert model_results_path(tmp_path, "family/my_model") == tmp_path / "family_my_model.csv"
 
 
-def test_resolve_output_path_prefers_explicit_output():
-    cfg = RunConfig.model_validate(
-        {
-            "output": {"file": "results/scratch.csv"},
-            "model": {"name": "rcf"},
-            "datasets": ["m-eurosat"],
-        }
-    )
-    assert _resolve_output_path(cfg) == "results/scratch.csv"
-
-
-def test_resolve_output_path_derives_per_model_file():
-    cfg = RunConfig.model_validate({"model": {"name": "rcf"}, "datasets": ["m-eurosat"]})
-    assert _resolve_output_path(cfg) == str(model_results_path("results/models", "rcf"))
-
-
-def test_resolve_output_path_requires_a_model_name():
+def test_run_config_requires_a_model_name():
     with pytest.raises(ValueError, match="name"):
         RunConfig.model_validate({"model": {}, "datasets": ["m-eurosat"]})
 

@@ -76,14 +76,12 @@ GEOBENCH_V2_REPO_PREFIX = "aialliance"
 AID_REPO = "isaaccorley/aid"
 AID_REVISION = "e6767964e40f567a18eac6e6ca5fce397e4ce411"
 
-EUROSAT_L_REPO = "isaaccorley/eurosat-l"
-EUROSAT_L_REVISION = "2db8fa8da738ccd8f06ce5861c3d204d07b49ea1"
-
-BIGEARTHNET_L_REPO = "isaaccorley/bigearthnet-l"
-BIGEARTHNET_L_REVISION = "4877101bb325f0a367e0f9fd367bae3e32f30bba"
-
-LC100_L_REPO = "isaaccorley/lc100-l"
-LC100_L_REVISION = "8f0e07f96b5bb254861f6c3d0ff4cb27ce39a9f8"
+# Pinned ``isaaccorley/<name>`` commits of the Landsat-Bench releases.
+LANDSATBENCH_REVISIONS = {
+    "eurosat-l": "2db8fa8da738ccd8f06ce5861c3d204d07b49ea1",
+    "bigearthnet-l": "4877101bb325f0a367e0f9fd367bae3e32f30bba",
+    "lc100-l": "8f0e07f96b5bb254861f6c3d0ff4cb27ce39a9f8",
+}
 
 HOTOSM_REPO = "hotosm/vhr-building-segmentation"
 HOTOSM_REVISION = "8d3e64e5c69aa37209953cce3a48df1092bc7c94"
@@ -263,12 +261,12 @@ def download_aid(output_dir: Path) -> None:
     logger.info("AID download complete.")
 
 
-def _download_landsatbench(
-    output_dir: Path, name: str, repo: str, revision: str, manifest: str
-) -> None:
+def _download_landsatbench(output_dir: Path, name: str) -> None:
+    repo = f"isaaccorley/{name}"
+    revision = LANDSATBENCH_REVISIONS[name]
     target = Path(output_dir) / name
     target.mkdir(parents=True, exist_ok=True)
-    checksums = load_checksums(manifest)
+    checksums = load_checksums(f"{name.replace('-', '_')}.sha256")
     logger.info("Downloading %s@%s -> %s", repo, revision, target)
     fetch_pinned(repo, revision, target, checksums, allow_patterns=list(checksums))
     for archive_path in sorted(target / f for f in checksums if f.endswith(".tar")):
@@ -279,25 +277,17 @@ def _download_landsatbench(
 
 def download_eurosat_l(output_dir: Path) -> None:
     """Download the pinned ``isaaccorley/eurosat-l`` release into ``output_dir/eurosat-l``."""
-    _download_landsatbench(
-        output_dir, "eurosat-l", EUROSAT_L_REPO, EUROSAT_L_REVISION, "eurosat_l.sha256"
-    )
+    _download_landsatbench(output_dir, "eurosat-l")
 
 
 def download_bigearthnet_l(output_dir: Path) -> None:
     """Download the pinned ``isaaccorley/bigearthnet-l`` release into ``output_dir``."""
-    _download_landsatbench(
-        output_dir,
-        "bigearthnet-l",
-        BIGEARTHNET_L_REPO,
-        BIGEARTHNET_L_REVISION,
-        "bigearthnet_l.sha256",
-    )
+    _download_landsatbench(output_dir, "bigearthnet-l")
 
 
 def download_lc100_l(output_dir: Path) -> None:
     """Download the pinned ``isaaccorley/lc100-l`` release into ``output_dir/lc100-l``."""
-    _download_landsatbench(output_dir, "lc100-l", LC100_L_REPO, LC100_L_REVISION, "lc100_l.sha256")
+    _download_landsatbench(output_dir, "lc100-l")
 
 
 def download_infrabench_cls(output_dir: Path) -> None:
@@ -441,7 +431,7 @@ def download_planteur(output_dir: Path) -> None:
     The 8,250 per-patch upstream arrays (17 GB) are deleted once the stacked splits match
     ``checksums/planteur.sha256``.
     """
-    target = Path(output_dir) / "planteur"
+    target = Path(output_dir) / PLANTEUR.data_dir
     upstream = target / "upstream"
     logger.info("Downloading %s@%s -> %s", PLANTEUR_REPO, PLANTEUR_REVISION, upstream)
     fetch_pinned(PLANTEUR_REPO, PLANTEUR_REVISION, upstream, {}, allow_patterns=PLANTEUR_FILES)
@@ -466,7 +456,7 @@ def download_loveda(output_dir: Path) -> None:
 
     The unlabeled Test release is not downloaded; benchmark splits are checked at the end.
     """
-    target = Path(output_dir) / "loveda"
+    target = Path(output_dir) / BenchLoveDA.data_dir
     target.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading torchgeo LoveDA -> %s", target)
     for split in ("train", "val"):
@@ -478,7 +468,7 @@ def download_loveda(output_dir: Path) -> None:
 
 def download_levir_cd_post(output_dir: Path) -> None:
     """Download torchgeo's MD5-verified LEVIR-CD archives into ``output_dir/levir-cd-post``."""
-    target = Path(output_dir) / "levir-cd-post"
+    target = Path(output_dir) / LEVIRCDPost.data_dir
     target.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading torchgeo LEVIR-CD -> %s", target)
     LEVIRCD(root=str(target), download=True, checksum=True)
@@ -489,7 +479,7 @@ def download_levir_cd_post(output_dir: Path) -> None:
 
 def download_oscd_post(output_dir: Path) -> None:
     """Download verified OSCD archives into ``output_dir/oscd-post`` and check the tile splits."""
-    target = Path(output_dir) / "oscd-post"
+    target = Path(output_dir) / OSCDPost.data_dir
     target.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading torchgeo OSCD -> %s", target)
     for split in ("train", "test"):
@@ -588,7 +578,7 @@ def _extract_sar_archive(path: Path, target: Path, prefixes: tuple[str, ...]) ->
 
 def download_openearthmap_sar(output_dir: Path) -> None:
     """Install all four checksum-verified releases, repairing from retained ZIPs."""
-    target = Path(output_dir) / "openearthmap-sar"
+    target = Path(output_dir) / OpenEarthMapSAR.data_dir
     target.mkdir(parents=True, exist_ok=True)
     for artifact in SAR_ARCHIVES:
         path = target / artifact.filename
@@ -610,7 +600,7 @@ def download_openearthmap_sar(output_dir: Path) -> None:
 
 def download_sen1floods11(output_dir: Path) -> None:
     """Fetch the checksum-listed split CSVs and hand-labeled chips, skipping verified files."""
-    target = Path(output_dir) / "sen1floods11"
+    target = Path(output_dir) / Sen1Floods11S1.data_dir
 
     def fetch(item: tuple[str, str]) -> None:
         name, digest = item
@@ -643,7 +633,7 @@ def download_bright_post_sar(output_dir: Path) -> None:
     The ZIPs (3.3 GB) are kept, so a rerun reverifies them and only re-extracts missing or
     truncated TIFFs.
     """
-    target = Path(output_dir) / "bright-post-sar"
+    target = Path(output_dir) / BRIGHTPostSAR.data_dir
     target.mkdir(parents=True, exist_ok=True)
     checksums = load_checksums("bright_post_sar.sha256")
     logger.info("Downloading %s@%s -> %s", BRIGHT_REPO, BRIGHT_REVISION, target)

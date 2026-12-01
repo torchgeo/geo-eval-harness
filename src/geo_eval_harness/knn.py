@@ -2,21 +2,18 @@
 
 Exact single-label and multi-label k-nearest neighbors in plain PyTorch.
 
-Neighbors come from brute-force search: a chunked matrix product between queries and the
-training features, followed by ``topk``. The same code runs on CPU, CUDA, and MPS.
+Neighbors come from brute-force Euclidean search: a chunked matrix product between queries and
+the training features, followed by ``topk``. The same code runs on CPU, CUDA, and MPS.
 """
 
 import contextlib
 from collections.abc import Iterator
-from typing import Literal, Self
+from typing import Self
 
 import numpy as np
 import torch
-import torch.nn.functional as F
 
 from geo_eval_harness.devices import resolve_device
-
-Metric = Literal["l2", "ip", "cosine"]
 
 # Cap each query chunk's score matrix at 2**28 float32 entries (1 GiB).
 _MAX_SCORE_ENTRIES = 2**28
@@ -43,23 +40,13 @@ class KNNClassifier:
         device: Any torch device string, such as ``"cpu"`` (default), ``"cuda"``,
             ``"cuda:1"``, or ``"mps"``. ``"cuda"`` resolves to the current CUDA device
             when :meth:`fit` is called.
-        metric: ``"l2"`` (default) ranks by Euclidean distance, ``"ip"`` by inner product,
-            and ``"cosine"`` by cosine similarity (inputs are L2-normalized).
     """
 
-    def __init__(
-        self,
-        n_neighbors: int = 5,
-        device: str = "cpu",
-        metric: Metric = "l2",
-    ) -> None:
+    def __init__(self, n_neighbors: int = 5, device: str = "cpu") -> None:
         if isinstance(n_neighbors, bool) or not isinstance(n_neighbors, int) or n_neighbors < 1:
             raise ValueError(f"n_neighbors must be a positive integer, got {n_neighbors!r}.")
-        if metric not in ("l2", "ip", "cosine"):
-            raise ValueError(f"metric must be one of 'l2', 'ip', 'cosine'; got {metric!r}.")
         self.n_neighbors = n_neighbors
         self.device = device
-        self.metric: Metric = metric
 
         self._effective_n_neighbors: int | None = None
         self._device: torch.device | None = None
@@ -86,9 +73,8 @@ class KNNClassifier:
         self._effective_n_neighbors = min(self.n_neighbors, len(X))
 
         self._device = resolve_device(self.device)
-        train = self._prepare(torch.from_numpy(X).to(self._device))
-        self._train = train
-        self._train_sq = (train * train).sum(dim=1) if self.metric == "l2" else None
+        self._train = torch.from_numpy(X).to(self._device)
+        self._train_sq = (self._train * self._train).sum(dim=1)
 
         if self._multi_label:
             self._n_classes = int(y.shape[1])
@@ -98,12 +84,10 @@ class KNNClassifier:
             self._n_classes = int(np.max(self._y)) + 1
         return self
 
-    def _prepare(self, X: torch.Tensor) -> torch.Tensor:
-        return F.normalize(X, dim=1) if self.metric == "cosine" else X
-
     def _search(self, X: np.ndarray) -> np.ndarray:
         """Return the ``(n_test, k)`` indices of the nearest training rows."""
         assert self._train is not None
+        assert self._train_sq is not None
         assert self._effective_n_neighbors is not None
         queries = np.ascontiguousarray(np.atleast_2d(X).astype(np.float32))
         chunk = max(1, _MAX_SCORE_ENTRIES // len(self._train))
@@ -111,10 +95,8 @@ class KNNClassifier:
         with torch.inference_mode(), _full_precision_matmul():
             for start in range(0, len(queries), chunk):
                 batch = torch.from_numpy(queries[start : start + chunk]).to(self._device)
-                scores = self._prepare(batch) @ self._train.T
-                if self._train_sq is not None:
-                    # argmax of 2 q.t - |t|^2 equals argmin of |q - t|^2; |q|^2 is constant per row.
-                    scores = 2.0 * scores - self._train_sq
+                # argmax of 2 q.t - |t|^2 equals argmin of |q - t|^2; |q|^2 is constant per row.
+                scores = 2.0 * (batch @ self._train.T) - self._train_sq
                 top = scores.topk(self._effective_n_neighbors, dim=1).indices
                 found.append(top.cpu().numpy())
         return np.concatenate(found) if found else np.empty((0, self._effective_n_neighbors), int)
@@ -130,11 +112,6 @@ class KNNClassifier:
         return np.bincount(flat, minlength=n_test * self._n_classes).reshape(
             n_test, self._n_classes
         )
-
-    @property
-    def multi_label(self) -> bool:
-        """Whether the classifier is in multi-label mode."""
-        return self._multi_label
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         """Predict labels for ``X``.

@@ -4,7 +4,6 @@
 """UC Merced Land Use classification via torchgeo."""
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import ClassVar
 
 from torch.utils.data import Dataset
@@ -12,13 +11,14 @@ from torchgeo.datasets import UCMerced as TGUCMerced
 from torchgeo.datasets.utils import Sample
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 
 class UCMerced(BenchDataset):
     """UC Merced's 2,100 RGB scenes and published 60/20/20 split."""
 
     name = "ucmerced"
+    data_dir = "ucmerced"
     task = "classification"
     num_classes = 21
     class_names: ClassVar[tuple[str, ...]] = (
@@ -44,24 +44,13 @@ class UCMerced(BenchDataset):
         "storagetanks",
         "tenniscourt",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1260, "val": 420, "test": 420}
-    supports_partitions = False
 
     # Train-split statistics in raw 0-255 units from scripts/compute_band_statistics.py.
-    # fmt: off
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec("aerial", "red", "R", mean=122.6146, std=55.8084, min=0, max=255, wavelength_um=0.65),
-        BandSpec("aerial", "green", "G", mean=124.0959, std=51.7905, min=0, max=255, wavelength_um=0.55),
-        BandSpec("aerial", "blue", "B", mean=114.2279, std=50.0025, min=0, max=255, wavelength_um=0.45),
-    ]
-    # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/ucmerced")``; torchgeo manages the layout below."""
-        return Path("data/ucmerced")
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(122.6146, 124.0959, 114.2279), std=(55.8084, 51.7905, 50.0025)
+    )
 
     def get_dataset(
         self,

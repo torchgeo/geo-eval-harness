@@ -19,7 +19,6 @@ class SpaceNet2(_OffsetMaskV2Dataset):
     name = "spacenet2"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 5186, "val": 1461, "test": 2961}
 

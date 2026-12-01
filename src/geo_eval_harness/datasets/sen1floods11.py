@@ -99,24 +99,19 @@ class Sen1Floods11Base(BenchDataset):
     correlated. A few val/test chips are entirely ignored.
     """
 
+    data_dir = "sen1floods11"
     task = "segmentation"
     num_classes = 2
     split_sizes: ClassVar[dict[str, int]] = {"train": 252, "val": 89, "test": 90}
     layer: ClassVar[str]
 
     @classmethod
-    def data_root(cls) -> Path:
-        """Return the release root shared by both sensors."""
-        return Path("data") / "sen1floods11"
-
-    @classmethod
     def split_chips(cls, root: Path, split: str) -> list[str]:
         """Return the official chips of *split*, checking that all their files exist."""
         cls.check_split(split)
         path = root / SPLIT_DIR / SPLIT_FILES[split]
-        hint = f"Run: geo-eval-harness download {cls.name}"
         if not path.is_file():
-            raise FileNotFoundError(f"Sen1Floods11: missing {path}. {hint}")
+            raise FileNotFoundError(f"Sen1Floods11: missing {path}")
         with path.open(newline="") as stream:
             chips = [row[0].removesuffix("_S1Hand.tif") for row in csv.reader(stream) if row]
         if len(chips) != cls.split_sizes[split]:
@@ -127,7 +122,7 @@ class Sen1Floods11Base(BenchDataset):
             for layer in ("S1Hand", "S2Hand", "LabelHand"):
                 if not (root / chip_path(chip, layer)).is_file():
                     raise FileNotFoundError(
-                        f"Sen1Floods11: missing {root / chip_path(chip, layer)}. {hint}"
+                        f"Sen1Floods11: missing {root / chip_path(chip, layer)}"
                     )
         return chips
 

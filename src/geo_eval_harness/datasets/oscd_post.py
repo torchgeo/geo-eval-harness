@@ -120,10 +120,9 @@ class OSCDPost(BenchDataset):
     """
 
     name = "oscd-post"
+    data_dir = "oscd-post"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
-    supports_partitions = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     tile_size: ClassVar[int] = 256
     split_cities: ClassVar[dict[str, tuple[str, ...]]] = {
@@ -153,11 +152,6 @@ class OSCDPost(BenchDataset):
     ]
     # fmt: on
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the torchgeo ``OSCD`` root."""
-        return Path("data") / "oscd-post"
-
     @staticmethod
     def image_dir(root: Path, city: str) -> Path:
         """Return the directory holding a city's 10 m post-image bands."""
@@ -177,9 +171,7 @@ class OSCDPost(BenchDataset):
             paths = [cls.label_path(root, city)]
             paths += [cls.image_dir(root, city) / f"{b.source_name}.tif" for b in cls.bands]
             if missing := [path for path in paths if not path.is_file()]:
-                raise FileNotFoundError(
-                    f"OSCD: missing {missing[0]}. Run: geo-eval-harness download oscd-post"
-                )
+                raise FileNotFoundError(f"OSCD: missing {missing[0]}")
             height, width = read_window(paths[0]).shape
             size = cls.tile_size
             tiles += [

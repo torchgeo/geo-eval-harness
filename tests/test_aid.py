@@ -50,5 +50,5 @@ def test_split_and_band_selection(
 
 def test_missing_split_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(FileNotFoundError, match="download aid"):
+    with pytest.raises(FileNotFoundError, match="AID split file not found"):
         AID().get_dataset("train")

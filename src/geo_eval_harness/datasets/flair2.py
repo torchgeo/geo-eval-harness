@@ -15,7 +15,6 @@ class FLAIR2(_V2Dataset):
     name = "flair2"
     task = "segmentation"
     num_classes = 13
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4049, "val": 1022, "test": 3022}
 

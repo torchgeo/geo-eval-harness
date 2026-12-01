@@ -99,9 +99,9 @@ def test_unknown_asset_type_is_rejected(root: Path) -> None:
         InfraBenchCLS().get_dataset("train")
 
 
-def test_missing_data_names_the_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_data_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(FileNotFoundError, match="download infrabench-cls"):
+    with pytest.raises(FileNotFoundError, match="Infra-Bench CLS not found"):
         InfraBenchCLS().get_dataset("train")
 
 

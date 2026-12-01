@@ -7,7 +7,7 @@ Standard V1 downloads use JSON tar shards instead.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 import h5py
 from torch.utils.data import Dataset
@@ -47,10 +47,7 @@ class GeoBenchv1(Dataset):
 
         self.dataset_dir = Path(root) / dataset_name
         if not self.dataset_dir.exists():
-            raise FileNotFoundError(
-                f"Dataset directory not found: {self.dataset_dir}. "
-                "Run `geo-eval-harness download geobench_v1`."
-            )
+            raise FileNotFoundError(f"Dataset directory not found: {self.dataset_dir}")
 
         self.sample_ids = read_split_ids(self.dataset_dir, partition, split)
 
@@ -89,6 +86,8 @@ class _V1Dataset(BenchDataset):
     ``recursix/geo-bench-1.0`` release, whose order matches the stored labels.
     """
 
+    task = "classification"
+    rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     supports_partitions = True
 
     @classmethod
@@ -116,25 +115,16 @@ class _V1Dataset(BenchDataset):
         source_bands = tuple(spec.source_name for spec in self.select_band_specs(bands))
 
         sharded_dir = V1_SHARDED_ROOT / self.name
-        hdf5_dir = self.data_root() / self.name
         if sharded_dir.exists() and any(sharded_dir.glob("shard_*.tar")):
             from ._v1_webdataset import GeoBenchv1Sharded
 
-            return GeoBenchv1Sharded(
-                root=V1_SHARDED_ROOT,
-                dataset_name=self.name,
-                split=v1_split,
-                partition=partition,
-                bands=source_bands,
-                transform=transform,
-            )
-        if not hdf5_dir.exists():
-            raise FileNotFoundError(
-                f"GeoBench V1 dataset '{self.name}' is not downloaded. "
-                f"Run `geo-eval-harness download {self.name}` first."
-            )
-        return GeoBenchv1(
-            root=self.data_root(),
+            reader, root = GeoBenchv1Sharded, V1_SHARDED_ROOT
+        elif (self.data_root() / self.name).exists():
+            reader, root = GeoBenchv1, self.data_root()
+        else:
+            raise FileNotFoundError(f"GeoBench V1 dataset '{self.name}' is not downloaded")
+        return reader(
+            root=root,
             dataset_name=self.name,
             split=v1_split,
             partition=partition,

@@ -3,7 +3,7 @@
 import logging
 import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 
@@ -461,26 +461,12 @@ class SegmentationSolver:
 
             desc = f"Epoch {epoch + 1}/{epochs}"
             batches = tqdm(train_loader, desc=desc, disable=not verbose)
-            for batch in batches:
-                if isinstance(batch, dict):
-                    images = batch["image"].to(self.device)
-                    masks = batch["mask"].to(self.device).long()
-                else:
-                    images, masks = batch[0].to(self.device), batch[1].to(self.device).long()
-
-                if masks.ndim == 4:
-                    masks = masks.squeeze(1)
+            for images, masks, doy in self._image_batches(batches):
                 if self._skip_small_batch(len(images), skip_logged=skip_logged):
                     skip_logged = True
                     tracker.skipped += 1
                     continue
-
-                self._train_step(
-                    images,
-                    masks,
-                    tracker,
-                    doy=batch.get("doy") if isinstance(batch, dict) else None,
-                )
+                self._train_step(images, masks, tracker, doy=doy)
 
             self._check_nonfinite(tracker)
             self._require_training_step(epoch + 1, tracker.steps)
@@ -713,21 +699,24 @@ class SegmentationSolver:
                 yield logits, masks
             return
 
-        for batch in data:
+        for images, masks, doy in self._image_batches(data):
+            with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
+                logits = self.model(images, doy=doy)
+            yield logits, masks
+
+    def _image_batches(
+        self, loader: Iterable
+    ) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]]:
+        """Yield device images, ``(B, H, W)`` long masks, and optional dates from a loader."""
+        for batch in loader:
             if isinstance(batch, dict):
-                images, masks = batch["image"], batch["mask"]
+                images, masks, doy = batch["image"], batch["mask"], batch.get("doy")
             else:
-                images, masks = batch[0], batch[1]
-            images = images.to(self.device)
-            masks = masks.to(self.device)
+                images, masks, doy = batch[0], batch[1], None
+            masks = masks.to(self.device).long()
             if masks.ndim == 4:
                 masks = masks.squeeze(1)
-            masks = masks.long()
-            with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                logits = self.model(
-                    images, doy=batch.get("doy") if isinstance(batch, dict) else None
-                )
-            yield logits, masks
+            yield images.to(self.device), masks, doy
 
     @torch.no_grad()
     def _evaluate(

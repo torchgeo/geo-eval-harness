@@ -12,7 +12,6 @@ class CloudSEN12(_V2Dataset):
     name = "cloudsen12"
     task = "segmentation"
     num_classes = 4
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 535, "test": 975}
 

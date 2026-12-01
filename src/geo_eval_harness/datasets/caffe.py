@@ -24,7 +24,6 @@ class CaFFe(_V2Dataset):
     name = "caffe"
     task = "segmentation"
     num_classes = 4
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 

@@ -150,12 +150,11 @@ class PLANTEUR(BenchDataset, Dataset):
     """
 
     name = "planteur"
+    data_dir = "planteur"
     task = "segmentation"
     num_classes = 8
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1896, "val": 411, "test": 443}
-    supports_partitions = False
 
     # Ordered as stored: the S2 mosaic channels, then S1. Statistics over all months of the
     # default train split, which every leave-one-island-out fold shares.
@@ -238,11 +237,6 @@ class PLANTEUR(BenchDataset, Dataset):
         }
         return sample if self.transform is None else self.transform(sample)
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data") / "planteur"``, shared by every fold."""
-        return Path("data") / "planteur"
-
     def _split_rows(self, split: str) -> list[tuple[str, int]]:
         """Return the converted-array rows of *split*."""
         size = np.load(self.data_root() / f"{split}_mask.npy", mmap_mode="r").shape[0]
@@ -267,9 +261,7 @@ class PLANTEUR(BenchDataset, Dataset):
             )
         path = self.data_root() / f"{split}_mask.npy"
         if not path.is_file():
-            raise FileNotFoundError(
-                f"PLANTEUR split not found: {path}. Run `geo-eval-harness download planteur` first."
-            )
+            raise FileNotFoundError(f"PLANTEUR split not found: {path}")
         indices = self.band_indices(bands)
         months = [int(i * NUM_MONTHS / steps) for i in range(steps)]
         return type(self)(

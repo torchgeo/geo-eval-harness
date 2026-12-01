@@ -14,16 +14,17 @@ from typing import Any, ClassVar, Literal
 import torch
 import torch.nn as nn
 from einops import rearrange
+from timm.layers import Mlp
 
 from geo_eval_harness.bands import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
 from ._band_mapping import S2_L2A_BANDS, BandMappingPolicy, map_to_model_bands, resolve_src_indices
+from ._image_size import resize_to_square
 from ._input_units import detect_input_unit, linear_power_to_db, to_s2_dn
 from ._normalization import NormalizationStrategy
 from ._pooling import pool_tokens
 from .interface import BenchModel
-from .torchgeo_models import _auto_resize
 
 logger = logging.getLogger(__name__)
 
@@ -120,20 +121,6 @@ class _TerraFMAttention(nn.Module):
         return self.proj(rearrange(attn @ v, "batch head token dim -> batch token (head dim)"))
 
 
-class _TerraFMMlp(nn.Module):
-    """Two-layer GELU feed-forward block."""
-
-    def __init__(self, dim: int, hidden_dim: int) -> None:
-        super().__init__()
-        self.fc1 = nn.Linear(dim, hidden_dim)
-        self.act = nn.GELU()
-        self.fc2 = nn.Linear(hidden_dim, dim)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply the feed-forward transform to ``(B, N, D)`` tokens."""
-        return self.fc2(self.act(self.fc1(x)))
-
-
 class _TerraFMBlock(nn.Module):
     """Pre-norm transformer block (``norm1`` -> attention -> ``norm2`` -> MLP)."""
 
@@ -142,7 +129,7 @@ class _TerraFMBlock(nn.Module):
         self.norm1 = nn.LayerNorm(dim, eps=1e-6)
         self.attn = _TerraFMAttention(dim, num_heads)
         self.norm2 = nn.LayerNorm(dim, eps=1e-6)
-        self.mlp = _TerraFMMlp(dim, int(dim * mlp_ratio))
+        self.mlp = Mlp(dim, int(dim * mlp_ratio))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Run one residual attention/MLP stage over ``(B, N, D)`` tokens."""
@@ -455,7 +442,7 @@ class TerraFMBench(BenchModel):
 
     def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
         if self.auto_resize:
-            images = _auto_resize(images, self.target_size)
+            images = resize_to_square(images, self.target_size)
         if self.modality == "s1":
             x = images[:, self.s1_indices]
             return self._apply_native(x) if self._native_pretrain else x

@@ -27,11 +27,11 @@ from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.hub import fetch_pinned_file
 
 from ._band_mapping import S2_L2A_BANDS, SAR_ORBIT_SENSORS, canonical_band_name, sar_polarization
+from ._image_size import require_input_size, resize_to_square, validate_fixed_img_size
 from ._input_units import InputUnit, detect_input_unit
 from ._normalization import NormalizationStrategy
 from ._pooling import pool_tokens
 from .interface import BenchModel
-from .torchgeo_models import _auto_resize
 
 logger = logging.getLogger(__name__)
 
@@ -296,17 +296,6 @@ def build_smarties_normalizer(
     return normalize
 
 
-def _validate_img_size(img_size: int) -> None:
-    """Reject an ``img_size`` that SMARTIES' 16 px patch grid cannot tile."""
-    if isinstance(img_size, bool) or not isinstance(img_size, int) or img_size <= 0:
-        raise ValueError(f"SMARTIES img_size must be a positive integer, got {img_size!r}.")
-    if img_size % SMARTIES_PATCH_SIZE:
-        raise ValueError(
-            f"SMARTIES img_size must be a multiple of the patch size {SMARTIES_PATCH_SIZE}, "
-            f"got {img_size}."
-        )
-
-
 def _sincos_pos_embed(embed_dim: int, grid_size: int) -> torch.Tensor:
     """Return MAE's fixed 2-D sin-cos embedding with a zero CLS slot, ``(1, 1 + G*G, D)``."""
     omega = 1.0 / 10000 ** (np.arange(embed_dim // 4, dtype=float) / (embed_dim / 4.0))
@@ -399,7 +388,7 @@ class SmartiesBench(BenchModel):
         **kwargs: Any,
     ) -> None:
         if img_size is not None:
-            _validate_img_size(img_size)
+            validate_fixed_img_size("SMARTIES", img_size, SMARTIES_PATCH_SIZE)
         if variant not in self._VARIANTS:
             raise ValueError(f"Unknown SMARTIES variant {variant!r}; choose base or large.")
         if s2_level not in ("l2a", "l1c"):
@@ -502,12 +491,9 @@ class SmartiesBench(BenchModel):
 
     def forward_tokens(self, images: torch.Tensor) -> torch.Tensor:
         """Return the normed ``(B, 1 + N, D)`` token sequence for normalized inputs."""
-        if self.img_size is not None and tuple(images.shape[-2:]) != (self.img_size,) * 2:
-            raise ValueError(
-                f"SMARTIES was built for {self.img_size}x{self.img_size} inputs, "
-                f"got {tuple(images.shape[-2:])}."
-            )
-        x = _auto_resize(images[:, self.plan.keep], self.input_size)
+        if self.img_size is not None:
+            require_input_size("SMARTIES", images, self.img_size)
+        x = resize_to_square(images[:, self.plan.keep], self.input_size)
         x = self.embed_patches(x)
         x = torch.cat((self.cls_token.expand(x.shape[0], -1, -1), x), dim=1) + self.pos_embed
         for block in self.blocks:

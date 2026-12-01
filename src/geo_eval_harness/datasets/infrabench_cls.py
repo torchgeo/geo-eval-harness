@@ -81,13 +81,12 @@ class InfraBenchCLS(BenchDataset):
     """
 
     name = "infrabench-cls"
+    data_dir = "infrabench_cls"
     task = "classification"
     num_classes = len(CLASS_NAMES)
     class_names = CLASS_NAMES
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 13087, "val": 2856, "test": 2813}
-    supports_partitions = False
 
     # Train-split statistics in stored units; see scripts/compute_band_statistics.py.
     # fmt: off
@@ -104,11 +103,6 @@ class InfraBenchCLS(BenchDataset):
     ]
     # fmt: on
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/infrabench_cls")``, holding the cells and split file."""
-        return Path("data/infrabench_cls")
-
     def get_dataset(
         self,
         split: str,
@@ -124,10 +118,7 @@ class InfraBenchCLS(BenchDataset):
         split_file = root / SPLIT_FILE
         cells = sorted(p for p in root.glob(CELL_GLOB) if p.is_dir())
         if not split_file.is_file() or not cells:
-            raise FileNotFoundError(
-                f"Infra-Bench CLS not found under {root}. "
-                "Run `geo-eval-harness download infrabench-cls` first."
-            )
+            raise FileNotFoundError(f"Infra-Bench CLS not found under {root}")
         table = pd.read_parquet(split_file, columns=["asset_id", "split"])
         assigned = dict(zip(table["asset_id"].astype(str), table["split"], strict=True))
 

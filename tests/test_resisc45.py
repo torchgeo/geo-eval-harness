@@ -37,7 +37,6 @@ def patched(monkeypatch: pytest.MonkeyPatch) -> RESISC45:
 class TestMetadata:
     def test_declared_shape_matches_bands(self) -> None:
         bench = RESISC45()
-        assert bench.num_channels == 3
         assert [b.name for b in bench.bands] == ["red", "green", "blue"]
         assert bench.rgb_indices == [0, 1, 2]
 
