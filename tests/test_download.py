@@ -25,6 +25,7 @@ from geo_eval_harness.datasets import (
 )
 from geo_eval_harness.datasets.geobench_v1 import _V1Dataset
 from geo_eval_harness.datasets.geobench_v2 import V2_REVISIONS, list_v2_datasets, v2_checksums
+from geo_eval_harness.datasets.loading import collection_datasets, download_name
 from geo_eval_harness.download import (
     DEFAULT_V2_DATASETS,
     download_datasets,
@@ -156,7 +157,6 @@ def test_download_geobench_v1_uses_verified_json_shards(
         revision="18c293d3a963c73e8e055a2fef6fca9e029c6e95",
         local_dir=tmp_path / "classification_v1.0_wds",
         allow_patterns=[f"{name}/*" for name in selected],
-        cache_dir=None,
     )
     assert not (tmp_path / "classification_v1.0").exists()
     for name in selected:
@@ -199,7 +199,7 @@ def test_v1_requires_explicit_download_before_loading(
     monkeypatch.setattr(geobench_v1, "V1_ROOT", tmp_path / "hdf5")
     monkeypatch.setattr(geobench_v1, "V1_SHARDED_ROOT", root)
     bench = get_bench_dataset_class("m-eurosat")()
-    with pytest.raises(FileNotFoundError, match="download m-eurosat"):
+    with pytest.raises(FileNotFoundError, match="'m-eurosat' is not downloaded"):
         bench.get_dataset("train", bands=tuple(bench.rgb_bands))
     v1_download.assert_not_called()
 
@@ -287,7 +287,6 @@ def test_checksum_manifests_are_well_formed(manifest: str) -> None:
 
 
 def test_v2_pins_cover_every_dataset_and_archive() -> None:
-    assert set(V2_REVISIONS) == set(list_v2_datasets())
     assert all(re.fullmatch(r"[0-9a-f]{40}", revision) for revision in V2_REVISIONS.values())
     assert all(v2_checksums(name) for name in V2_REVISIONS)
     assert len(v2_checksums("pastis")) == len(v2_checksums("dynamic_earthnet")) == 3
@@ -320,7 +319,6 @@ def test_download_geobench_v2_uses_dataset_specific_huggingface_root(
         revision="a31f44bd17e4889c33777576068a14461c9e436a",
         local_dir=tmp_path / "burn_scars",
         allow_patterns=None,
-        cache_dir=None,
     )
 
 
@@ -418,6 +416,13 @@ def test_download_ucmerced_verifies_checksums_for_every_split(tmp_path: Path) ->
         mock.call(root=str(out / "ucmerced"), split=split, download=True, checksum=True)
         for split in ("train", "val", "test")
     ]
+
+
+def test_every_registered_download_target_has_a_downloader() -> None:
+    assert set(collection_datasets("geobench_v2")) == set(DEFAULT_V2_DATASETS)
+    assert {download_name(name) for name in list_datasets()} <= set(download.DOWNLOADABLE_DATASETS)
+    for target in download.STANDALONE_DATASETS:
+        assert callable(getattr(download, f"download_{target.replace('-', '_')}"))
 
 
 def test_download_datasets_dispatches_only_selected_names(tmp_path: Path) -> None:

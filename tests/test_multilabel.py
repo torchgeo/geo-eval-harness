@@ -14,6 +14,8 @@ from tests.support.numerical import isolated_torch_rng as isolated_torch_rng
 
 pytestmark = pytest.mark.usefixtures("isolated_torch_rng")
 
+_cuda_available = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+
 
 @pytest.fixture
 def multilabel_data():
@@ -60,26 +62,15 @@ def singlelabel_data():
     }
 
 
-def _reference_neighbors(train: np.ndarray, queries: np.ndarray, k: int, metric: str) -> np.ndarray:
-    if metric == "l2":
-        scores = -((queries[:, None] - train[None]) ** 2).sum(axis=2)
-    else:
-        if metric == "cosine":
-            train = train / np.linalg.norm(train, axis=1, keepdims=True)
-            queries = queries / np.linalg.norm(queries, axis=1, keepdims=True)
-        scores = queries @ train.T
-    return np.argsort(-scores, axis=1)[:, :k]
-
-
-@pytest.mark.parametrize("metric", ["l2", "ip", "cosine"])
 @pytest.mark.parametrize("multi_label", [False, True])
-def test_knn_votes_follow_metric_neighbors(metric: str, *, multi_label: bool) -> None:
+def test_knn_votes_follow_euclidean_neighbors(*, multi_label: bool) -> None:
     rng = np.random.default_rng(0)
     train = rng.standard_normal((40, 6)).astype(np.float32)
     queries = rng.standard_normal((9, 6)).astype(np.float32)
     labels = (rng.random((40, 4)) > 0.5).astype(np.int64) if multi_label else rng.integers(0, 5, 40)
-    classifier = KNNClassifier(n_neighbors=3, metric=metric).fit(train, labels)
-    neighbors = _reference_neighbors(train, queries, 3, metric)
+    classifier = KNNClassifier(n_neighbors=3).fit(train, labels)
+    distances = ((queries[:, None] - train[None]) ** 2).sum(axis=2)
+    neighbors = np.argsort(distances, axis=1)[:, :3]
     votes = labels[neighbors] if multi_label else np.eye(5)[labels[neighbors]]
     probabilities = votes.mean(axis=1)
     np.testing.assert_allclose(classifier.predict_proba(queries), probabilities, rtol=1e-6)
@@ -87,11 +78,10 @@ def test_knn_votes_follow_metric_neighbors(metric: str, *, multi_label: bool) ->
         classifier.predict(queries),
         probabilities > 0.5 if multi_label else probabilities.argmax(axis=1),
     )
-    assert classifier.multi_label is multi_label
 
 
 def test_chunked_search_matches_exact_neighbors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Chunk boundaries and a TF32-friendly matmul setting must not change the neighbours."""
+    """Chunk boundaries and a TF32-friendly matmul setting must not change the neighbors."""
     rng = np.random.default_rng(1)
     train = rng.standard_normal((500, 64)).astype(np.float32)
     queries = rng.standard_normal((53, 64)).astype(np.float32)
@@ -124,10 +114,6 @@ class TestKNNClassifier:
         with pytest.raises(ValueError, match="positive integer"):
             KNNClassifier(n_neighbors=n_neighbors)
 
-    def test_rejects_unknown_metric(self):
-        with pytest.raises(ValueError, match="metric must be one of"):
-            KNNClassifier(metric="manhattan")  # type: ignore[arg-type]
-
 
 class TestBootstrapMAP:
     def test_bootstrap_map_basic(self):
@@ -157,9 +143,6 @@ class TestBootstrapMAP:
         y_scores = np.eye(5, dtype=np.float32)
 
         assert bootstrap_map(y_true, y_scores, n_boot=50, seed=0) == pytest.approx((1.0, 1.0, 1.0))
-
-
-_cuda_available = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
 
 
 class TestKNNGPUPath:

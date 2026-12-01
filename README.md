@@ -102,7 +102,7 @@ geo-eval-harness flops --model rcf --device cpu --band-configs rgb \
   --seg-heads --output results/my_compute_cost.csv
 ```
 
-`run`, `flops`, and `profile` share `--output-dir` for a common output root and `--output` for an exact file path that takes precedence. Image runs retain their `models/`, `profiles/`, and `intrinsic_dim/` subdirectories. Standalone profiling writes `profile.json` beneath an explicit output root.
+`run`, `flops`, and `profile` share `--output-dir` for a common output root and `--output` for an exact file path that takes precedence. Image runs retain their `models/`, `profiles/`, `intrinsic_dim/`, and `few_shot/` subdirectories. Standalone profiling writes `profile.json` beneath an explicit output root.
 
 Both accept `--config` and `--dry-run`. See
 [`docs/examples/profile.yaml`](https://github.com/torchgeo/geo-eval-harness/blob/main/docs/examples/profile.yaml),

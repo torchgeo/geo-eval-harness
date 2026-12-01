@@ -61,7 +61,7 @@ def test_missing_pair_and_invalid_labels_fail(
     with pytest.raises(ValueError, match="native labels outside"):
         dataset[0]
     path.unlink()
-    with pytest.raises(FileNotFoundError, match="geo-eval-harness download openearthmap-sar"):
+    with pytest.raises(FileNotFoundError, match="missing 1 TIFFs"):
         OpenEarthMapSAR().get_dataset("train")
 
 

@@ -30,7 +30,7 @@ The installed ``geo-eval-harness`` command, ``python -m geo_eval_harness``, and
     a CSV. Accepts its own ``--config``, ``--config-help``, band/head
     selections, timing, output, and resume flags.
 
-All measurement commands share ``--output-dir`` for an output root and ``--output`` for an explicit file that takes precedence. CSV commands default to the ``results`` root; profiling defaults to stdout. Image runs keep ``models/``, ``profiles/``, and ``intrinsic_dim/`` subdirectories under the root unless an explicit file combines them.
+All measurement commands share ``--output-dir`` for an output root and ``--output`` for an explicit file that takes precedence. CSV commands default to the ``results`` root; profiling defaults to stdout. Image runs keep ``models/``, ``profiles/``, ``intrinsic_dim/``, and ``few_shot/`` subdirectories under the root unless an explicit file combines them.
 
 All measurement commands support ``--dry-run``. See
 :doc:`/user/configuration` for exact YAML fields.

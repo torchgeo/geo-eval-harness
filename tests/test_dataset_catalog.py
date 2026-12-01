@@ -20,12 +20,14 @@ from geo_eval_harness.datasets import (
     list_datasets,
     loading,
 )
-from geo_eval_harness.datasets.geobench_v2 import _V2_REGISTRY
+from geo_eval_harness.datasets.geobench_v2 import _V2_SOURCES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from torch.utils.data import Dataset
+
+_CLASSIFICATION = [name for name in list_datasets() if get_dataset_task(name) == "classification"]
 
 
 @pytest.fixture(params=["classification", "segmentation"])
@@ -60,7 +62,7 @@ def registered_dataset(
     monkeypatch.setitem(
         loading._REGISTRY_SPEC,
         TinyDataset.name,
-        ("_catalog_test", "TinyDataset", TinyDataset.task),
+        loading.DatasetEntry("_catalog_test", "TinyDataset", TinyDataset.task, TinyDataset.name),
     )
     return TinyDataset
 
@@ -118,9 +120,6 @@ def test_catalog_task_matches_registered_wrapper(capsys: pytest.CaptureFixture[s
     assert not mismatches
 
 
-_CLASSIFICATION = [name for name in list_datasets() if get_dataset_task(name) == "classification"]
-
-
 @pytest.mark.parametrize("name", _CLASSIFICATION)
 def test_classification_class_names_match_num_classes(name: str) -> None:
     cls = get_bench_dataset_class(name)
@@ -128,11 +127,11 @@ def test_classification_class_names_match_num_classes(name: str) -> None:
     assert len(set(cls.class_names)) == cls.num_classes
 
 
-@pytest.mark.parametrize("name", sorted(set(_CLASSIFICATION) & set(_V2_REGISTRY)))
+@pytest.mark.parametrize("name", sorted(set(_CLASSIFICATION) & set(_V2_SOURCES)))
 def test_v2_class_names_follow_upstream_label_order(name: str) -> None:
     import geobench_v2.datasets
 
-    upstream = getattr(geobench_v2.datasets, _V2_REGISTRY[name])
+    upstream = getattr(geobench_v2.datasets, _V2_SOURCES[name].upstream_class)
     assert get_bench_dataset_class(name).class_names == tuple(upstream.classes)
 
 
@@ -157,6 +156,22 @@ def test_m_eurosat_band_labels_match_raw_eurosat_statistics() -> None:
 def test_unknown_dataset_task_raises() -> None:
     with pytest.raises(KeyError, match="unregistered-dataset"):
         get_dataset_task("unregistered-dataset")
+
+
+def test_spectral_bands_declare_wavelengths() -> None:
+    # SAR and elevation have no optical wavelength; CaFFe and BRIGHT RGB repeat SAR as gray RGB.
+    non_spectral = {"s1", "s1_asc", "s1_desc", "sar", "dem", "elevation"}
+    sar_as_rgb = {"caffe", "bright-post-sar-rgb"}
+    missing = {
+        name: [
+            b.name
+            for b in get_bench_dataset_class(name).bands
+            if b.wavelength_um is None and b.sensor not in non_spectral
+        ]
+        for name in list_datasets()
+        if name not in sar_as_rgb
+    }
+    assert not {name: bands for name, bands in missing.items() if bands}
 
 
 def test_public_export_matches_registry() -> None:
@@ -188,8 +203,10 @@ def test_catalog_queries_do_not_import_wrappers_or_ml() -> None:
 import json
 import sys
 from geo_eval_harness.cli import main
-from geo_eval_harness.datasets.loading import _REGISTRY_SPEC
-_REGISTRY_SPEC['catalog-test'] = ('_unimportable', 'TinyDataset', 'segmentation')
+from geo_eval_harness.datasets.loading import _REGISTRY_SPEC, DatasetEntry
+_REGISTRY_SPEC['catalog-test'] = DatasetEntry(
+    '_unimportable', 'TinyDataset', 'segmentation', 'catalog-test'
+)
 for arguments in json.loads(sys.argv[1]):
     print('query:', arguments, file=sys.stderr, flush=True)
     try:
@@ -199,8 +216,8 @@ for arguments in json.loads(sys.argv[1]):
     assert not {'torch', 'torchgeo', 'timm', 'numpy', 'pandas', 'geobench_v2'} & sys.modules.keys()
     assert not any(name.startswith('geo_eval_harness.models') for name in sys.modules)
     assert not any(
-        f'geo_eval_harness.datasets.{spec[0]}' in sys.modules
-        for spec in _REGISTRY_SPEC.values()
+        f'geo_eval_harness.datasets.{entry.module}' in sys.modules
+        for entry in _REGISTRY_SPEC.values()
     )
 """
     result = subprocess.run(

@@ -1,7 +1,7 @@
 # Copyright (c) TorchGeo Contributors. All rights reserved.
 # Licensed under the MIT License.
 
-"""Sen1Floods11 hand-labelled flood-water segmentation from Sentinel-1 or Sentinel-2."""
+"""Sen1Floods11 hand-labeled flood-water segmentation from Sentinel-1 or Sentinel-2."""
 
 import csv
 from collections.abc import Callable
@@ -87,7 +87,7 @@ class Sen1Floods11Base(BenchDataset):
     """Shared splits and loading for the two Sen1Floods11 sensors.
 
     Source: Sen1Floods11 v1.1 (Bonafilia et al., CVPRW 2020), public GCS bucket
-    ``gs://sen1floods11``. Only the hand-labelled chips of the official
+    ``gs://sen1floods11``. Only the hand-labeled chips of the official
     ``flood_{train,valid,test}_data.csv`` splits are used (252/89/90; the Bolivia hold-out and
     the weak labels are not). Chips are 512 x 512 in EPSG:4326 at about 10 m.
 
@@ -99,25 +99,19 @@ class Sen1Floods11Base(BenchDataset):
     correlated. A few val/test chips are entirely ignored.
     """
 
+    data_dir = "sen1floods11"
     task = "segmentation"
     num_classes = 2
     split_sizes: ClassVar[dict[str, int]] = {"train": 252, "val": 89, "test": 90}
     layer: ClassVar[str]
 
     @classmethod
-    def data_root(cls) -> Path:
-        """Return the release root shared by both sensors."""
-        return Path("data") / "sen1floods11"
-
-    @classmethod
     def split_chips(cls, root: Path, split: str) -> list[str]:
         """Return the official chips of *split*, checking that all their files exist."""
-        if split not in SPLIT_FILES:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        cls.check_split(split)
         path = root / SPLIT_DIR / SPLIT_FILES[split]
-        hint = f"Run: geo-eval-harness download {cls.name}"
         if not path.is_file():
-            raise FileNotFoundError(f"Sen1Floods11: missing {path}. {hint}")
+            raise FileNotFoundError(f"Sen1Floods11: missing {path}")
         with path.open(newline="") as stream:
             chips = [row[0].removesuffix("_S1Hand.tif") for row in csv.reader(stream) if row]
         if len(chips) != cls.split_sizes[split]:
@@ -128,7 +122,7 @@ class Sen1Floods11Base(BenchDataset):
             for layer in ("S1Hand", "S2Hand", "LabelHand"):
                 if not (root / chip_path(chip, layer)).is_file():
                     raise FileNotFoundError(
-                        f"Sen1Floods11: missing {root / chip_path(chip, layer)}. {hint}"
+                        f"Sen1Floods11: missing {root / chip_path(chip, layer)}"
                     )
         return chips
 
@@ -143,7 +137,7 @@ class Sen1Floods11Base(BenchDataset):
         """Load raw float32 values for the selected bands and the shared two-class mask."""
         if partition != "default":
             raise ValueError(f"{type(self).__name__} supports only the default partition")
-        indices = [self.bands.index(spec) for spec in self.select_band_specs(bands)]
+        indices = self.band_indices(bands)
         fill = np.array([spec.mean for spec in self.bands], dtype=np.float32)
         root = self.data_root()
         return Sen1Floods11Dataset(

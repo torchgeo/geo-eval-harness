@@ -19,11 +19,6 @@ from geo_eval_harness.devices import resolve_device
 
 logger = logging.getLogger(__name__)
 
-
-class DegenerateManifoldError(ValueError):
-    """Raised when an estimator returns a non-finite intrinsic dimension."""
-
-
 SUPPORTED_ESTIMATORS: tuple[str, ...] = get_args(IntrinsicDimensionEstimator)
 
 FEATURE_SPECTRUM_METRICS: tuple[str, ...] = (
@@ -33,6 +28,10 @@ FEATURE_SPECTRUM_METRICS: tuple[str, ...] = (
     "pc10_variance_ratio",
     "spectral_anisotropy",
 )
+
+
+class DegenerateManifoldError(ValueError):
+    """Raised when an estimator returns a non-finite intrinsic dimension."""
 
 
 class DegenerateSpectrumError(ValueError):
@@ -162,7 +161,7 @@ def _two_nearest_distances(X: torch.Tensor) -> torch.Tensor:
 
 
 def _drop_zero_distance_rows(X_tensor: torch.Tensor) -> torch.Tensor:
-    """Drop rows with zero computed nearest-neighbour distances.
+    """Drop rows with zero computed nearest-neighbor distances.
 
     TwoNN fits ``sum(x * y) / sum(x * x)`` over ``x = log(mu)``, where ``mu = d2 / d1``.
     Zero distances can leave ``mu = 0`` after clamping, producing ``log(0) = -inf`` and a NaN slope.
@@ -175,7 +174,7 @@ def _drop_zero_distance_rows(X_tensor: torch.Tensor) -> torch.Tensor:
     n_drop = int((~keep).sum().item())
     if n_drop > 0:
         logger.info(
-            "[intrinsic-dim] dropped %d rows with zero-distance neighbours "
+            "[intrinsic-dim] dropped %d rows with zero-distance neighbors "
             "(%d -> %d) before estimation.",
             n_drop,
             X_tensor.shape[0],

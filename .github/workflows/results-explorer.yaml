@@ -41,7 +41,7 @@ on:
       - "src/geo_eval_harness/resume.py"
   workflow_dispatch:
 
-# Serialise: two runs regenerating the same page would race on the branch.
+# Serialize: two runs regenerating the same page would race on the branch.
 # Don't cancel an in-flight main run -- a half-opened PR is worse than a slow one.
 concurrency:
   group: results-explorer-${{ github.ref }}

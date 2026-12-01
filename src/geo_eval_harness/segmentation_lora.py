@@ -23,7 +23,7 @@ class _LoRAWeightDelta(nn.Module):
     timm's Swin V2 attention passes ``qkv.weight`` to ``F.linear`` (to add its q/v bias), and
     torch's fused Transformer kernels read ``linear1``/``linear2``/``out_proj`` weights directly,
     instead of calling those modules, so PEFT adapters, which wrap the module forward, never run.
-    A parametrization updates the weight wherever it is read. Initialisation matches PEFT's
+    A parametrization updates the weight wherever it is read. Initialization matches PEFT's
     default: Kaiming-uniform ``lora_A`` and zero ``lora_B``.
     """
 
@@ -178,7 +178,7 @@ def merged_lora(model: nn.Module) -> Generator[None, None, None]:
 def set_lora_train_mode(model: nn.Module) -> None:
     """Put LoRA adapter modules in train mode and every other module in eval mode.
 
-    Pretrained dropout, stochastic depth, and normalisation statistics then behave as at inference,
+    Pretrained dropout, stochastic depth, and normalization statistics then behave as at inference,
     so backbones differ only in their adapted weights during fine-tuning.
     """
     model.eval()

@@ -43,11 +43,11 @@ def test_band_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
 
 @pytest.mark.usefixtures("small_levir_cd_post")
-def test_incomplete_split_names_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_incomplete_split_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     directory = write_levir_cd_post_files(tmp_path)
     monkeypatch.chdir(tmp_path)
     (directory / "label" / "test_2.png").unlink()
-    with pytest.raises(FileNotFoundError, match="geo-eval-harness download levir-cd-post"):
+    with pytest.raises(FileNotFoundError, match="does not hold exactly"):
         LEVIRCDPost().get_dataset("test")
 
 

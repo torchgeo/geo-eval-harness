@@ -6,7 +6,6 @@ import pandas as pd
 import pytest
 
 from geo_eval_harness.config.run import RunConfig
-from geo_eval_harness.main import _resolve_output_path
 from geo_eval_harness.results import (
     load_results,
     model_results_path,
@@ -32,23 +31,7 @@ def test_model_results_path_sanitizes_names(tmp_path: Path) -> None:
     assert model_results_path(tmp_path, "family/my_model") == tmp_path / "family_my_model.csv"
 
 
-def test_resolve_output_path_prefers_explicit_output():
-    cfg = RunConfig.model_validate(
-        {
-            "output": {"file": "results/scratch.csv"},
-            "model": {"name": "rcf"},
-            "datasets": ["m-eurosat"],
-        }
-    )
-    assert _resolve_output_path(cfg) == "results/scratch.csv"
-
-
-def test_resolve_output_path_derives_per_model_file():
-    cfg = RunConfig.model_validate({"model": {"name": "rcf"}, "datasets": ["m-eurosat"]})
-    assert _resolve_output_path(cfg) == str(model_results_path("results/models", "rcf"))
-
-
-def test_resolve_output_path_requires_a_model_name():
+def test_run_config_requires_a_model_name():
     with pytest.raises(ValueError, match="name"):
         RunConfig.model_validate({"model": {}, "datasets": ["m-eurosat"]})
 
@@ -196,3 +179,21 @@ def test_load_results_relabels_olmoearth_normalization(tmp_path):
     assert df.loc["olmoearth_v1_base", "normalization"] == "model_native"
     assert df.loc["olmoearth_v1_base_cls", "normalization"] == "model_native"
     assert df.loc["tgeo_croma_base", "normalization"] == "bandspec_zscore"
+
+
+def test_load_results_keeps_distinct_episodes_and_drops_episode_reruns(tmp_path: Path) -> None:
+    episode = {"method": "linear-fewshot", "config_hash": "abc123"}
+    pd.DataFrame(
+        [
+            _dedup_row(**episode, shots=1, episode_seed=0, metric_value=0.5),
+            _dedup_row(**episode, shots=1, episode_seed=1, metric_value=0.6),
+            _dedup_row(**episode, shots=5, episode_seed=0, metric_value=0.7),
+            _dedup_row(**episode, shots=1, episode_seed=0, metric_value=0.55),
+        ]
+    ).to_csv(tmp_path / "a.csv", index=False)
+    df = load_results(tmp_path)
+    assert sorted(zip(df["shots"], df["episode_seed"], df["metric_value"], strict=True)) == [
+        (1, 0, 0.55),
+        (1, 1, 0.6),
+        (5, 0, 0.7),
+    ]

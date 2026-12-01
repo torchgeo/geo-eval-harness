@@ -34,6 +34,9 @@ requires_olmoearth = pytest.mark.skipif(
     reason="olmoearth-pretrain-minimal not installed (pip install 'geo-eval-harness[olmoearth]')",
 )
 
+# Embedding widths from the released Hugging Face model configs.
+EXPECTED_DIM = {"nano": 128, "tiny": 192, "small": 384, "base": 768, "large": 1024}
+
 
 def _rgb_bands() -> list[BandSpec]:
     return [
@@ -336,7 +339,7 @@ def test_landsat_dataset_scaling_is_unclipped_and_precedes_imputation(
     images = torch.tensor([0.0, 40.0, 80.0, 120.0, 160.0, 200.0]).view(1, 6, 1, 1)
     group = model._sensor_groups[0]
     actual = model.normalize_sensor_group(images, group)
-    # B8 and B1 copy B3 and B2, B9 copies B6; the thermal bands have no neighbour.
+    # B8 and B1 copy B3 and B2, B9 copies B6; the thermal bands have no neighbor.
     expected = np.array([0, -0.5, -0.5, 0, 0.5, 1, 1.5, 2, 1.5, 0, 0])
     np.testing.assert_allclose(actual, expected.reshape(1, 1, 1, 1, 11))
 
@@ -498,10 +501,6 @@ def test_every_released_checkpoint_is_pinned() -> None:
     assert all(re.fullmatch(r"[0-9a-f]{40}", r) for r in olmoearth.CHECKPOINT_REVISIONS.values())
     assert set(checksums) == {f"{n}/{f}" for n in names for f in ("config.json", "weights.pth")}
     assert all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in checksums.values())
-
-
-# Embedding widths from the released Hugging Face model configs.
-EXPECTED_DIM = {"nano": 128, "tiny": 192, "small": 384, "base": 768, "large": 1024}
 
 
 @requires_olmoearth

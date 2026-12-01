@@ -70,7 +70,7 @@ def _seg_head_gflops(
     probe._features.clear()
     with torch.inference_mode():
         probe.backbone(x)
-    features = [probe._process_feature(probe._features[n]) for n in probe.layer_names]
+    features = list(probe._hooked_features(0))
 
     class _HeadOnly(nn.Module):
         def __init__(self, head: nn.Module) -> None:

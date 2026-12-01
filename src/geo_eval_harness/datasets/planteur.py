@@ -28,16 +28,16 @@ SENSOR_ARRAYS: dict[str, tuple[str, tuple[int, ...], type]] = {
 }
 
 
-def _patch_centres(metadata_path: Path) -> dict[int, tuple[str, float, float]]:
+def _patch_centers(metadata_path: Path) -> dict[int, tuple[str, float, float]]:
     """Return ``{patch id: (island, lon, lat)}`` from the release's ``metadata.geojson``."""
     features = json.loads(metadata_path.read_text())["features"]
-    centres = {}
+    centers = {}
     for feature in features:
         ring = np.asarray(feature["geometry"]["coordinates"][0], dtype=np.float64)
         lon, lat = ring[:-1].mean(axis=0)
         properties = feature["properties"]
-        centres[int(properties["ID_PATCH"])] = (properties["Island"], float(lon), float(lat))
-    return centres
+        centers[int(properties["ID_PATCH"])] = (properties["Island"], float(lon), float(lat))
+    return centers
 
 
 def to_db(backscatter: np.ndarray) -> np.ndarray:
@@ -76,7 +76,7 @@ def convert_planteur(upstream: Path, target: Path, *, expected_sizes: dict[str, 
     """Stack the release's per-patch monthly arrays into one memory-mappable file per split.
 
     Writes ``<split>_s2.npy``, ``<split>_s1.npy`` (backscatter in dB) and ``<split>_mask.npy`` plus
-    ``metadata.csv`` (patch id, split, island, centre lon/lat) under *target*, and copies
+    ``metadata.csv`` (patch id, split, island, center lon/lat) under *target*, and copies
     the leave-one-island-out lists to ``loio.json``.
 
     Args:
@@ -89,7 +89,7 @@ def convert_planteur(upstream: Path, target: Path, *, expected_sizes: dict[str, 
         ValueError: If the split sizes or any per-patch array shape differ from the release.
     """
     splits = json.loads((upstream / "splits" / "443.json").read_text())["splits"]
-    centres = _patch_centres(upstream / "metadata.geojson")
+    centers = _patch_centers(upstream / "metadata.geojson")
     target.mkdir(parents=True, exist_ok=True)
     rows = []
     for split in SPLITS:
@@ -103,7 +103,7 @@ def convert_planteur(upstream: Path, target: Path, *, expected_sizes: dict[str, 
         for name in (*SENSOR_ARRAYS, "mask"):
             (target / f"{split}_{name}.npy.tmp").replace(target / f"{split}_{name}.npy")
         for patch_id in ids:
-            island, lon, lat = centres[patch_id]
+            island, lon, lat = centers[patch_id]
             rows.append((patch_id, split, island, f"{lon:.6f}", f"{lat:.6f}"))
         logger.info("Converted PLANTEUR %s split (%d patches).", split, len(ids))
     with (target / "metadata.csv").open("w", newline="") as stream:
@@ -129,7 +129,7 @@ class PLANTEUR(BenchDataset, Dataset):
 
     Guadeloupe, Martinique, Guyane, Réunion, Mayotte and Saint-Martin: 2,750 patches of
     128x128 px at 10 m with twelve 2019 monthly mosaics of Sentinel-2 L2A (12 bands) and
-    Sentinel-1 RTC (VV, VH backscatter in dB), labelled from the French Land Parcel
+    Sentinel-1 RTC (VV, VH backscatter in dB), labeled from the French Land Parcel
     Identification System (RPG 2019). Classes: 0 Background, 1 Meadow,
     2 Fruits/vegetables/flowers, 3 Orchard, 4 Sugarcane, 5 Banana, 6 Pineapple,
     7 Tropical tuber; 255 is void (crops outside the taxonomy), which the segmentation
@@ -150,12 +150,11 @@ class PLANTEUR(BenchDataset, Dataset):
     """
 
     name = "planteur"
+    data_dir = "planteur"
     task = "segmentation"
     num_classes = 8
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1896, "val": 411, "test": 443}
-    supports_partitions = False
 
     # Ordered as stored: the S2 mosaic channels, then S1. Statistics over all months of the
     # default train split, which every leave-one-island-out fold shares.
@@ -238,11 +237,6 @@ class PLANTEUR(BenchDataset, Dataset):
         }
         return sample if self.transform is None else self.transform(sample)
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data") / "planteur"``, shared by every fold."""
-        return Path("data") / "planteur"
-
     def _split_rows(self, split: str) -> list[tuple[str, int]]:
         """Return the converted-array rows of *split*."""
         size = np.load(self.data_root() / f"{split}_mask.npy", mmap_mode="r").shape[0]
@@ -259,8 +253,7 @@ class PLANTEUR(BenchDataset, Dataset):
     ) -> Self:
         """Return a new instance holding *split*, with *time_steps* evenly spaced months."""
         del partition
-        if split not in SPLITS:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         steps = 1 if time_steps is None else int(time_steps)
         if not 1 <= steps <= NUM_MONTHS:
             raise ValueError(
@@ -268,10 +261,8 @@ class PLANTEUR(BenchDataset, Dataset):
             )
         path = self.data_root() / f"{split}_mask.npy"
         if not path.is_file():
-            raise FileNotFoundError(
-                f"PLANTEUR split not found: {path}. Run `geo-eval-harness download planteur` first."
-            )
-        indices = [self.bands.index(spec) for spec in self.select_band_specs(bands)]
+            raise FileNotFoundError(f"PLANTEUR split not found: {path}")
+        indices = self.band_indices(bands)
         months = [int(i * NUM_MONTHS / steps) for i in range(steps)]
         return type(self)(
             self.data_root(),

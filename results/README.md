@@ -15,6 +15,7 @@ These files are the up-to-date benchmark data read by `scripts/regen_leaderboard
 | `compute_cost.md`, `compute_cost_coverage.csv`, `compute_cost_provenance.json` | Companion protocol notes, requested-cell coverage matrix, and hardware/software provenance metadata for `compute_cost.csv`. |
 | `intrinsic_dim/<model>.csv` | Per-model intrinsic-dimension estimates and centered feature-spectrum diagnostics (`method=intrinsic_dim`). |
 | `profiles/<model>.csv` | Per-model runtime profile rows (`method=profile`). |
+| `few_shot/<model>.csv` | Per-model few-shot linear probe episodes (`method=linear-fewshot`). |
 
 ## Historical One-Off Studies
 

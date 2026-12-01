@@ -2,10 +2,10 @@
 
 import logging
 import os
-from collections.abc import Callable, Iterator, Sequence, Sized
+from collections.abc import Callable, Iterator, Mapping, Sequence, Sized
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict
 
 import numpy as np
 import torch
@@ -21,6 +21,7 @@ from geo_eval_harness.config.presets import (
     NORMALIZATIONS,
     ModelPreset,
     build_model,
+    load_model_preset,
     recorded_normalization,
     resolve_run_config,
 )
@@ -33,6 +34,8 @@ from geo_eval_harness.datasets import (
     list_datasets,
 )
 from geo_eval_harness.devices import resolve_device
+from geo_eval_harness.epoch_metrics import EpochMetricsWriter
+from geo_eval_harness.few_shot import few_shot_indices
 from geo_eval_harness.intrinsic_dim import (
     FEATURE_SPECTRUM_METRICS,
     DegenerateManifoldError,
@@ -40,11 +43,13 @@ from geo_eval_harness.intrinsic_dim import (
     compute_feature_spectrum,
     compute_intrinsic_dim,
 )
+from geo_eval_harness.knn import KNNClassifier
 from geo_eval_harness.linear import LogisticRegression
 from geo_eval_harness.model_profile import ProfileTiming, measure_cpu_throughput, measure_profile
 from geo_eval_harness.models.interface import BenchModel
 from geo_eval_harness.results import (
     EvaluationResult,
+    FewShotResult,
     append_rows_atomic,
     bootstrap_accuracy,
     bootstrap_map,
@@ -55,9 +60,11 @@ from geo_eval_harness.results import (
     segmentation_setup_columns,
 )
 from geo_eval_harness.resume import (
+    FEW_SHOT_KEY_COLS,
     KEY_COLS,
     DatasetRunPlan,
     ResumeState,
+    few_shot_config_hash,
     filter_completed_metric_rows,
     load_completed,
     normalize_bands_value,
@@ -72,10 +79,12 @@ from geo_eval_harness.utils import (
 )
 
 if TYPE_CHECKING:
-    from geo_eval_harness.epoch_metrics import EpochMetricsWriter
     from geo_eval_harness.segmentation_task import EpochRecord, SegMetrics
 
 logger = logging.getLogger(__name__)
+
+#: Per-model output directory of each kind of result row.
+type OutputKind = Literal["models", "profiles", "intrinsic_dim", "few_shot"]
 
 
 class ResultMetadata(TypedDict):
@@ -127,22 +136,6 @@ class SegmentationOutcome(NamedTuple):
     class_ious: list[float] | None = None
 
 
-def _expand_dataset_list(names: str | Sequence[str]) -> list[str]:
-    """Expand dataset names to a flat list.
-
-    Args:
-        names: Dataset name(s) — ``"all"``, comma-separated string, or sequence.
-
-    Returns:
-        List of individual dataset name strings.
-    """
-    if isinstance(names, str):
-        if names == "all":
-            return list_datasets()
-        return [n.strip() for n in names.split(",") if n.strip()]
-    return list_datasets() if list(names) == ["all"] else list(names)
-
-
 def embed_split(
     model: BenchModel,
     dataloader: DataLoader,
@@ -171,52 +164,40 @@ def evaluate_knn(
         Primary metric and bootstrap bounds, calibration (ECE/RMS-CE/MCE), and bin count.
         The default bin count is ``n_neighbors + 1``.
     """
-    from geo_eval_harness.knn import KNNClassifier
-
     x_train, y_train = train.features, train.labels
     x_test, y_test = test.features, test.labels
-    seed = cfg.runtime.seed
-    n_bootstrap, verbose = cfg.classification.bootstrap_samples, cfg.runtime.verbose
+    seed, n_bootstrap = cfg.runtime.seed, cfg.classification.bootstrap_samples
     calibration_n_bins = cfg.classification.calibration.n_bins_knn
     n_bins = calibration_n_bins if calibration_n_bins is not None else n_neighbors + 1
     multi_label = y_train.ndim == 2
     clf = KNNClassifier(n_neighbors=n_neighbors, device=device)
     clf.fit(x_train, y_train)
 
+    logger.info(
+        "[KNN] Fit k=%s (train=%s, test=%s, boot=%s)",
+        n_neighbors,
+        len(x_train),
+        len(x_test),
+        n_bootstrap,
+    )
+    y_scores = clf.predict_proba(x_test)
     if multi_label:
-        if verbose:
-            logger.info("[KNN] Fit KNN5 multilabel (train=%s, test=%s)", len(x_train), len(x_test))
-        y_scores = clf.predict_proba(x_test)
         metric, lo, hi = bootstrap_map(y_test, y_scores, n_boot=n_bootstrap, seed=seed)
-        if verbose:
-            logger.info("[KNN] Test micro_mAP=%.4f (CI %.4f-%.4f)", metric, lo, hi)
     else:
-        if verbose:
-            logger.info(
-                "[KNN] Fit KNN5 (train=%s, test=%s, boot=%s)",
-                len(x_train),
-                len(x_test),
-                n_bootstrap,
-            )
         preds = clf.predict(x_test)
-        y_scores = clf.predict_proba(x_test)
         metric, lo, hi = bootstrap_accuracy(y_test, preds, n_boot=n_bootstrap, seed=seed)
-        if verbose:
-            logger.info("[KNN] Test accuracy=%.4f (CI %.4f-%.4f)", metric, lo, hi)
+    logger.info("[KNN] Test score=%.4f (CI %.4f-%.4f)", metric, lo, hi)
 
     calibration = compute_calibration_metrics(
         y_test, y_scores, multi_label=multi_label, n_bins=n_bins
     )
-
-    if verbose:
-        logger.info(
-            "[KNN] Calibration (n_bins=%s) ECE=%.4f RMS-CE=%.4f MCE=%.4f",
-            n_bins,
-            calibration["ece"],
-            calibration["rms_ce"],
-            calibration["mce"],
-        )
-
+    logger.info(
+        "[KNN] Calibration (n_bins=%s) ECE=%.4f RMS-CE=%.4f MCE=%.4f",
+        n_bins,
+        calibration["ece"],
+        calibration["rms_ce"],
+        calibration["mce"],
+    )
     return metric, lo, hi, calibration, n_bins
 
 
@@ -240,14 +221,13 @@ def select_logistic_c(
     label_tag = "LogReg-ML" if multi_label else "LogReg"
     best_c: float | None = None
     best_val_score = -1.0
-    if verbose:
-        logger.info(
-            "[%s] C sweep start over %s values (train=%s, val=%s)",
-            label_tag,
-            len(c_values),
-            len(x_train),
-            len(x_val),
-        )
+    logger.info(
+        "[%s] C sweep start over %s values (train=%s, val=%s)",
+        label_tag,
+        len(c_values),
+        len(x_train),
+        len(x_val),
+    )
 
     for idx, c in enumerate(tqdm(c_values, desc="C values", disable=not verbose)):
         model = LogisticRegression(
@@ -269,7 +249,7 @@ def select_logistic_c(
             val_pred = model.predict(x_val)
             val_metric = accuracy_score(y_val, val_pred)
 
-        if verbose and (idx < 10 or idx % 50 == 0):
+        if idx < 10 or idx % 50 == 0:
             logger.info("[%s] C=%.4g val_score=%.4f", label_tag, c, val_metric)
         if val_metric > best_val_score:
             best_val_score = val_metric
@@ -280,9 +260,7 @@ def select_logistic_c(
             f"Every candidate C in {list(c_values)} produced a non-finite val score; "
             "features are unusable for a linear probe at any regularization strength tried."
         )
-    if verbose:
-        logger.info("[%s] Best C=%.4g val_score=%.4f", label_tag, best_c, best_val_score)
-
+    logger.info("[%s] Best C=%.4g val_score=%.4f", label_tag, best_c, best_val_score)
     return best_c
 
 
@@ -318,6 +296,53 @@ def calibrate_logistic(
     }
 
 
+def fit_and_score_logistic(
+    train: FeatureSplit[torch.Tensor],
+    test: FeatureSplit[np.ndarray],
+    c: float,
+    cfg: RunConfig,
+) -> tuple[LogisticRegression, float, float, float, dict[str, float]]:
+    """Fit a probe with ``c`` and score the test split; 2-D labels select multilabel scoring.
+
+    Returns:
+        The fitted probe, the primary metric with its bootstrap bounds, and raw calibration.
+
+    Raises:
+        LinearProbeDivergedError: If the probe produces non-finite test scores.
+    """
+    seed = cfg.runtime.seed
+    multi_label = train.labels.ndim == 2
+    model = LogisticRegression(
+        C=c,
+        max_iter=4000,
+        tol=1e-6,
+        random_state=seed,
+        device=cfg.runtime.device,
+        multi_label=multi_label,
+    )
+    model.fit(train.features, train.labels)
+
+    x_test, y_test = torch.from_numpy(test.features), test.labels
+    n_bootstrap = cfg.classification.bootstrap_samples
+    test_scores = model.predict_proba(x_test)
+    if not np.all(np.isfinite(test_scores)):
+        raise LinearProbeDivergedError("The refitted linear probe produced non-finite test scores.")
+    if multi_label:
+        metric, lo, hi = bootstrap_map(y_test, test_scores, n_boot=n_bootstrap, seed=seed)
+    else:
+        test_preds = model.predict(x_test)
+        metric, lo, hi = bootstrap_accuracy(y_test, test_preds, n_boot=n_bootstrap, seed=seed)
+
+    calibration = compute_calibration_metrics(
+        y_test,
+        test_scores,
+        multi_label=multi_label,
+        n_bins=cfg.classification.calibration.n_bins_linear,
+        class_labels=None if multi_label else model.classes_,
+    )
+    return model, metric, lo, hi, calibration
+
+
 def evaluate_logistic(
     splits: FeatureSplits[np.ndarray],
     c_values: Sequence[float],
@@ -334,67 +359,26 @@ def evaluate_logistic(
     """
     x_train, y_train = splits.train.features, splits.train.labels
     x_val, y_val = splits.val.features, splits.val.labels
-    x_test, y_test = splits.test.features, splits.test.labels
-    seed, device, verbose = cfg.runtime.seed, cfg.runtime.device, cfg.runtime.verbose
-    n_bootstrap = cfg.classification.bootstrap_samples
     merge_val = cfg.classification.linear.refit_train_val
     calibration_cfg = cfg.classification.calibration
     calibration_n_bins = calibration_cfg.n_bins_linear
     temp_scale = calibration_cfg.temp_scale
     multi_label = y_train.ndim == 2
-    x_train_tensor = torch.from_numpy(x_train)
-    x_test_tensor = torch.from_numpy(x_test)
+    label_tag = "LogReg-ML" if multi_label else "LogReg"
+    label_dtype = torch.float32 if multi_label else torch.long
+    train = FeatureSplit(torch.from_numpy(x_train), torch.from_numpy(y_train).to(label_dtype))
 
-    if multi_label:
-        y_train_tensor = torch.from_numpy(y_train).float()
-        label_tag = "LogReg-ML"
-    else:
-        y_train_tensor = torch.from_numpy(y_train).long()
-        label_tag = "LogReg"
+    best_c = select_logistic_c(train, splits.val, c_values, cfg)
 
-    best_c = select_logistic_c(
-        FeatureSplit(x_train_tensor, y_train_tensor), splits.val, c_values, cfg
-    )
-
+    final = train
     if merge_val:
-        x_final_np = np.concatenate([x_train, x_val], axis=0)
-        y_final_np = np.concatenate([y_train, y_val], axis=0)
-        x_final = torch.from_numpy(x_final_np)
-        y_final = (
-            torch.from_numpy(y_final_np).float()
-            if multi_label
-            else torch.from_numpy(y_final_np).long()
+        final = FeatureSplit(
+            torch.from_numpy(np.concatenate([x_train, x_val], axis=0)),
+            torch.from_numpy(np.concatenate([y_train, y_val], axis=0)).to(label_dtype),
         )
-    else:
-        x_final = x_train_tensor
-        y_final = y_train_tensor
 
-    final_model = LogisticRegression(
-        C=best_c,
-        max_iter=4000,
-        tol=1e-6,
-        random_state=seed,
-        device=device,
-        multi_label=multi_label,
-    )
-    final_model.fit(x_final, y_final)
-
-    test_scores = final_model.predict_proba(x_test_tensor)
-    if not np.all(np.isfinite(test_scores)):
-        raise LinearProbeDivergedError("The refitted linear probe produced non-finite test scores.")
-    if multi_label:
-        metric, lo, hi = bootstrap_map(y_test, test_scores, n_boot=n_bootstrap, seed=seed)
-    else:
-        test_preds = final_model.predict(x_test_tensor)
-        metric, lo, hi = bootstrap_accuracy(y_test, test_preds, n_boot=n_bootstrap, seed=seed)
-
-    class_labels = None if multi_label else final_model.classes_
-    calibration = compute_calibration_metrics(
-        y_test,
-        test_scores,
-        multi_label=multi_label,
-        n_bins=calibration_n_bins,
-        class_labels=class_labels,
+    final_model, metric, lo, hi, calibration = fit_and_score_logistic(
+        final, splits.test, best_c, cfg
     )
 
     calibration_ts: dict[str, float | None] = {
@@ -414,77 +398,100 @@ def evaluate_logistic(
             label_tag,
         )
 
-    if verbose:
+    logger.info(
+        "[%s] Test score=%.4f (CI %.4f-%.4f) using C=%.4g; train_final=%s test=%s",
+        label_tag,
+        metric,
+        lo,
+        hi,
+        best_c,
+        len(final.features),
+        len(splits.test.features),
+    )
+    logger.info(
+        "[%s] Calibration (n_bins=%s) ECE=%.4f RMS-CE=%.4f MCE=%.4f",
+        label_tag,
+        calibration_n_bins,
+        calibration["ece"],
+        calibration["rms_ce"],
+        calibration["mce"],
+    )
+    if calibration_ts["temperature"] is not None:
         logger.info(
-            "[%s] Test score=%.4f (CI %.4f-%.4f) using C=%.4g; train_final=%s test=%s",
+            "[%s] Post-TS T=%.3f ECE=%.4f RMS-CE=%.4f MCE=%.4f",
             label_tag,
-            metric,
-            lo,
-            hi,
-            best_c,
-            len(x_final),
-            len(x_test),
+            calibration_ts["temperature"],
+            calibration_ts["ece_ts"],
+            calibration_ts["rms_ce_ts"],
+            calibration_ts["mce_ts"],
         )
-        logger.info(
-            "[%s] Calibration (n_bins=%s) ECE=%.4f RMS-CE=%.4f MCE=%.4f",
-            label_tag,
-            calibration_n_bins,
-            calibration["ece"],
-            calibration["rms_ce"],
-            calibration["mce"],
-        )
-        if calibration_ts["temperature"] is not None:
-            logger.info(
-                "[%s] Post-TS T=%.3f ECE=%.4f RMS-CE=%.4f MCE=%.4f",
-                label_tag,
-                calibration_ts["temperature"],
-                calibration_ts["ece_ts"],
-                calibration_ts["rms_ce_ts"],
-                calibration_ts["mce_ts"],
-            )
     return metric, lo, hi, float(best_c), calibration, calibration_ts
 
 
-def estimate_intrinsic_dimensions(
+def _degenerate_nan(
+    measurement: str, split_name: str, common_meta: ResultMetadata, exc: ValueError
+) -> float:
+    """Warn about degenerate features and return the NaN recorded for the measurement."""
+    logger.warning(
+        "[intrinsic-dim] %s split=%s model=%s dataset=%s bands=%s norm=%s: degenerate features, writing NaN. Diagnostic: %s",
+        measurement,
+        split_name,
+        common_meta.get("model"),
+        common_meta.get("dataset"),
+        common_meta.get("bands"),
+        common_meta.get("normalization"),
+        exc,
+    )
+    return float("nan")
+
+
+def intrinsic_dim_metrics(
     X: np.ndarray,
     split_name: str,
     cfg: RunConfig,
     common_meta: ResultMetadata,
     only_metrics: frozenset[str] | None,
 ) -> dict[str, float]:
-    """Compute each estimator independently so one degenerate estimate keeps the others."""
+    """Return one split's ``id_<estimator>_<split>`` and ``spectrum_<metric>_<split>`` values.
+
+    Each estimator runs independently, so one degenerate estimate keeps the others.
+    """
     id_cfg = cfg.intrinsic_dim
-    estimators = list(id_cfg.estimators)
-    device = id_cfg.device or cfg.runtime.device
-    max_samples = id_cfg.max_samples
-    seed = cfg.runtime.seed
-    dims: dict[str, float] = {}
-    for est_name in estimators:
-        if only_metrics is not None and f"id_{est_name}_{split_name}" not in only_metrics:
+    max_samples, seed = id_cfg.max_samples, cfg.runtime.seed
+
+    def wanted(metric_name: str) -> bool:
+        return only_metrics is None or metric_name in only_metrics
+
+    values: dict[str, float] = {}
+    for est_name in id_cfg.estimators:
+        metric_name = f"id_{est_name}_{split_name}"
+        if not wanted(metric_name):
             continue
         try:
-            dims.update(
-                compute_intrinsic_dim(
-                    X,
-                    estimators=[est_name],
-                    device=device,
-                    max_samples=max_samples,
-                    seed=seed,
-                )
-            )
+            values[metric_name] = compute_intrinsic_dim(
+                X,
+                estimators=[est_name],
+                device=id_cfg.device or cfg.runtime.device,
+                max_samples=max_samples,
+                seed=seed,
+            )[est_name]
         except DegenerateManifoldError as exc:  # allow-except: Degenerate features produce NaN.
-            logger.warning(
-                "[intrinsic-dim] %s split=%s model=%s dataset=%s bands=%s norm=%s: degenerate features, writing NaN. Diagnostic: %s",
-                est_name,
-                split_name,
-                common_meta.get("model"),
-                common_meta.get("dataset"),
-                common_meta.get("bands"),
-                common_meta.get("normalization"),
-                exc,
-            )
-            dims[est_name] = float("nan")
-    return dims
+            values[metric_name] = _degenerate_nan(est_name, split_name, common_meta, exc)
+
+    spectrum_names = {
+        metric: f"spectrum_{metric}_{split_name}" for metric in FEATURE_SPECTRUM_METRICS
+    }
+    if not any(wanted(name) for name in spectrum_names.values()):
+        return values
+    try:
+        spectrum = compute_feature_spectrum(X, max_samples=max_samples, seed=seed)
+    except DegenerateSpectrumError as exc:  # allow-except: Degenerate features produce NaN.
+        nan = _degenerate_nan("spectrum", split_name, common_meta, exc)
+        spectrum = dict.fromkeys(FEATURE_SPECTRUM_METRICS, nan)
+    values.update(
+        (name, spectrum[metric]) for metric, name in spectrum_names.items() if wanted(name)
+    )
+    return values
 
 
 def evaluate_intrinsic_dim(
@@ -502,64 +509,26 @@ def evaluate_intrinsic_dim(
     ``only_metrics`` selects unfinished metrics on resume. ``None`` computes everything.
     """
     id_cfg = cfg.intrinsic_dim
-    estimators, selected_splits = list(id_cfg.estimators), list(id_cfg.splits)
-    device = id_cfg.device or cfg.runtime.device
-    max_samples, seed, verbose = id_cfg.max_samples, cfg.runtime.seed, cfg.runtime.verbose
     rows: list[dict] = []
-    for split_name in selected_splits:
+    for split_name in id_cfg.splits:
         if split_name not in splits:
             logger.warning("[intrinsic-dim] unknown split '%s', skipping", split_name)
             continue
         X = splits[split_name]
-        if verbose:
-            logger.info(
-                "[intrinsic-dim] split=%s X%s estimators=%s device=%s",
-                split_name,
-                X.shape,
-                list(estimators),
-                device,
-            )
-        dims = estimate_intrinsic_dimensions(X, split_name, cfg, common_meta, only_metrics)
-        for est_name, dim in dims.items():
-            rows.append(
-                EvaluationResult(
-                    **common_meta,
-                    method="intrinsic_dim",
-                    metric_name=f"id_{est_name}_{split_name}",
-                    metric_value=float(dim),
-                ).to_row()
-            )
-
-        spectrum_names = {f"spectrum_{metric}_{split_name}" for metric in FEATURE_SPECTRUM_METRICS}
-        if only_metrics is not None and only_metrics.isdisjoint(spectrum_names):
-            continue
-        try:
-            spectrum = compute_feature_spectrum(X, max_samples=max_samples, seed=seed)
-        except DegenerateSpectrumError as exc:  # allow-except: Degenerate features produce NaN.
-            logger.warning(
-                "[intrinsic-dim] spectrum split=%s model=%s dataset=%s bands=%s norm=%s: degenerate features, writing NaN. Diagnostic: %s",
-                split_name,
-                common_meta.get("model"),
-                common_meta.get("dataset"),
-                common_meta.get("bands"),
-                common_meta.get("normalization"),
-                exc,
-            )
-            spectrum = {metric: float("nan") for metric in FEATURE_SPECTRUM_METRICS}
-        for metric_name, value in spectrum.items():
-            if (
-                only_metrics is not None
-                and f"spectrum_{metric_name}_{split_name}" not in only_metrics
-            ):
-                continue
-            rows.append(
-                EvaluationResult(
-                    **common_meta,
-                    method="intrinsic_dim",
-                    metric_name=f"spectrum_{metric_name}_{split_name}",
-                    metric_value=value,
-                ).to_row()
-            )
+        logger.info(
+            "[intrinsic-dim] split=%s X%s estimators=%s device=%s",
+            split_name,
+            X.shape,
+            id_cfg.estimators,
+            id_cfg.device or cfg.runtime.device,
+        )
+        values = intrinsic_dim_metrics(X, split_name, cfg, common_meta, only_metrics)
+        rows.extend(
+            EvaluationResult(
+                **common_meta, method="intrinsic_dim", metric_name=name, metric_value=value
+            ).to_row()
+            for name, value in values.items()
+        )
     return rows
 
 
@@ -603,17 +572,14 @@ def evaluate_profile(
             )
         )
 
-    rows: list[dict] = []
-    for name, value in metrics.items():
-        if value is None:
-            # None means the measurement is unavailable or exceeded its time budget.
-            continue
-        rows.append(
-            EvaluationResult(
-                **common_meta, method="profile", metric_name=name, metric_value=float(value)
-            ).to_row()
-        )
-    return rows
+    # None means the measurement is unavailable or exceeded its time budget.
+    return [
+        EvaluationResult(
+            **common_meta, method="profile", metric_name=name, metric_value=float(value)
+        ).to_row()
+        for name, value in metrics.items()
+        if value is not None
+    ]
 
 
 def evaluate_segmentation(
@@ -654,7 +620,6 @@ def evaluate_segmentation(
     cache_dtype = {"float16": torch.float16, "float32": torch.float32}[seg_cfg.cache_dtype]
 
     probe, solver = build_seg_probe_and_solver(model, num_classes, seg_cfg, device)
-    collect_confusions = cfg.classification.bootstrap_samples > 0
     if use_cache:
         logger.info("Caching backbone features for train and val splits...")
         train_cache = probe.extract_segmentation_features(train_loader, cache_dtype=cache_dtype)
@@ -673,7 +638,7 @@ def evaluate_segmentation(
         eval_result = solver.evaluate_cached(
             test_cache,
             batch_size=probe_batch_size,
-            collect_confusions=collect_confusions,
+            collect_confusions=True,
         )
     else:
         if seg_cfg.feature_standardize:
@@ -687,22 +652,20 @@ def evaluate_segmentation(
         )
         eval_result = solver.evaluate(
             test_loader,
-            collect_confusions=collect_confusions,
+            collect_confusions=True,
         )
     actual_batch_size = probe_batch_size if use_cache else int(train_loader.batch_size or 1)
 
+    assert isinstance(eval_result, tuple)
+    metrics, confusion_matrices = eval_result
+    metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
+        confusion_matrices,
+        n_boot=cfg.classification.bootstrap_samples,
+        seed=seed,
+    )
     class_ious = None
-    if isinstance(eval_result, tuple):
-        metrics, confusion_matrices = eval_result
-        metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
-            confusion_matrices,
-            n_boot=cfg.classification.bootstrap_samples,
-            seed=seed,
-        )
-        if cfg.output.per_class_iou:
-            class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
-    else:
-        metrics = eval_result
+    if cfg.output.per_class_iou:
+        class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
     weight_decay = seg_cfg.weight_decay
     if isinstance(solver, SweepSegmentationSolver):
         lr, weight_decay = solver.selected_lr, solver.selected_weight_decay
@@ -715,20 +678,6 @@ def evaluate_segmentation(
         best_val_miou=solver.best_val_miou,
         weight_decay=weight_decay,
         class_ious=class_ious,
-    )
-
-
-def _resolve_output_path(cfg: RunConfig, subdirectory: str = "models") -> str:
-    """Return an explicit file or the model's CSV beneath the shared output root.
-
-    An explicit ``output.file`` routes metrics, profile, and intrinsic-dimension
-    rows to one file; otherwise each kind has its own per-model directory.
-    """
-    from geo_eval_harness.config.presets import load_model_preset
-
-    preset = load_model_preset(cfg.model, seed=cfg.runtime.seed)
-    return resolve_output_path(
-        cfg.output.directory, cfg.output.file, model_results_path(subdirectory, preset.name)
     )
 
 
@@ -770,15 +719,15 @@ def run_segmentation(
         **segmentation_meta,
         method=cfg.segmentation.method,
         metric_name="mIoU",
-        metric_value=metrics.get("mIoU", float("nan")),
-        ci_lower=metrics.get("ci_lower", float("nan")),
-        ci_upper=metrics.get("ci_upper", float("nan")),
+        metric_value=metrics["mIoU"],
+        ci_lower=metrics["ci_lower"],
+        ci_upper=metrics["ci_upper"],
         best_lr=outcome.lr,
         best_batch_size=outcome.batch_size,
-        fw_iou=metrics.get("fw_IoU"),
-        precision=metrics.get("precision"),
-        recall=metrics.get("recall"),
-        f1=metrics.get("f1"),
+        fw_iou=metrics["fw_IoU"],
+        precision=metrics["precision"],
+        recall=metrics["recall"],
+        f1=metrics["f1"],
         boundary_iou=metrics["boundary_IoU"],
         boundary_iou_width=int(metrics["boundary_IoU_width"]),
         best_val_epoch=format_setup_value(outcome.best_epoch),
@@ -803,18 +752,181 @@ def run_segmentation(
     yield [result.to_row() | setup for result in (row, *class_rows)]
 
 
-def _epoch_metrics_writer(
-    cfg: RunConfig, common_meta: ResultMetadata
-) -> "EpochMetricsWriter | None":
+def _epoch_metrics_writer(cfg: RunConfig, common_meta: ResultMetadata) -> EpochMetricsWriter | None:
     """Return a per-epoch JSON Lines writer when ``output.epoch_metrics`` is set."""
     if cfg.output.epoch_metrics is None:
         return None
-    from geo_eval_harness.epoch_metrics import EpochMetricsWriter
-
     identity_keys = ("dataset", "name", "bands", "partition", "image_size", "seed", "config_hash")
     identity = {key: common_meta[key] for key in identity_keys}
     identity["method"] = cfg.segmentation.method
     return EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
+
+
+def _held_out_accuracy(
+    train: FeatureSplit[np.ndarray],
+    folds: Sequence[tuple[np.ndarray, np.ndarray]],
+    c: float,
+    cfg: RunConfig,
+) -> float | None:
+    """Return pooled held-out accuracy over ``folds``, or ``None`` if a fold diverges."""
+    x, y = train.features, train.labels
+    correct = 0
+    for fit_idx, held_idx in folds:
+        model = LogisticRegression(
+            C=c,
+            max_iter=2000,
+            tol=1e-6,
+            random_state=cfg.runtime.seed,
+            device=cfg.runtime.device,
+        )
+        model.fit(torch.from_numpy(x[fit_idx]), torch.from_numpy(y[fit_idx]).long())
+        scores = model.predict_proba(torch.from_numpy(x[held_idx]))
+        if not np.all(np.isfinite(scores)):
+            return None
+        assert model.classes_ is not None
+        correct += int(np.sum(model.classes_[scores.argmax(axis=1)] == y[held_idx]))
+    return correct / len(y)
+
+
+def select_few_shot_c(
+    train: FeatureSplit[np.ndarray],
+    c_values: Sequence[float],
+    cfg: RunConfig,
+    *,
+    shots: int,
+    episode_seed: int,
+) -> float:
+    """Choose C by stratified ``min(shots, 5)``-fold cross-validation inside one episode.
+
+    The highest pooled held-out accuracy wins. Ties, which are common with few held-out examples,
+    go to the smallest C. Raises ``LinearProbeDivergedError`` if every candidate diverges.
+    """
+    from sklearn.model_selection import StratifiedKFold
+
+    splitter = StratifiedKFold(n_splits=min(shots, 5), shuffle=True, random_state=episode_seed)
+    folds = list(splitter.split(train.features, train.labels))
+    best_c: float | None = None
+    best_accuracy = -1.0
+    for c in sorted(c_values):
+        accuracy = _held_out_accuracy(train, folds, c, cfg)
+        if accuracy is not None and accuracy > best_accuracy:
+            best_accuracy, best_c = accuracy, c
+    if best_c is None:
+        raise LinearProbeDivergedError(
+            f"Every candidate C in {list(c_values)} produced non-finite held-out scores."
+        )
+    return best_c
+
+
+def _episode_scale(features: np.ndarray) -> float:
+    """Return the root mean squared distance of an episode's training features from their mean."""
+    centered = features - features.mean(axis=0)
+    scale = float(np.sqrt(np.mean(np.sum(centered.astype(np.float64) ** 2, axis=1))))
+    if not scale > 0:
+        raise LinearProbeDivergedError("The episode's training features are all identical.")
+    return scale
+
+
+def evaluate_few_shot_episode(
+    episode: FeatureSplits[np.ndarray],
+    c_values: Sequence[float],
+    cfg: RunConfig,
+    *,
+    shots: int,
+    episode_seed: int,
+) -> tuple[float, float, float, float, dict[str, float]]:
+    """Fit a linear probe on one episode's training split and score the test split.
+
+    Features are standardized with the episode's own statistics when ``feature_standardize`` is set,
+    then divided by the episode scale so C has the same meaning for every model. C comes from
+    :func:`select_few_shot_c`, or is ``few_shot.c`` for one shot.
+
+    Returns:
+        Accuracy and bootstrap bounds, the C used, and raw calibration.
+    """
+    if cfg.classification.feature_standardize:
+        episode = standardize_features(episode)
+    scale = _episode_scale(episode.train.features)
+    train = FeatureSplit(episode.train.features / scale, episode.train.labels)
+    test = FeatureSplit(episode.test.features / scale, episode.test.labels)
+    if shots == 1:
+        c = cfg.classification.few_shot.c
+    else:
+        c = select_few_shot_c(train, c_values, cfg, shots=shots, episode_seed=episode_seed)
+    _, metric, lo, hi, calibration = fit_and_score_logistic(
+        FeatureSplit(torch.from_numpy(train.features), torch.from_numpy(train.labels).long()),
+        test,
+        c,
+        cfg,
+    )
+    return metric, lo, hi, float(c), calibration
+
+
+def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
+    splits: FeatureSplits[np.ndarray],
+    c_values: Sequence[float],
+    cfg: RunConfig,
+    plan: DatasetRunPlan,
+    common_meta: ResultMetadata,
+    *,
+    strict: bool = False,
+) -> Iterator[dict]:
+    """Yield one row per planned few-shot episode from unstandardized ``splits``.
+
+    A shot count above the smallest training class size is skipped with a warning.
+    """
+    if not plan.few_shot_episodes:
+        return
+    labels = splits.train.labels
+    num_classes = common_meta["num_classes"]
+    fewest = int(np.bincount(labels, minlength=num_classes)[:num_classes].min())
+    episodes = sorted(plan.few_shot_episodes)
+    for skipped in sorted({k for k, _ in episodes if k > fewest}):
+        logger.warning(
+            "[few-shot] dataset=%s: skipping %s-shot episodes; the smallest training class has %s "
+            "examples",
+            common_meta["dataset"],
+            skipped,
+            fewest,
+        )
+    for shots, episode_seed in episodes:
+        if shots > fewest:
+            continue
+        indices = few_shot_indices(labels, shots, episode_seed, num_classes)
+        episode = replace(
+            splits, train=FeatureSplit(splits.train.features[indices], labels[indices])
+        )
+        try:
+            score, lo, hi, c, calibration = evaluate_few_shot_episode(
+                episode, c_values, cfg, shots=shots, episode_seed=episode_seed
+            )
+        except LinearProbeDivergedError as exc:  # allow-except: Other episodes remain usable.
+            if strict:
+                raise
+            logger.warning(
+                "[few-shot] dataset=%s: skipping %s-shot episode %s, no usable probe: %s",
+                common_meta["dataset"],
+                shots,
+                episode_seed,
+                exc,
+            )
+            continue
+        episode_meta: ResultMetadata = {**common_meta, "n_train": len(indices), "n_val": 0}
+        yield FewShotResult(
+            **episode_meta,
+            method=cfg.classification.few_shot_method,
+            metric_name=plan.metric_name,
+            metric_value=score,
+            ci_lower=lo,
+            ci_upper=hi,
+            best_c=c,
+            ece=calibration["ece"],
+            rms_ce=calibration["rms_ce"],
+            mce=calibration["mce"],
+            calibration_n_bins=cfg.classification.calibration.n_bins_linear,
+            shots=shots,
+            episode_seed=episode_seed,
+        ).to_row()
 
 
 def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
@@ -825,10 +937,9 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     common_meta: ResultMetadata,
     *,
     strict: bool = False,
-) -> Iterator[tuple[list[dict], list[dict], list[dict]]]:
-    """Yield each completed probe or feature measurement for immediate persistence."""
+) -> Iterator[tuple[OutputKind, list[dict]]]:
+    """Yield each completed measurement's output kind and rows for immediate persistence."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
-    knn_k = cfg.classification.knn_k
     linear = cfg.classification.linear
     c_values_list = (
         10 ** np.linspace(linear.c_log10_start, linear.c_log10_stop, linear.c_count)
@@ -838,27 +949,25 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     x_train, y_train = embed_split(model, train_loader, device, verbose=True, split="train")
     x_val, y_val = embed_split(model, val_loader, device, verbose=True, split="val")
     x_test, y_test = embed_split(model, test_loader, device, verbose=True, split="test")
-    feature_dim = x_train.shape[1]
-    n_counts = {"train": len(x_train), "val": len(x_val), "test": len(x_test)}
 
     splits = FeatureSplits(
         FeatureSplit(x_train, y_train), FeatureSplit(x_val, y_val), FeatureSplit(x_test, y_test)
     )
+    raw_splits = splits
     if cfg.classification.feature_standardize:
         splits = standardize_features(splits)
     common_meta = {
         **common_meta,
-        "feature_dim": feature_dim,
-        "n_train": n_counts["train"],
-        "n_val": n_counts["val"],
-        "n_test": n_counts["test"],
+        "feature_dim": x_train.shape[1],
+        "n_train": len(x_train),
+        "n_val": len(x_val),
+        "n_test": len(x_test),
     }
-    cal_n_bins_linear = cfg.classification.calibration.n_bins_linear
 
     if not plan.skip_knn:
-        assert plan.knn_device is not None
+        knn_device = cfg.classification.knn_device or cfg.runtime.device
         knn_score, knn_lo, knn_hi, knn_cal, knn_n_bins = evaluate_knn(
-            splits.train, splits.test, cfg, device=plan.knn_device, n_neighbors=knn_k
+            splits.train, splits.test, cfg, device=knn_device, n_neighbors=cfg.classification.knn_k
         )
         row = EvaluationResult(
             **common_meta,
@@ -872,7 +981,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
             mce=knn_cal["mce"],
             calibration_n_bins=knn_n_bins,
         ).to_row()
-        yield [row], [], []
+        yield "models", [row]
 
     if not plan.skip_linear:
         try:
@@ -906,9 +1015,18 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 rms_ce_ts=lin_cal_ts["rms_ce_ts"],
                 mce_ts=lin_cal_ts["mce_ts"],
                 temperature=lin_cal_ts["temperature"],
-                calibration_n_bins=cal_n_bins_linear,
+                calibration_n_bins=cfg.classification.calibration.n_bins_linear,
             ).to_row()
-            yield [row], [], []
+            yield "models", [row]
+    few_shot_meta: ResultMetadata = {
+        **common_meta,
+        "config_hash": plan.few_shot_hash,
+        "merge_val": False,
+    }
+    for row in evaluate_few_shot(
+        raw_splits, c_values_list, cfg, plan, few_shot_meta, strict=strict
+    ):
+        yield "few_shot", [row]
     if not plan.skip_id:
         id_rows = evaluate_intrinsic_dim(
             {"train": x_train, "val": x_val, "test": x_test},
@@ -916,11 +1034,11 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
             common_meta,
             only_metrics=plan.id_missing_metrics if cfg.output.resume else None,
         )
-        yield [], id_rows, []
+        yield "intrinsic_dim", id_rows
 
     if not plan.skip_profile:
         profile_rows = evaluate_profile(model, train_loader, cfg, common_meta)
-        yield [], [], profile_rows
+        yield "profiles", profile_rows
 
 
 def instantiate_dataset_model(
@@ -933,19 +1051,16 @@ def instantiate_dataset_model(
     """Construct the model with bands matching the loaded tensor channels."""
     first = train_dataset[0]
     sample = first["image"]
-    num_channels = sample.shape[-3]
-    normalization = NORMALIZATIONS[cfg.input.normalization]
-    ds_name = bench.name
     bands_list = bench.resolve_band_specs(cfg.input.bands)
-    if len(bands_list) != num_channels:
+    if len(bands_list) != sample.shape[-3]:
         raise ValueError(
-            f"BandSpec count {len(bands_list)} != tensor channel count {num_channels} "
-            f"for dataset {ds_name}; sample-level canonicalization may have changed shape."
+            f"BandSpec count {len(bands_list)} != tensor channel count {sample.shape[-3]} "
+            f"for dataset {bench.name}; sample-level canonicalization may have changed shape."
         )
 
     instantiate_kwargs: dict = {
         "bands": bands_list,
-        "normalization": normalization,
+        "normalization": NORMALIZATIONS[cfg.input.normalization],
     }
     if model_cfg.kwargs.get("mode") == "empirical":
         # Empirical RCF whitens against real patches, so it needs the dataset.
@@ -957,7 +1072,6 @@ def instantiate_dataset_model(
         **instantiate_kwargs,
     )
     model.to(device).eval()
-
     return model
 
 
@@ -970,18 +1084,16 @@ def dataset_metadata(
 ) -> ResultMetadata:
     """Collect result metadata before loading data or initializing the model."""
     linear = cfg.classification.linear
-    normalization = recorded_normalization(model_cfg, NORMALIZATIONS[cfg.input.normalization])
-    bands_value = normalize_bands_value(cfg.input.bands)
     return {
         "dataset": ds_name,
         "seed": cfg.runtime.seed,
         "model": model_cfg.target,
         "name": model_cfg.name,
-        "normalization": normalization,
+        "normalization": recorded_normalization(model_cfg, NORMALIZATIONS[cfg.input.normalization]),
         "image_size": cfg.input.image_size,
         "interpolation": cfg.input.interpolation,
         "partition": cfg.input.partition,
-        "bands": bands_value,
+        "bands": normalize_bands_value(cfg.input.bands),
         "num_classes": ds_cls.num_classes,
         "config_hash": config_hash,
         "c_range_start": linear.c_log10_start,
@@ -1036,28 +1148,20 @@ def run_dataset(
     completed: ResumeState,
     *,
     strict: bool = False,
-    device: torch.device | None = None,
-) -> Iterator[tuple[list[dict], list[dict], list[dict]]]:
+) -> Iterator[tuple[OutputKind, list[dict]]]:
     """Load and evaluate one dataset unless resume marks it complete."""
     ds_cls = get_bench_dataset_class(ds_name)
 
     cfg, model_cfg = resolve_run_config(cfg, ds_name)
     config_hash = resume_config_hash(cfg, model_cfg, task=ds_cls.task)
     common_meta = dataset_metadata(cfg, ds_name, ds_cls, model_cfg, config_hash)
-    plan = plan_dataset_run(cfg, ds_cls, common_meta, completed)
+    few_shot_hash = few_shot_config_hash(cfg, model_cfg, task=ds_cls.task)
+    plan = plan_dataset_run(cfg, ds_cls, common_meta, completed, few_shot_hash=few_shot_hash)
     if plan.skip_dataset:
-        if cfg.runtime.verbose:
-            logger.info("[%s] Resume preflight: all requested work already complete", ds_name)
+        logger.info("[%s] Resume preflight: all requested work already complete", ds_name)
         return
 
     torch.manual_seed(cfg.runtime.seed)
-    if device is not None:
-        cfg = cfg.model_copy(
-            update={"runtime": cfg.runtime.model_copy(update={"device": str(device)})}
-        )
-    if ds_cls.task != "segmentation" and not plan.skip_knn:
-        knn_device = cfg.classification.knn_device
-        plan = replace(plan, knn_device=cfg.runtime.device if knn_device is None else knn_device)
     train_dataset, train_loader, val_loader, test_loader = get_datasets(
         dataset_name=ds_name,
         partition_name=cfg.input.partition,
@@ -1068,6 +1172,8 @@ def run_dataset(
         interpolation=cfg.input.interpolation,
         bands=cfg.input.bands,
         time_steps=cfg.input.time_steps,
+        # A fixed training order makes few-shot episodes identical across models.
+        shuffle_train=ds_cls.task == "segmentation",
     )
 
     bench = ds_cls()
@@ -1079,69 +1185,55 @@ def run_dataset(
     if ds_cls.task == "segmentation":
         loaders = _cache_segmentation_loaders(cfg, ds_name, loaders)
         for rows in run_segmentation(cfg, model, loaders, common_meta):
-            yield rows, [], []
+            yield "models", rows
         return
-    for rows, id_rows, profile_rows in run_classification(
-        cfg, plan, model, loaders, common_meta, strict=strict
-    ):
-        if cfg.output.resume:
-            id_rows = filter_completed_metric_rows(id_rows, completed.completed_metrics, KEY_COLS)
-            profile_rows = filter_completed_metric_rows(
-                profile_rows, completed.completed_metrics, KEY_COLS
-            )
-        yield rows, id_rows, profile_rows
+    for kind, rows in run_classification(cfg, plan, model, loaders, common_meta, strict=strict):
+        if cfg.output.resume and kind in ("intrinsic_dim", "profiles"):
+            rows = filter_completed_metric_rows(rows, completed.completed_metrics, KEY_COLS)
+        yield kind, rows
 
 
-def load_completed_outputs(
-    cfg: RunConfig,
-    output_path: str,
-    profile_output_path: str,
-    intrinsic_dim_output_path: str,
-) -> tuple[set[tuple[str, ...]], dict[str, set[tuple[str, ...]]]]:
+def load_completed_outputs(cfg: RunConfig, output_paths: Mapping[OutputKind, str]) -> ResumeState:
     """Read each distinct output once, merging side files only into metric resume keys."""
-    completed_runs: set[tuple[str, ...]] = set()
-    completed_metrics: dict[str, set[tuple[str, ...]]] = {}
+    completed = ResumeState(set(), {})
     if cfg.output.resume:
-        for path in {output_path, profile_output_path, intrinsic_dim_output_path}:
+        for path in set(output_paths.values()):
             if not os.path.exists(path):
                 continue
             runs, metrics = load_completed(path)
-            if path == output_path:
-                completed_runs.update(runs)
+            if path == output_paths["models"]:
+                completed.completed_runs.update(runs)
+            if path == output_paths["few_shot"]:
+                completed.completed_few_shot.update(load_completed(path, FEW_SHOT_KEY_COLS)[0])
             for metric_name, keys in metrics.items():
-                completed_metrics.setdefault(metric_name, set()).update(keys)
+                completed.completed_metrics.setdefault(metric_name, set()).update(keys)
             logger.info("Resume mode: Found %d existing results in %s", len(runs), path)
 
-    return completed_runs, completed_metrics
+    return completed
 
 
 def main(cfg: RunConfig, *, strict: bool = False) -> None:
     """Run the benchmark pipeline for all configured datasets and models."""
-    device = resolve_device(cfg.runtime.device)
-    if cfg.runtime.device == "auto":
-        cfg = cfg.model_copy(
-            update={"runtime": cfg.runtime.model_copy(update={"device": str(device)})}
-        )
+    device = str(resolve_device(cfg.runtime.device))
+    cfg = cfg.model_copy(update={"runtime": cfg.runtime.model_copy(update={"device": device})})
     torch.set_float32_matmul_precision(cfg.runtime.matmul_precision)
-    dataset_names = _expand_dataset_list(cfg.datasets)
+    dataset_names = list_datasets() if cfg.datasets == ["all"] else cfg.datasets
 
-    output_path = _resolve_output_path(cfg)
-    profile_output_path = _resolve_output_path(cfg, "profiles")
-    intrinsic_dim_output_path = _resolve_output_path(cfg, "intrinsic_dim")
-    output_paths = {output_path, profile_output_path, intrinsic_dim_output_path}
-    for path in output_paths:
+    # An explicit output.file takes every kind of row; otherwise each kind has its own directory.
+    name = load_model_preset(cfg.model, seed=cfg.runtime.seed).name
+    output_paths: dict[OutputKind, str] = {
+        kind: resolve_output_path(
+            cfg.output.directory, cfg.output.file, model_results_path(kind, name)
+        )
+        for kind in ("models", "profiles", "intrinsic_dim", "few_shot")
+    }
+    distinct_paths = sorted(set(output_paths.values()))
+    for path in distinct_paths:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
 
-    completed_runs, completed_metrics = load_completed_outputs(
-        cfg, output_path, profile_output_path, intrinsic_dim_output_path
-    )
-    completed = ResumeState(completed_runs, completed_metrics)
+    completed = load_completed_outputs(cfg, output_paths)
     for ds_name in tqdm(dataset_names, desc="Datasets"):
-        for all_rows, id_out_rows, profile_out_rows in run_dataset(
-            cfg, ds_name, completed, strict=strict, device=device
-        ):
-            append_rows_atomic(output_path, all_rows)
-            append_rows_atomic(intrinsic_dim_output_path, id_out_rows)
-            append_rows_atomic(profile_output_path, profile_out_rows)
+        for kind, rows in run_dataset(cfg, ds_name, completed, strict=strict):
+            append_rows_atomic(output_paths[kind], rows)
 
-    logger.info("Benchmark complete. Results appended to %s", ", ".join(sorted(output_paths)))
+    logger.info("Benchmark complete. Results appended to %s", ", ".join(distinct_paths))

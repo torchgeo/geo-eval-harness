@@ -95,15 +95,8 @@ class _LandsatBenchDataset(BenchDataset):
 
     task = "classification"
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
-    supports_partitions = False
     tile_size: ClassVar[int]
     split_column: ClassVar[str] = "split"
-    _data_dir: ClassVar[str]
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/<_data_dir>")``."""
-        return Path("data") / cls._data_dir
 
     def get_dataset(
         self,
@@ -115,20 +108,16 @@ class _LandsatBenchDataset(BenchDataset):
     ) -> Dataset:
         """Return the split as a PyTorch dataset."""
         del partition
-        if split not in ("train", "val", "test"):
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         root = self.data_root()
         index_path = root / "index.parquet"
         if not index_path.is_file():
-            raise FileNotFoundError(
-                f"{self.name} not found under {root}. "
-                f"Run `geo-eval-harness download {self._data_dir}` first."
-            )
+            raise FileNotFoundError(f"{self.name} not found under {root}")
         df = pd.read_parquet(index_path, columns=["path", self.split_column, "label"])
         split_df = df[df[self.split_column] == split]
         paths = [root / rel for rel in split_df["path"]]
         labels = split_df["label"].tolist()
-        band_indices = [self.bands.index(spec) + 1 for spec in self.select_band_specs(bands)]
+        band_indices = [index + 1 for index in self.band_indices(bands)]
         return _LandsatSplit(paths, labels, band_indices, self.tile_size, transform)
 
 
@@ -141,10 +130,9 @@ class EuroSATL(_LandsatBenchDataset):
     """
 
     name = "eurosat-l"
-    _data_dir = "eurosat-l"
+    data_dir = "eurosat-l"
     num_classes = 10
     class_names: ClassVar[tuple[str, ...]] = EuroSAT.class_names
-    multilabel = False
     split_sizes: ClassVar[dict[str, int]] = {"train": 16200, "val": 5400, "test": 5400}
     tile_size = 22
 
@@ -171,7 +159,7 @@ class BigEarthNetL(_LandsatBenchDataset):
     """
 
     name = "bigearthnet-l"
-    _data_dir = "bigearthnet-l"
+    data_dir = "bigearthnet-l"
     num_classes = 19
     class_names: ClassVar[tuple[str, ...]] = tuple(TGBigEarthNet.class_sets[19])
     multilabel = True
@@ -195,7 +183,7 @@ class LC100L(_LandsatBenchDataset):
     """
 
     name = "lc100-l"
-    _data_dir = "lc100-l"
+    data_dir = "lc100-l"
     num_classes = 23
     class_names: ClassVar[tuple[str, ...]] = tuple(CopernicusBenchLC100ClsS3.classes)
     multilabel = True

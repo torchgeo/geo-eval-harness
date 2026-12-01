@@ -18,13 +18,12 @@ class CaFFe(_V2Dataset):
     gray channel into ``red``/``green``/``blue`` band specs without wavelengths, like the RGB-only
     SpaceNet7, so each model uses its standard RGB setup (timm stems, DOFA/Panopticon default RGB
     wavelengths, TerraMind's RGB modality, OlmoEarth's aerial RGB path). Pseudo-RGB from SAR is a
-    modelling choice; selecting fewer bands gives fewer copies of the same channel.
+    modeling choice; selecting fewer bands gives fewer copies of the same channel.
     """
 
     name = "caffe"
     task = "segmentation"
     num_classes = 4
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 

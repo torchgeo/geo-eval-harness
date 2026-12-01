@@ -4,6 +4,18 @@ Changelog
 Unreleased
 ----------
 
+* ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
+
+* Classification runs read the training split in dataset order instead of shuffling it, so intrinsic-dimension subsamples of the training split and the batch timed by ``profile`` change.
+
+* ``dynamic_earthnet``, ``m-forestnet``, ``spacenet2``, and ``spacenet7`` declare ``wavelength_um`` for every optical band, so wavelength-aware models such as DOFA, Panopticon, and RAMEN use the sensor's band centers instead of Sentinel-2 fallbacks or rejecting the band.
+
+* ``forestnet`` and ``m-forestnet`` use Landsat 8 OLI band centers, not the Sentinel-2 values inherited from GeoBench V2's band codes, so DOFA, Panopticon, and RAMEN see blue, red, and SWIR 2 at 0.482, 0.655, and 2.201 um.
+
+* timm models move the first sensor's red/green/blue triplet to the front when several sensors carry one, so the pretrained RGB weights see Planet RGB on ``dynamic_earthnet`` ``all`` and aerial RGB, instead of its near-infrared/green/blue order, on ``treesatai`` ``all``.
+
+* ``ramen_base`` adds AID, TreeSatAI, and m-pv4ger GSD overrides that keep their tiles within ``max_tokens``.
+
 * The SSL4EO-S12 Sentinel-1 presets (DeCUR, SoftCon, and FG-MAE) set ``clip_sigma: 2.0``, so model normalization scales dB to ``[0, 1]`` over mean ± 2 std as in pretraining instead of applying torchgeo's z-score.
 
 * ``torchgeo/croma_base_s1`` and ``torchgeo/croma_large_s1`` run CROMA's Sentinel-1 radar encoder on VV and VH through a new ``modality: sar`` option of ``TorchGeoCromaBench``.
@@ -21,7 +33,11 @@ Unreleased
 * CoordBench, the ``coord`` command, the location-encoder presets (``mind``, ``sincos``, ``satclip``, ``geoclip``, ``climplicit``, ``sinr``), and the ``coordbench`` extra are removed; location-encoder evaluation lives in `neuralftw <https://github.com/taylor-geospatial/neuralftw>`__. Model presets no longer accept a ``track`` field.
 * Inference profiling supports Apple GPUs with ``--device mps`` in ``profile``, ``flops``, and image runs.
 
-* KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` argument, and the ``cosine`` and ``ip`` metrics now apply on CPU as well as GPU.
+* ``extract_features`` pools only tensor model outputs; models that return dictionaries are not supported.
+
+* ``LogisticRegression`` drops its unused ``verbose`` argument.
+
+* KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` and ``metric`` arguments and its ``multi_label`` property; neighbors are always found by Euclidean distance.
 
 * RAMEN ViT-B (``ramen_base``) supports optical and Sentinel-1 dB classification and segmentation with resolution-aware token resampling and SHA-256-verified weights. See :doc:`models`.
 

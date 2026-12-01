@@ -1,9 +1,8 @@
 """GeoBench V2 adapters with raw sensor values and shared wrapper defaults."""
 
-import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, NamedTuple
 
 import torch
 import torch.nn as nn
@@ -12,53 +11,49 @@ from torch.utils.data import Dataset
 from ..hub import load_checksums
 from .base import BenchDataset
 
-logger = logging.getLogger(__name__)
-
 V2_ROOT = Path("data/geobenchv2")
 
 
-_V2_REGISTRY: dict[str, str] = {
-    "benv2": "GeoBenchBENV2",
-    "burn_scars": "GeoBenchBurnScars",
-    "caffe": "GeoBenchCaFFe",
-    "cloudsen12": "GeoBenchCloudSen12",
-    "dynamic_earthnet": "GeoBenchDynamicEarthNet",
-    "flair2": "GeoBenchFLAIR2",
-    "forestnet": "GeoBenchForestnet",
-    "fotw": "GeoBenchFieldsOfTheWorld",
-    "kuro_siwo": "GeoBenchKuroSiwo",
-    "pastis": "GeoBenchPASTIS",
-    "so2sat": "GeoBenchSo2Sat",
-    "spacenet2": "GeoBenchSpaceNet2",
-    "spacenet7": "GeoBenchSpaceNet7",
-    "treesatai": "GeoBenchTreeSatAI",
-}
+class _V2Source(NamedTuple):
+    """Upstream origin of one GeoBench V2 dataset.
 
-# Pinned ``aialliance/<name>`` commits; archive digests are in checksums/geobench_v2.sha256.
-V2_REVISIONS: dict[str, str] = {
-    "benv2": "20ac91314d2959d585faef744e07a2beb219759d",
-    "burn_scars": "a31f44bd17e4889c33777576068a14461c9e436a",
-    "caffe": "9c8b0e8886cbb9a91c4ef90d8676df9462d9afbd",
-    "cloudsen12": "7b72e755b787231c2263ad70c9d04eba38bdbb93",
-    "dynamic_earthnet": "b5374f7ad00aeedf8436029aab09d23362e319cd",
-    "flair2": "e81a78d922f6e60953e5bab6404b1fc21896fdd1",
-    "forestnet": "06c344cebeba8cc176688dceb48ff1a0b98327d4",
-    "fotw": "53840eaa234c6e9dee8a21776b872b208998a946",
-    "kuro_siwo": "25997dc683df721de44fe6f68a4ce1b36f4562eb",
-    "pastis": "b4918975bf6650250715a0f922fd496266737a96",
-    "so2sat": "dcaca83bf7acb78d92e5161499a1bb5d09716536",
-    "spacenet2": "6e31423205fe0f4d11f7c3f29b2ab9590d0f97c1",
-    "spacenet7": "fd2305b12db018e365c0d9831041e4a9e395d4bf",
-    "treesatai": "f3305edc75e6bb4679129f068f877dbff04e6e43",
-}
+    Attributes:
+        upstream_class: Loader class in ``geobench_v2.datasets``.
+        revision: Pinned ``aialliance/<name>`` commit; archive digests are in
+            checksums/geobench_v2.sha256.
+        val_split: Name the loader gives the validation split.
+    """
 
-# KuroSiwo expects "val"; the other upstream loaders expect "validation".
-_V2_VAL_AS_VAL: frozenset[str] = frozenset({"kuro_siwo"})
+    upstream_class: str
+    revision: str
+    val_split: str = "validation"
+
+
+# fmt: off
+_V2_SOURCES: dict[str, _V2Source] = {
+    "benv2": _V2Source("GeoBenchBENV2", "20ac91314d2959d585faef744e07a2beb219759d"),
+    "burn_scars": _V2Source("GeoBenchBurnScars", "a31f44bd17e4889c33777576068a14461c9e436a"),
+    "caffe": _V2Source("GeoBenchCaFFe", "9c8b0e8886cbb9a91c4ef90d8676df9462d9afbd"),
+    "cloudsen12": _V2Source("GeoBenchCloudSen12", "7b72e755b787231c2263ad70c9d04eba38bdbb93"),
+    "dynamic_earthnet": _V2Source("GeoBenchDynamicEarthNet", "b5374f7ad00aeedf8436029aab09d23362e319cd"),
+    "flair2": _V2Source("GeoBenchFLAIR2", "e81a78d922f6e60953e5bab6404b1fc21896fdd1"),
+    "forestnet": _V2Source("GeoBenchForestnet", "06c344cebeba8cc176688dceb48ff1a0b98327d4"),
+    "fotw": _V2Source("GeoBenchFieldsOfTheWorld", "53840eaa234c6e9dee8a21776b872b208998a946"),
+    "kuro_siwo": _V2Source("GeoBenchKuroSiwo", "25997dc683df721de44fe6f68a4ce1b36f4562eb", val_split="val"),
+    "pastis": _V2Source("GeoBenchPASTIS", "b4918975bf6650250715a0f922fd496266737a96"),
+    "so2sat": _V2Source("GeoBenchSo2Sat", "dcaca83bf7acb78d92e5161499a1bb5d09716536"),
+    "spacenet2": _V2Source("GeoBenchSpaceNet2", "6e31423205fe0f4d11f7c3f29b2ab9590d0f97c1"),
+    "spacenet7": _V2Source("GeoBenchSpaceNet7", "fd2305b12db018e365c0d9831041e4a9e395d4bf"),
+    "treesatai": _V2Source("GeoBenchTreeSatAI", "f3305edc75e6bb4679129f068f877dbff04e6e43"),
+}
+# fmt: on
+
+V2_REVISIONS: dict[str, str] = {name: source.revision for name, source in _V2_SOURCES.items()}
 
 
 def list_v2_datasets() -> list[str]:
     """Return the sorted set of dataset names handled by the V2 adapter."""
-    return sorted(_V2_REGISTRY)
+    return sorted(_V2_SOURCES)
 
 
 def v2_checksums(dataset: str) -> dict[str, str]:
@@ -124,41 +119,28 @@ class GeoBenchv2(Dataset):
         dataset_name: str,
         split: str,
         *,
-        band_order: object | None = None,
+        band_order: object,
         transforms: Callable | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__()
-        if dataset_name not in _V2_REGISTRY:
-            raise KeyError(
-                f"Unknown GeoBench V2 dataset '{dataset_name}'. "
-                f"Available: {', '.join(list_v2_datasets())}"
-            )
         # Import GeoBench V2 only when needed to keep CLI startup fast.
         import geobench_v2.datasets as _gb_v2
 
-        cls: type[Dataset] = getattr(_gb_v2, _V2_REGISTRY[dataset_name])
-        upstream_split = (
-            "val"
-            if split == "val" and dataset_name in _V2_VAL_AS_VAL
-            else "validation"
-            if split == "val"
-            else split
-        )
+        source = _V2_SOURCES[dataset_name]
+        cls: type[Dataset] = getattr(_gb_v2, source.upstream_class)
+        upstream_split = source.val_split if split == "val" else split
 
         forward: dict[str, object] = {
             "root": Path(root) / dataset_name,
             "split": upstream_split,
             "transforms": transforms,
+            "band_order": band_order,
         }
-        if band_order is not None:
-            forward["band_order"] = band_order
         forward.update(kwargs)
 
         self._inner: Dataset = cls(**forward)
         self._chained = transforms if isinstance(transforms, _ChainedTransform) else None
-        self.dataset_name = dataset_name
-        self.split = split
 
     def __len__(self) -> int:
         return len(self._inner)  # type: ignore[arg-type]

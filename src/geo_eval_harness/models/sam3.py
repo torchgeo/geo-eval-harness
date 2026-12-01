@@ -44,6 +44,7 @@ from transformers import Sam3Config, Sam3Model, Sam3VisionConfig
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
+from ._image_size import require_input_size
 from ._input_units import InputUnit
 from .interface import BenchModel
 
@@ -156,11 +157,7 @@ class SAM3Encoder(BenchModel):
                 which would otherwise surface as an opaque broadcast error
                 inside attention.
         """
-        if images.shape[-2:] != (self.image_size, self.image_size):
-            raise ValueError(
-                f"SAM3Encoder was built for {self.image_size}x{self.image_size} but got "
-                f"{tuple(images.shape[-2:])}; RoPE is fixed at construction."
-            )
+        require_input_size("SAM3Encoder", images, self.image_size)
         out = self.backbone(pixel_values=images)
         coarsest = out.fpn_hidden_states[-1]  # (B, 256, H', W')
         return coarsest.mean(dim=[-2, -1])  # (B, 256)

@@ -40,13 +40,10 @@ reused by both KNN and the linear probe.
 
 1. The backbone is placed in ``eval()`` mode and features are extracted under ``torch.inference_mode``.
 2. ``forward_batch`` receives the images and optional day-of-year metadata. Its default implementation calls ``forward_patch_features``, returning embeddings of shape ``(B, K)``.
-3. Dictionary outputs (e.g. DINO-style models) are flattened on the
-   first available key in order: ``"norm"``, ``"global_pool"``,
-   ``"head.global_pool"``.
-4. 3-D outputs ``(B, tokens, K)`` (typical of ViT models) are
+3. 3-D outputs ``(B, tokens, K)`` (typical of ViT models) are
    **mean-pooled** across the token dimension to a single ``(B, K)``
    vector.
-5. Embeddings and labels are concatenated across batches into NumPy
+4. Embeddings and labels are concatenated across batches into NumPy
    arrays for downstream evaluation.
 
 Feature-spectrum diagnostics
@@ -99,7 +96,7 @@ Procedure
 ^^^^^^^^^
 
 1. Extract train and test embeddings (see above).
-2. Fit a nearest-neighbour classifier (default **k = 5**, configurable with ``classification.knn_k``)
+2. Fit a nearest-neighbor classifier (default **k = 5**, configurable with ``classification.knn_k``)
    (:class:`~geo_eval_harness.knn.KNNClassifier`) on the train embeddings.
 3. Predict labels for every test sample.
 4. Compute test-set accuracy (or micro-mAP for multilabel datasets).
@@ -112,7 +109,7 @@ Key details
 
 * The runner uses the requested ``knn_k`` without tuning it.
 * No validation use — the validation split is extracted but ignored.
-* Neighbours come from exact brute-force L2 search in PyTorch, which runs on CPU or GPU.
+* Neighbors come from exact brute-force L2 search in PyTorch, which runs on CPU or GPU.
 * Feature vectors are cast to ``float32``.
 * Embeddings are used as-is unless ``classification.feature_standardize`` is set (method name ``knn<k>-std``).
 
@@ -154,7 +151,7 @@ Multi-label datasets fit one sigmoid output per class with binary cross-entropy 
 * **Solver (final):** same, but ``max_iter=4000`` for tighter convergence.
 * **Alternative solver:** mini-batch Adam is available; L-BFGS is the
   default.
-* **No feature standardisation by default** — embeddings are used as-is.
+* **No feature standardization by default** — embeddings are used as-is.
   ``classification.feature_standardize: true`` z-scores each dimension with
   training-split statistics first (method name ``linear-std``).
 * **Float32 matrix multiplication precision** is selected with ``--matmul-precision highest|high|medium`` or YAML ``runtime.matmul_precision``. The default, ``highest``, uses full float32 precision; ``high`` and ``medium`` allow lower internal precision on supported hardware. One setting applies before feature extraction and training, and changing it changes the resume hash.
@@ -267,7 +264,7 @@ ViT neck
 ^^^^^^^^
 
 **Method name:** ``seg-<head>``, setup column ``neck: vit`` (YAML ``segmentation: {head: upernet, neck: vit}``; ``linear``, ``fpn``, and ``unet`` also accept it).
-Plain ViTs give every hooked block on one patch grid, so a pyramid head would compute logits at 1/16 (patch 16) of the input and upsample them. The ViT neck (:class:`~geo_eval_harness.models.ViTNeck`, mmsegmentation's ``Feature2Pyramid``) rescales four coarse-to-fine blocks by 1/2, 1, 2, and 4 (max-pool, identity, one 2×2 transposed conv, two 2×2 transposed convs with BatchNorm and GELU), giving strides 32, 16, 8, and 4 like a ConvNeXt or Swin backbone. By default (``neck_norm: layernorm``) each level first passes a learnable per-position LayerNorm over channels, because raw block outputs of some ViTs (for example OlmoEarth) carry outlier channels that the max-pool level would pass into UPerNet's BatchNorm. It is randomly initialised, trains with the head at ``learning_rate``, and works with feature caching and LoRA. Backbones whose layers already differ in resolution are rejected.
+Plain ViTs give every hooked block on one patch grid, so a pyramid head would compute logits at 1/16 (patch 16) of the input and upsample them. The ViT neck (:class:`~geo_eval_harness.models.ViTNeck`, mmsegmentation's ``Feature2Pyramid``) rescales four coarse-to-fine blocks by 1/2, 1, 2, and 4 (max-pool, identity, one 2×2 transposed conv, two 2×2 transposed convs with BatchNorm and GELU), giving strides 32, 16, 8, and 4 like a ConvNeXt or Swin backbone. By default (``neck_norm: layernorm``) each level first passes a learnable per-position LayerNorm over channels, because raw block outputs of some ViTs (for example OlmoEarth) carry outlier channels that the max-pool level would pass into UPerNet's BatchNorm. It is randomly initialized, trains with the head at ``learning_rate``, and works with feature caching and LoRA. Backbones whose layers already differ in resolution are rejected.
 
 ``neck: vit_fine`` (setup column ``neck`` = ``vit_fine``) is for backbones that also produce a finer output map than their trunk, such as UniverSat's block-14 output tokens. The first three layers are trunk blocks on one grid and fill the 1/2, 1, and 2 levels as above; the last layer replaces the two transposed convs as the finest level, bilinearly resized to 4× the trunk grid unless it is already there (UniverSat's ``output_scale: 4``).
 
@@ -277,7 +274,7 @@ LoRA fine-tuning
 ^^^^^^^^^^^^^^^^
 
 **Method name:** ``seg-<head>``, setup column ``adaptation: lora`` (YAML ``segmentation.lora_rank``).
-Any head can train together with low-rank adapters on backbone ``nn.Linear`` layers selected by ``segmentation.lora_target_modules``; all pretrained backbone weights stay frozen. Adapters come from PEFT with its default initialisation (Kaiming-uniform ``A``, zero ``B``, no dropout), so training starts from the pretrained model. torchvision's Swin attention reads its ``qkv`` and ``proj`` weights directly instead of calling those layers, so those two projections receive an equivalent weight parametrization instead of a PEFT adapter. Presets target transformer attention and MLP projections (ConvNeXt: MLP projections only); embedding layers, DOFA's wavelength weight generator, and unused decoders are not adapted. The head trains at ``learning_rate`` and the adapters at ``backbone_learning_rate``. During training the backbone stays in eval mode except for its adapters, so pretrained dropout, stochastic depth, and normalisation statistics behave as at inference. Evaluation follows :ref:`segmentation-model-selection`.
+Any head can train together with low-rank adapters on backbone ``nn.Linear`` layers selected by ``segmentation.lora_target_modules``; all pretrained backbone weights stay frozen. Adapters come from PEFT with its default initialization (Kaiming-uniform ``A``, zero ``B``, no dropout), so training starts from the pretrained model. torchvision's Swin attention reads its ``qkv`` and ``proj`` weights directly instead of calling those layers, so those two projections receive an equivalent weight parametrization instead of a PEFT adapter. Presets target transformer attention and MLP projections (ConvNeXt: MLP projections only); embedding layers, DOFA's wavelength weight generator, and unused decoders are not adapted. The head trains at ``learning_rate`` and the adapters at ``backbone_learning_rate``. During training the backbone stays in eval mode except for its adapters, so pretrained dropout, stochastic depth, and normalization statistics behave as at inference. Evaluation follows :ref:`segmentation-model-selection`.
 
 Training & evaluation (all heads)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

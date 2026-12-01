@@ -205,6 +205,22 @@ def test_rgb_first_permutation_none_without_full_triplet() -> None:
     bands = [_band("b02", 0.49), _band("b03", 0.56), _band("nir", 0.842)]
     assert _rgb_first_permutation(bands) is None
 
+    # Yellow shares the red window within one sensor, so neither band is red.
+    bands = [_band("blue", 0.482), _band("green", 0.547), _band("yellow", 0.604)]
+    assert _rgb_first_permutation([*bands, _band("red", 0.66)]) is None
+
+
+def test_rgb_first_permutation_takes_first_sensor_triplet() -> None:
+    """DynamicEarthNet carries Planet and Sentinel-2 RGB; the first sensor's triplet wins."""
+    from geo_eval_harness.models.timm import _rgb_first_permutation
+
+    planet = [
+        BandSpec("planet", n, n, 0.0, 1.0, 0.0, 1.0, wavelength_um=w)
+        for n, w in [("b", 0.49), ("g", 0.56), ("r", 0.665), ("nir", 0.865)]
+    ]
+    s2 = [_band("b02", 0.49), _band("b03", 0.56), _band("b04", 0.665)]
+    assert _rgb_first_permutation(planet + s2) == [2, 1, 0, 3, 4, 5, 6]
+
 
 def test_multichannel_pretrained_permutes_channels_before_backbone() -> None:
     """A widened pretrained RGB kernel still expects its first three channels in R/G/B order."""

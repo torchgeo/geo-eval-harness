@@ -6,12 +6,12 @@ from typing import Any, cast
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.datasets.base import BandSpec
 
-from ._band_mapping import BandMappingPolicy, hls_band_specs, map_to_model_bands, select_src_bands
+from ._band_mapping import hls_band_specs, select_src_bands
+from ._image_size import resize_to_square
 from ._input_units import InputUnit, convert_unit, detect_input_unit, sar_db_converter
 from ._normalization import NormalizationStrategy
 from ._optional import TERRATORCH_INSTALL, require_package
@@ -19,82 +19,6 @@ from ._pooling import VALID_MODES, pool_tokens
 from .interface import BenchModel
 
 logger = logging.getLogger(__name__)
-
-
-def _build_backbone(name: str, **kwargs: Any) -> nn.Module:
-    if name == "clay_v1_5_large":
-        from .clay_v15 import ClayV15Backbone
-
-        return ClayV15Backbone(**kwargs)
-    require_package("terratorch", TERRATORCH_INSTALL)
-    import terratorch.models.backbones  # noqa: F401 - populate registry
-    from terratorch.registry import BACKBONE_REGISTRY
-
-    return cast(nn.Module, BACKBONE_REGISTRY.build(name, **kwargs))
-
-
-def _maybe_resize(images: torch.Tensor, size: int | None) -> torch.Tensor:
-    if size is None:
-        return images
-    h, w = images.shape[-2:]
-    if h == size and w == size:
-        return images
-    return F.interpolate(images, size=(size, size), mode="bilinear", align_corners=False)
-
-
-def _reduce_to_vec(out: torch.Tensor | list | tuple, pool: str) -> torch.Tensor:
-    if isinstance(out, list | tuple):
-        out = out[-1]
-    if out.ndim == 4:
-        # Spatial maps have no CLS token: "cls" uses the mean, and "both" concatenates mean and max.
-        gap = out.mean(dim=(-2, -1))
-        if pool == "both":
-            mp = out.amax(dim=(-2, -1))
-            return torch.cat([gap, mp], dim=-1)
-        return gap
-    if out.ndim == 3:
-        return pool_tokens(out, mode=pool)
-    return out
-
-
-class _TerraTorchBench(BenchModel):
-    """Shared scaffold for TerraTorch backbone wrappers."""
-
-    backbone_name: str = ""
-
-    def __init__(
-        self,
-        bands: list[BandSpec],
-        *,
-        target_size: int | None = 224,
-        backbone_kwargs: dict[str, Any] | None = None,
-        pool: str = "mean",
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(bands=bands, **kwargs)
-        if pool not in VALID_MODES:
-            raise ValueError(f"pool={pool!r} not in {VALID_MODES}")
-        self.target_size = target_size
-        self.pool = pool
-        self.backbone = _build_backbone(self.backbone_name, **(backbone_kwargs or {}))
-        self.backbone.eval()
-        # Full fine-tuning undoes only this blanket freeze, not the backbone's own frozen weights.
-        self._trainable_before_freeze = [p for p in self.backbone.parameters() if p.requires_grad]
-        for p in self.backbone.parameters():
-            p.requires_grad_(False)
-
-    def enable_full_finetune(self) -> None:
-        """Make the backbone trainable again; weights the backbone itself freezes stay frozen."""
-        for p in self._trainable_before_freeze:
-            p.requires_grad_(True)
-
-    def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
-        return images
-
-    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        x = _maybe_resize(self._prepare_input(images), self.target_size)
-        return _reduce_to_vec(self.backbone(x), pool=self.pool)
-
 
 PRITHVI_BANDS: list[str] = ["blue", "green", "red", "nir_narrow", "swir1", "swir2"]
 
@@ -123,71 +47,6 @@ _PRITHVI_HLS_BANDS: dict[str, str] = {
     "swir1": "SWIR_1",
     "swir2": "SWIR_2",
 }
-
-
-class TerraTorchPrithviBench(_TerraTorchBench):
-    """IBM/NASA Prithvi-EO v1/v2 — maps dataset bands onto its HLS slots @ 224.
-
-    Under ``model_native``, inputs are rescaled to S2 DN before band mapping.
-    Landsat's NIR band fills the narrow-NIR slot, as in HLS.
-
-    Datasets that lack some of ``PRITHVI_BANDS`` (RGB-only, for instance)
-    use TerraTorch's ``model_bands=`` patch-embed selection, which keeps the
-    pretrained weights for the bands that are present and drops the rest,
-    rather than zero-filling the missing channels.
-
-    Args:
-        bands: Ordered :class:`BandSpec` list for the input channels.
-        backbone_name: TerraTorch Prithvi backbone registry name.
-        pretrained: Whether to load pretrained weights.
-        target_size: Optional spatial size to resize inputs to before encoding.
-        **kwargs: Additional keyword arguments forwarded to ``_TerraTorchBench``.
-    """
-
-    expected_input_unit = InputUnit.S2_DN
-
-    def __init__(
-        self,
-        bands: list[BandSpec],
-        *,
-        backbone_name: str = "prithvi_eo_v2_300",
-        pretrained: bool = True,
-        target_size: int | None = 224,
-        **kwargs: Any,
-    ) -> None:
-        hls_bands = hls_band_specs(bands)
-        indices, selected = select_src_bands(hls_bands, PRITHVI_BANDS, preferred_sensors=("s2",))
-        backbone_kwargs: dict[str, Any] = {"pretrained": pretrained, "num_frames": 1}
-        if len(selected) < len(PRITHVI_BANDS):
-            backbone_kwargs["bands"] = [_PRITHVI_HLS_BANDS[name] for name in selected]
-        self.backbone_name = backbone_name
-        # model_native normalizes dataset channels before band mapping.
-        # Unused channels keep mean 0 / std 1 until mapping drops them.
-        stats = PRITHVI_PRETRAIN_STATS["v1" if "eo_v1" in backbone_name else "v2"]
-        mean = [0.0] * len(bands)
-        std = [1.0] * len(bands)
-        for name, ds_idx in zip(selected, indices, strict=True):
-            pos = PRITHVI_BANDS.index(name)
-            mean[ds_idx], std[ds_idx] = stats[0][pos], stats[1][pos]
-        self.pretrain_mean, self.pretrain_std = mean, std
-        super().__init__(
-            bands=bands,
-            target_size=target_size,
-            backbone_kwargs=backbone_kwargs,
-            **kwargs,
-        )
-        self.model_bands = selected
-        self._hls_bands = hls_bands
-
-    def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
-        mapped, _ = map_to_model_bands(
-            images,
-            self._hls_bands,
-            self.model_bands,
-            policy=BandMappingPolicy(preferred_sensors=("s2",)),
-        )
-        return mapped
-
 
 CLAY_BANDS: list[str] = ["blue", "green", "red", "nir", "swir1", "swir2"]
 _CLAY_WAVELENGTHS_UM: list[float] = [0.493, 0.560, 0.665, 0.842, 1.610, 2.190]
@@ -261,7 +120,6 @@ _CLAY_PRETRAIN_STD_BY_BAND: dict[str, float] = dict(
     zip(CLAY_BANDS, [1809.0, 1757.0, 1888.0, 1742.0, 1470.0, 1379.0], strict=True)
 )
 
-
 # Clay v1.5 Sentinel-1 RTC convention (metadata.yaml ``sentinel-1-rtc``, paper section 2): VV and VH
 # backscatter in dB, with the pseudo-wavelengths 3.5 and 4.0 um, and these dB statistics.
 CLAY_BANDS_S1: list[str] = ["vv", "vh"]
@@ -283,6 +141,170 @@ _CLAY_SENSOR_GSD_M: dict[str, float] = {
     "worldview": 1.0,
     "planet": 5.0,
 }
+
+# Canonical name -> TerraTorch band token, in pretrained channel order.
+TERRAMIND_MODALITY_BANDS: dict[str, dict[str, str]] = {
+    "S2L2A": {
+        "coastal": "COASTAL_AEROSOL",
+        "blue": "BLUE",
+        "green": "GREEN",
+        "red": "RED",
+        "rededge1": "RED_EDGE_1",
+        "rededge2": "RED_EDGE_2",
+        "rededge3": "RED_EDGE_3",
+        "nir": "NIR_BROAD",
+        "nir_narrow": "NIR_NARROW",
+        "watervapor": "WATER_VAPOR",
+        "swir1": "SWIR_1",
+        "swir2": "SWIR_2",
+    },
+    "RGB": {"red": "RED", "green": "GREEN", "blue": "BLUE"},
+    "S1GRD": {"vv": "VV", "vh": "VH"},
+    "S1RTC": {"vv": "VV", "vh": "VH"},
+}
+
+_TERRAMIND_MODALITY_KEYS = {
+    "S2L2A": "untok_sen2l2a@224",
+    "RGB": "untok_sen2rgb@224",
+    "S1GRD": "untok_sen1grd@224",
+    "S1RTC": "untok_sen1rtc@224",
+}
+_TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.UINT8}
+# Sentinel-1 modalities are pretrained on sigma0 in dB.  ``InputUnit`` has no SAR scale,
+# so these inputs are converted per band from the declared ``BandSpec.unit``.
+_TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
+_SAR_SENSORS = ("s1", "sar")
+
+
+def _build_backbone(name: str, **kwargs: Any) -> nn.Module:
+    if name == "clay_v1_5_large":
+        from .clay_v15 import ClayV15Backbone
+
+        return ClayV15Backbone(**kwargs)
+    require_package("terratorch", TERRATORCH_INSTALL)
+    import terratorch.models.backbones  # noqa: F401 - populate registry
+    from terratorch.registry import BACKBONE_REGISTRY
+
+    return cast(nn.Module, BACKBONE_REGISTRY.build(name, **kwargs))
+
+
+def _reduce_to_vec(out: torch.Tensor | list | tuple, pool: str) -> torch.Tensor:
+    if isinstance(out, list | tuple):
+        out = out[-1]
+    if out.ndim == 4:
+        # Spatial maps have no CLS token: "cls" uses the mean, and "both" concatenates mean and max.
+        gap = out.mean(dim=(-2, -1))
+        if pool == "both":
+            mp = out.amax(dim=(-2, -1))
+            return torch.cat([gap, mp], dim=-1)
+        return gap
+    if out.ndim == 3:
+        return pool_tokens(out, mode=pool)
+    return out
+
+
+class _TerraTorchBench(BenchModel):
+    """Shared scaffold for TerraTorch backbone wrappers.
+
+    ``band_indices`` are the dataset channels the backbone reads, in its pretrained band order.
+    """
+
+    backbone_name: str = ""
+
+    def __init__(
+        self,
+        bands: list[BandSpec],
+        *,
+        band_indices: list[int],
+        target_size: int | None = 224,
+        backbone_kwargs: dict[str, Any] | None = None,
+        pool: str = "mean",
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(bands=bands, **kwargs)
+        if pool not in VALID_MODES:
+            raise ValueError(f"pool={pool!r} not in {VALID_MODES}")
+        self._band_indices = band_indices
+        self.target_size = target_size
+        self.pool = pool
+        self.backbone = _build_backbone(self.backbone_name, **(backbone_kwargs or {}))
+        self.backbone.eval()
+        # Full fine-tuning undoes only this blanket freeze, not the backbone's own frozen weights.
+        self._trainable_before_freeze = [p for p in self.backbone.parameters() if p.requires_grad]
+        for p in self.backbone.parameters():
+            p.requires_grad_(False)
+
+    def enable_full_finetune(self) -> None:
+        """Make the backbone trainable again; weights the backbone itself freezes stay frozen."""
+        for p in self._trainable_before_freeze:
+            p.requires_grad_(True)
+
+    def _encode(self, x: torch.Tensor) -> torch.Tensor | list | tuple:
+        return self.backbone(x)
+
+    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
+        if images.shape[1] != len(self.bands):
+            raise ValueError(
+                f"{type(self).__name__} received {images.shape[1]} channels for "
+                f"{len(self.bands)} bands."
+            )
+        x = resize_to_square(images[:, self._band_indices], self.target_size)
+        return _reduce_to_vec(self._encode(x), pool=self.pool)
+
+
+class TerraTorchPrithviBench(_TerraTorchBench):
+    """IBM/NASA Prithvi-EO v1/v2 — maps dataset bands onto its HLS slots @ 224.
+
+    Under ``model_native``, inputs are rescaled to S2 DN before band mapping.
+    Landsat's NIR band fills the narrow-NIR slot, as in HLS.
+
+    Datasets that lack some of ``PRITHVI_BANDS`` (RGB-only, for instance)
+    use TerraTorch's ``model_bands=`` patch-embed selection, which keeps the
+    pretrained weights for the bands that are present and drops the rest,
+    rather than zero-filling the missing channels.
+
+    Args:
+        bands: Ordered :class:`BandSpec` list for the input channels.
+        backbone_name: TerraTorch Prithvi backbone registry name.
+        pretrained: Whether to load pretrained weights.
+        target_size: Optional spatial size to resize inputs to before encoding.
+        **kwargs: Additional keyword arguments forwarded to ``_TerraTorchBench``.
+    """
+
+    expected_input_unit = InputUnit.S2_DN
+
+    def __init__(
+        self,
+        bands: list[BandSpec],
+        *,
+        backbone_name: str = "prithvi_eo_v2_300",
+        pretrained: bool = True,
+        target_size: int | None = 224,
+        **kwargs: Any,
+    ) -> None:
+        hls_bands = hls_band_specs(bands)
+        indices, selected = select_src_bands(hls_bands, PRITHVI_BANDS, preferred_sensors=("s2",))
+        backbone_kwargs: dict[str, Any] = {"pretrained": pretrained, "num_frames": 1}
+        if len(selected) < len(PRITHVI_BANDS):
+            backbone_kwargs["bands"] = [_PRITHVI_HLS_BANDS[name] for name in selected]
+        self.backbone_name = backbone_name
+        # model_native normalizes dataset channels before band selection.
+        # Unused channels keep mean 0 / std 1 until selection drops them.
+        stats = PRITHVI_PRETRAIN_STATS["v1" if "eo_v1" in backbone_name else "v2"]
+        mean = [0.0] * len(bands)
+        std = [1.0] * len(bands)
+        for name, ds_idx in zip(selected, indices, strict=True):
+            pos = PRITHVI_BANDS.index(name)
+            mean[ds_idx], std[ds_idx] = stats[0][pos], stats[1][pos]
+        self.pretrain_mean, self.pretrain_std = mean, std
+        super().__init__(
+            bands=bands,
+            band_indices=indices,
+            target_size=target_size,
+            backbone_kwargs=backbone_kwargs,
+            **kwargs,
+        )
+        self.model_bands = selected
 
 
 class TerraTorchClayBench(_TerraTorchBench):
@@ -388,8 +410,8 @@ class TerraTorchClayBench(_TerraTorchBench):
                     f"'linear_power', or all no unit; got {sorted(map(str, units))}."
                 ) from None
         self.backbone_name = backbone_name
-        # model_native normalizes dataset channels before band mapping.
-        # Unused channels keep mean 0 / std 1 until mapping drops them.
+        # model_native normalizes dataset channels before band selection.
+        # Unused channels keep mean 0 / std 1 until selection drops them.
         mean = [0.0] * len(bands)
         std = [1.0] * len(bands)
         for name, ds_idx in zip(model_bands, indices, strict=True):
@@ -404,6 +426,7 @@ class TerraTorchClayBench(_TerraTorchBench):
             backbone_kwargs[key] = checkpoint_path
         super().__init__(
             bands=bands,
+            band_indices=indices,
             target_size=target_size,
             backbone_kwargs=backbone_kwargs,
             **kwargs,
@@ -437,56 +460,8 @@ class TerraTorchClayBench(_TerraTorchBench):
             ),
         )
 
-    def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
-        mapped, _ = map_to_model_bands(
-            images,
-            self.bands,
-            self.model_bands,
-            policy=BandMappingPolicy(preferred_sensors=("s2",)),
-        )
-        return mapped
-
-    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        x = _maybe_resize(self._prepare_input(images), self.target_size)
-        return _reduce_to_vec(
-            self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd),
-            pool=self.pool,
-        )
-
-
-# Canonical name -> TerraTorch band token, in pretrained channel order.
-TERRAMIND_MODALITY_BANDS: dict[str, dict[str, str]] = {
-    "S2L2A": {
-        "coastal": "COASTAL_AEROSOL",
-        "blue": "BLUE",
-        "green": "GREEN",
-        "red": "RED",
-        "rededge1": "RED_EDGE_1",
-        "rededge2": "RED_EDGE_2",
-        "rededge3": "RED_EDGE_3",
-        "nir": "NIR_BROAD",
-        "nir_narrow": "NIR_NARROW",
-        "watervapor": "WATER_VAPOR",
-        "swir1": "SWIR_1",
-        "swir2": "SWIR_2",
-    },
-    "RGB": {"red": "RED", "green": "GREEN", "blue": "BLUE"},
-    "S1GRD": {"vv": "VV", "vh": "VH"},
-    "S1RTC": {"vv": "VV", "vh": "VH"},
-}
-
-
-_TERRAMIND_MODALITY_KEYS = {
-    "S2L2A": "untok_sen2l2a@224",
-    "RGB": "untok_sen2rgb@224",
-    "S1GRD": "untok_sen1grd@224",
-    "S1RTC": "untok_sen1rtc@224",
-}
-_TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.UINT8}
-# Sentinel-1 modalities are pretrained on sigma0 in dB.  ``InputUnit`` has no SAR scale,
-# so these inputs are converted per band from the declared ``BandSpec.unit``.
-_TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
-_SAR_SENSORS = ("s1", "sar")
+    def _encode(self, x: torch.Tensor) -> torch.Tensor:
+        return self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd)
 
 
 class TerraTorchTerraMindBench(_TerraTorchBench):
@@ -537,13 +512,13 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
         self.backbone_name = backbone_name
         super().__init__(
             bands=bands,
+            band_indices=indices,
             target_size=target_size,
             backbone_kwargs=backbone_kwargs,
             **kwargs,
         )
         self.modality = modality
         self.model_bands = selected
-        self._band_indices = indices
         if self.normalization is NormalizationStrategy.MODEL_NATIVE:
             self._normalizer = self._pretrain_normalizer()
 
@@ -579,12 +554,5 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
 
         return _f
 
-    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        if images.shape[1] != len(self.bands):
-            raise ValueError(
-                f"TerraMind: images has {images.shape[1]} channels but "
-                f"bands has {len(self.bands)} entries."
-            )
-        x = images[:, self._band_indices]
-        x = _maybe_resize(x, self.target_size)
-        return _reduce_to_vec(self.backbone({self.modality: x}), pool=self.pool)
+    def _encode(self, x: torch.Tensor) -> torch.Tensor | list | tuple:
+        return self.backbone({self.modality: x})

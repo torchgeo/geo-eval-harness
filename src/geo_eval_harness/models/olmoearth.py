@@ -20,6 +20,7 @@ import torch.nn.functional as F
 from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 
 from ..hub import fetch_pinned_file, load_checksums
+from ._band_mapping import SAR_SENSORS
 from ._input_units import InputUnit, _detect_band_group_unit, linear_power_to_db, to_s2_dn
 from ._normalization import NormalizationStrategy
 from ._optional import require_package
@@ -169,7 +170,7 @@ _MODALITY_INFO["naip"] = _MODALITY_INFO["aerial"]
 _MODALITY_INFO["s1"] = _MODALITY_INFO["sar"]
 
 
-# Sensor GSDs in metres for OlmoEarth's positional encodings.
+# Sensor GSDs in meters for OlmoEarth's positional encodings.
 _SENSOR_INPUT_RES: dict[str, int] = {
     "s2": 10,
     "sar": 10,  # S1 coregistered to S2 10 m grid in OlmoEarth pretraining
@@ -178,9 +179,6 @@ _SENSOR_INPUT_RES: dict[str, int] = {
     "aerial": 1,
     "naip": 1,
 }
-
-# SAR keeps its scale for the S1 normalizer.
-_PASSTHROUGH_SENSORS: frozenset[str] = frozenset({"sar", "s1"})
 
 # Under norm_from_pretrained="auto", Landsat uses dataset statistics.
 # GeoBench's uint8 Landsat scale does not match the pretrained DN statistics.
@@ -258,8 +256,9 @@ def build_sensor_group(sensor: str, indexed_bands: list[tuple[int, BandSpec]]) -
             f"OlmoEarth has no slot for any selected '{sensor}' band: "
             f"{[b.name for _, b in indexed_bands]}."
         )
+    # SAR keeps its scale for the S1 normalizer.
     input_unit: InputUnit | None = (
-        None if sensor in _PASSTHROUGH_SENSORS else _detect_band_group_unit(group_bands)
+        None if sensor in SAR_SENSORS else _detect_band_group_unit(group_bands)
     )
     return {
         "sensor": sensor,
@@ -357,7 +356,7 @@ class OlmoEarthBenchModel(BenchModel):
     Missing channels are filled as upstream's ``Normalizer`` fills them for each version.
     With ``missing_bands="impute"`` a missing band copies the raw value of the present band
     nearest in wavelength and is normalized with its own statistics; a band without such a
-    neighbour is set to 0 after normalization. Under dataset statistics the copy carries the
+    neighbor is set to 0 after normalization. Under dataset statistics the copy carries the
     source band's normalized value. With ``missing_bands="zero"`` every missing channel is
     set to 0 after normalization, the value band dropout used for dropped bands during
     pretraining. Masks stay all-visible so ``pool_spatially`` can produce embeddings.
@@ -501,13 +500,13 @@ class OlmoEarthBenchModel(BenchModel):
         sensor_groups = _build_sensor_groups(bands_for_routing)
         for g in sensor_groups:
             g["modality"] = getattr(Modality, g["modality_name"])
-            g["sar_to_db"] = g["sensor"] in ("sar", "s1") and (
+            g["sar_to_db"] = g["sensor"] in SAR_SENSORS and (
                 sar_log_scale
                 if sar_log_scale is not None
                 else all(self.bands[i].unit == "linear_power" for i in g["src_indices"])
             )
             g["dataset_stats"] = g["sensor"] in _DATASET_STATS_SENSORS or (
-                g["sensor"] in _PASSTHROUGH_SENSORS
+                g["sensor"] in SAR_SENSORS
                 and sar_log_scale is None
                 and not {self.bands[i].unit for i in g["src_indices"]} <= _PRETRAINED_SAR_UNITS
             )

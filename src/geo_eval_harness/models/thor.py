@@ -27,12 +27,36 @@ from torch import nn
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import SAR_SENSORS, canonical_band_name
+from ._image_size import require_square_tiles
 from ._normalization import NormalizationStrategy
 from ._thor_encoder import THOR_GROUP_GSD, THOR_GROUPS, GroupInput, ThorEncoder
 from .interface import BenchModel
 
 logger = logging.getLogger(__name__)
+
+#: THOR channel of each canonical Sentinel-2 band (B10 cirrus was not pretrained).
+S2_CHANNELS: dict[str, str] = {
+    "red": "S2:Red",
+    "green": "S2:Green",
+    "blue": "S2:Blue",
+    "nir": "S2:NIR",
+    "rededge1": "S2:RE1",
+    "rededge2": "S2:RE2",
+    "rededge3": "S2:RE3",
+    "nir_narrow": "S2:RE4",
+    "swir1": "S2:SWIR1",
+    "swir2": "S2:SWIR2",
+    "coastal": "S2:CoastAerosal",
+    "watervapor": "S2:WaterVapor",
+}
+#: Sentinel-1 IW polarizations; THOR pretrained on GRD sigma0 in dB.
+S1_CHANNELS: dict[str, str] = {
+    "vv": "S1:IW-VV",
+    "vh": "S1:IW-VH",
+    "hh": "S1:IW-HH",
+    "hv": "S1:IW-HV",
+}
 
 
 @dataclass(frozen=True)
@@ -56,30 +80,6 @@ THOR_VARIANTS: dict[str, ThorVariant] = {
 }
 # fmt: on
 
-#: THOR channel of each canonical Sentinel-2 band (B10 cirrus was not pretrained).
-S2_CHANNELS: dict[str, str] = {
-    "red": "S2:Red",
-    "green": "S2:Green",
-    "blue": "S2:Blue",
-    "nir": "S2:NIR",
-    "rededge1": "S2:RE1",
-    "rededge2": "S2:RE2",
-    "rededge3": "S2:RE3",
-    "nir_narrow": "S2:RE4",
-    "swir1": "S2:SWIR1",
-    "swir2": "S2:SWIR2",
-    "coastal": "S2:CoastAerosal",
-    "watervapor": "S2:WaterVapor",
-}
-#: Sentinel-1 IW polarisations; THOR pretrained on GRD sigma0 in dB.
-S1_CHANNELS: dict[str, str] = {
-    "vv": "S1:IW-VV",
-    "vh": "S1:IW-VH",
-    "hh": "S1:IW-HH",
-    "hv": "S1:IW-HV",
-}
-_SAR_SENSORS = frozenset({"s1", "sar"})
-
 
 def _thor_channel(band: BandSpec) -> str:
     name = canonical_band_name(band.name)
@@ -91,7 +91,7 @@ def _thor_channel(band: BandSpec) -> str:
                 f"{sorted(S2_CHANNELS)}. List it in ignore_bands to drop it."
             )
         return S2_CHANNELS[name]
-    if sensor in _SAR_SENSORS:
+    if sensor in SAR_SENSORS:
         if name not in S1_CHANNELS:
             raise ValueError(
                 f"THOR has no Sentinel-1 band {band.name!r}; supported: {sorted(S1_CHANNELS)}."
@@ -213,9 +213,7 @@ class ThorBenchModel(BenchModel):
         return max(1, round(side * self.input_gsd / unit)) * unit
 
     def _group_inputs(self, images: torch.Tensor) -> list[GroupInput]:
-        side = images.shape[-1]
-        if images.ndim != 4 or images.shape[-2] != side:
-            raise ValueError(f"THOR needs square (B, C, H, W) tiles; got {tuple(images.shape)}.")
+        side = require_square_tiles("THOR", images)
         cover = self.ground_cover(side)
         sides = [cover // THOR_GROUP_GSD[g] for g, _ in self.groups]
         tokens = sum((s // self.patch_size) ** 2 for s in sides)

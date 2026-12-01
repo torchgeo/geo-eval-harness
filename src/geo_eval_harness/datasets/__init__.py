@@ -87,7 +87,7 @@ __all__ = [
 ]
 
 _LAZY_CLASSES: dict[str, str] = {
-    class_name: module for module, class_name, _ in _REGISTRY_SPEC.values()
+    entry.class_name: entry.module for entry in _REGISTRY_SPEC.values()
 }
 _LAZY_CLASSES["Sen1Floods11Base"] = "sen1floods11"
 

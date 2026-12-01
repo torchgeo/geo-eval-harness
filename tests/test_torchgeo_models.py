@@ -567,7 +567,7 @@ def test_torchgeo_panopticon_model_native_raises(monkeypatch: pytest.MonkeyPatch
     bands = _s2_multispectral_bands()
     native = TorchGeoPanopticonBench(bands=bands, normalization="model_native")
 
-    with pytest.raises(ValueError, match="model_native normalisation is undefined"):
+    with pytest.raises(ValueError, match="model_native normalization is undefined"):
         native.normalize_inputs(torch.full((2, len(bands), 32, 32), 5000.0))
 
 

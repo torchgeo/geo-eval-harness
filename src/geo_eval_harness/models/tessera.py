@@ -6,13 +6,13 @@ from typing import Literal
 
 import torch
 from torch import nn
-from torch.utils.checkpoint import checkpoint
 
 from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
 from ._band_mapping import BandMappingPolicy, map_to_model_bands
+from ._hub_helpers import parameters_train, run_in_chunks
 from ._input_units import InputUnit, detect_input_unit, to_s2_dn
 from ._tessera import PixelStudent
 from .interface import BenchModel
@@ -242,22 +242,18 @@ class TesseraBenchModel(BenchModel):
         batch, _, height, width = images.shape
         dates = self._dates(images, doy).repeat_interleave(height * width)
         pixels = images.permute(0, 2, 3, 1).reshape(-1, 10)
-        chunks = []
-        use_checkpoint = torch.is_grad_enabled() and any(
-            p.requires_grad for p in self.backbone.parameters()
-        )
-        for start in range(0, len(pixels), self.batch_pixels):
-            values = pixels[start : start + self.batch_pixels]
-            days = dates[start : start + self.batch_pixels, None]
-            s2 = torch.cat([values, days], dim=1)[:, None, :]
-            encoded = (
-                checkpoint(self._encode_snapshot, s2, use_reentrant=False)
-                if use_checkpoint
-                else self._encode_snapshot(s2)
-            )
-            chunks.append(encoded[:, : self.embedding_dim])
-        dense = torch.cat(chunks).reshape(batch, height, width, self.embedding_dim)
-        del chunks, encoded
+
+        def snapshots(start: int, stop: int) -> tuple[torch.Tensor]:
+            return (torch.cat([pixels[start:stop], dates[start:stop, None]], dim=1)[:, None, :],)
+
+        dense = run_in_chunks(
+            self._encode_snapshot,
+            snapshots,
+            len(pixels),
+            self.batch_pixels,
+            checkpointed=parameters_train(self.backbone.parameters()),
+            merge=lambda chunks: torch.cat([chunk[:, : self.embedding_dim] for chunk in chunks]),
+        ).reshape(batch, height, width, self.embedding_dim)
         features = self.spatial_features(dense.permute(0, 3, 1, 2).contiguous())
         # Pooled levels exist only for forward hooks (UPerNet's pyramid); they are not returned.
         for level in self.pyramid.values():

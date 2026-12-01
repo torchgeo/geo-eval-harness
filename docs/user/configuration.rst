@@ -99,7 +99,7 @@ names. The equivalent flag accepts comma-separated names, for example
 ``--bands red,green,blue``. Band names differ by dataset; see :doc:`datasets`.
 ``time_steps`` selects a positive temporal length where supported.
 ``image_size: null`` (``--image-size none``) retains native dimensions.
-Interpolation is ``area``, ``bilinear``, ``bicubic``, or ``nearest`` and applies to images; segmentation masks are always resized with ``nearest-exact``, which samples each output pixel at its centre like ``bilinear`` and ``bicubic`` do.
+Interpolation is ``area``, ``bilinear``, ``bicubic``, or ``nearest`` and applies to images; segmentation masks are always resized with ``nearest-exact``, which samples each output pixel at its center like ``bilinear`` and ``bicubic`` do.
 
 ``runtime.sample_cache`` serves segmentation splits from a copy of the preprocessed samples (after band selection and resizing), so each sample is decoded once instead of once per epoch. ``disk`` writes ``.npy`` memory maps under ``sample_cache_dir`` (built once per dataset, split, bands, size, interpolation, and code/data fingerprint; concurrent runs share them through the OS page cache), ``host`` keeps them in process memory, and ``gpu`` on the training device. Images stay float32 and batch order matches the uncached loader exactly, so the setting does not change results or ``config_hash``. ``disk`` needs free disk space and benefits from free RAM; ``host`` and ``gpu`` need the whole split in RAM or device memory.
 
@@ -158,8 +158,12 @@ Classification
        n_bins_knn: null
        n_bins_linear: 15
        temp_scale: false
+     few_shot:
+       shots: [1, 5, 10, 20]
+       episodes: 5
+       c: 1.0
 
-Select ``--methods knn``, ``--methods linear``, or ``--methods knn linear``.
+Select any of ``knn``, ``linear``, and ``few_shot`` with ``--methods``, for example ``--methods knn linear``.
 Linear-only runs do not require a KNN result. ``--knn-k``,
 ``--knn-device``, and ``--bootstrap-samples`` override the corresponding
 fields. A null KNN device inherits the feature-extraction device. On Apple Silicon, use ``run --device mps`` for feature extraction and KNN, or ``--knn-device mps`` to select MPS for KNN independently.
@@ -170,6 +174,8 @@ The linear probe selects regularization on validation data from ``c_count`` log-
 ``n_bins_knn: null`` uses ``knn_k + 1`` calibration bins.
 
 ``feature_standardize: true`` z-scores every embedding dimension with a mean and standard deviation fit on the training split, ``(x - mean) / sqrt(var + 1e-6)``, before KNN and the linear probe. Results are written under the methods ``knn<k>-std`` and ``linear-std``. Intrinsic-dimension and spectrum measurements use the unscaled embeddings.
+
+``few_shot`` trains the linear probe on balanced subsets of the training split (single-label datasets only). For each ``k`` in ``few_shot.shots`` and each episode seed below ``few_shot.episodes``, it draws ``k`` examples of every class and scores the test split. Episodes never use the validation split. With ``k >= 2``, C is chosen from the linear probe's grid by stratified ``min(k, 5)``-fold cross-validation inside the episode, with accuracy ties going to the smallest C; one-shot episodes use ``few_shot.c``. Features are divided by the episode's root mean squared distance from its mean so C has the same meaning for every model, and ``feature_standardize`` uses each episode's own statistics. Classification runs read the training split in dataset order, so every model draws the same episodes, and for one seed a smaller ``k`` selects a subset of a larger one. A ``k`` above the smallest training class size is skipped with a warning and stays pending, so ``--resume`` reloads the dataset until it is removed from ``few_shot.shots``. Rows go to ``results/few_shot/<model name>.csv`` as ``linear-fewshot`` (``linear-fewshot-std`` with ``feature_standardize``) with ``shots`` and ``episode_seed`` columns. Their ``config_hash`` ignores ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and ``calibration.temp_scale``.
 
 Segmentation
 ^^^^^^^^^^^^
@@ -253,7 +259,7 @@ Fine-tuning reads images each epoch, so ``cache_features`` does not apply and ``
 
 ``feature_standardize: true`` z-scores every hooked feature channel with a mean and standard deviation fit on the training split, ``(x - mean) / sqrt(var + 1e-6)``, before the head (method suffix ``-std``). The statistics use every training position, from the feature cache or, with ``cache_features: false``, from one extra backbone pass over the training split. It requires a frozen backbone.
 
-``sweep_learning_rates`` (with ``head: patch_linear``, no neck, frozen backbone) trains one LayerNorm + linear ``patch_linear`` probe per (learning rate, weight decay) cell of ``sweep_learning_rates`` x ``sweep_weight_decays`` in one vectorised pass, each with its own AdamW group and a cosine decay to zero. Every head keeps its best validation epoch; the head with the highest best-epoch validation mIoU is restored and alone scored on test. ``learning_rate`` and ``weight_decay`` are ignored; the selected values are written to ``best_lr`` and the ``selected`` epoch-metrics event. The method gains ``-sweep<n>`` with ``n`` cells. Together they reproduce UniverSat's ``LP_eval.py`` segmentation probe:
+``sweep_learning_rates`` (with ``head: patch_linear``, no neck, frozen backbone) trains one LayerNorm + linear ``patch_linear`` probe per (learning rate, weight decay) cell of ``sweep_learning_rates`` x ``sweep_weight_decays`` in one vectorized pass, each with its own AdamW group and a cosine decay to zero. Every head keeps its best validation epoch; the head with the highest best-epoch validation mIoU is restored and alone scored on test. ``learning_rate`` and ``weight_decay`` are ignored; the selected values are written to ``best_lr`` and the ``selected`` epoch-metrics event. The method gains ``-sweep<n>`` with ``n`` cells. Together they reproduce UniverSat's ``LP_eval.py`` segmentation probe:
 
 .. code-block:: yaml
 
@@ -301,7 +307,7 @@ Results and resume
      epoch_metrics: null
      per_class_iou: false
 
-``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, and intrinsic-dimension CSVs under ``intrinsic_dim/``. Filenames remain ``<model name>.csv``.
+``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, intrinsic-dimension CSVs under ``intrinsic_dim/``, and few-shot CSVs under ``few_shot/``. Filenames remain ``<model name>.csv``.
 
 To keep every output from an image run outside the tracked reference results:
 
@@ -479,7 +485,7 @@ and dataset defaults; explicit ``[]`` clears them.
 
 ``segmentation.neck_policy: auto`` (``--seg-neck-policy auto``) inspects the configured feature maps to choose the ViT pyramid neck for one or four equal-resolution transformer maps, or the ``vit_fine`` neck for three equal-resolution maps followed by a finer map. Native feature pyramids retain their spatial scales. An explicit non-default ``probe.neck`` is preserved. The linear segmentation head also accepts the ViT neck.
 
-Segmentation rows count the complete backbone, neck, and decoder forward pass and time that same inference path in float32. ``gflops_head`` includes the neck; ``gflops_total`` includes the backbone, neck, and head. Rows record the actual hooked ``feature_shapes``, ``layers``, ``neck``, GPU name, precision, and timing batch size. ``n_tokens`` counts patch tokens, including padded edge patches for dynamic ViTs and separate spectral-group tokens for grouped encoders. It is omitted when the model defines patch size in metres instead of pixels. FLOP totals cover registered PyTorch operators, so unregistered operations can make them lower bounds.
+Segmentation rows count the complete backbone, neck, and decoder forward pass and time that same inference path in float32. ``gflops_head`` includes the neck; ``gflops_total`` includes the backbone, neck, and head. Rows record the actual hooked ``feature_shapes``, ``layers``, ``neck``, GPU name, precision, and timing batch size. ``n_tokens`` counts patch tokens, including padded edge patches for dynamic ViTs and separate spectral-group tokens for grouped encoders. It is omitted when the model defines patch size in meters instead of pixels. FLOP totals cover registered PyTorch operators, so unregistered operations can make them lower bounds.
 
 Resume identifies the resolved model, settings, hardware, and image size with ``config_hash``. Changing resolution, probe settings, timing, or GPU starts a distinct measurement.
 

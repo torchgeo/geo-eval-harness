@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from pathlib import Path
 
 import pandas as pd
@@ -13,11 +14,14 @@ from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.results import append_rows_atomic, load_results
 from geo_eval_harness.resume import (
     ResumeState,
+    few_shot_config_hash,
     load_completed,
     plan_dataset_run,
     resume_config_hash,
 )
 from tests.support.runner import _resume_row
+
+_SWINV2_L_512 = {"auto_resize": False, "img_size": 512}
 
 
 def _cfg(**sections) -> RunConfig:
@@ -172,7 +176,7 @@ def test_lora_settings_change_the_hash_only_when_lora_is_enabled() -> None:
     assert _seg_hash(vit(**lora, lora_last_blocks=6)) != _seg_hash(vit(**lora, lora_last_blocks=3))
 
 
-def test_regularisation_changes_the_hash_only_when_set() -> None:
+def test_regularization_changes_the_hash_only_when_set() -> None:
     def upernet(**segmentation: object) -> RunConfig:
         return _cfg(segmentation={"head": "upernet", **segmentation})
 
@@ -247,9 +251,6 @@ def test_config_hash_includes_resolved_model_target_and_kwargs() -> None:
 def test_config_hash_reflects_dataset_resolved_preset_overrides() -> None:
     config = _cfg(model={"name": "torchgeo/scalemae_large_fmow"})
     assert _hash(config, "m-eurosat") != _hash(config, "forestnet")
-
-
-_SWINV2_L_512 = {"auto_resize": False, "img_size": 512}
 
 
 @pytest.mark.parametrize(
@@ -425,3 +426,32 @@ def test_numeric_looking_config_hash_is_read_as_text(tmp_path: Path) -> None:
     assert load_results(tmp_path)["config_hash"].tolist() == [config_hash]
     append_rows_atomic(path, [{**row, "bands": "rgb"}])
     assert pd.read_csv(path, dtype=str)["config_hash"].tolist() == [config_hash, config_hash]
+
+
+def test_few_shot_hash_ignores_settings_episodes_do_not_use_and_tracks_c() -> None:
+    def few_shot_hash(**classification: object) -> str:
+        resolved, preset = resolve_run_config(_cfg(classification=classification), "m-eurosat")
+        return few_shot_config_hash(resolved, preset, task="classification")
+
+    expected = few_shot_hash()
+    assert few_shot_hash(knn_k=7) == expected
+    no_refit = {"linear": {"refit_train_val": False}, "calibration": {"temp_scale": True}}
+    assert few_shot_hash(**no_refit) == expected
+    assert few_shot_hash(few_shot={"shots": [2], "episodes": 3}) == expected
+    assert few_shot_hash(few_shot={"c": 0.5}) != expected
+    assert _hash(_cfg(classification={"few_shot": {"c": 0.5, "shots": [2]}})) == _hash(_cfg())
+
+
+def test_few_shot_skips_multilabel_datasets_with_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config, _ = resolve_run_config(_cfg(classification={"methods": ["few_shot"]}), "m-eurosat")
+    multilabel = type("Multilabel", (), {"task": "classification", "multilabel": True})
+    metadata = _resume_row(config, method="linear-fewshot", metric_name="micro_mAP")
+
+    with caplog.at_level(logging.WARNING):
+        plan = plan_dataset_run(config, multilabel, metadata, ResumeState(set(), {}))
+
+    assert plan.few_shot_episodes == frozenset()
+    assert plan.skip_dataset
+    assert "single-label datasets only" in caplog.text

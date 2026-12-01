@@ -9,7 +9,7 @@ kwargs:
 # input_res is the GSD of the pixels the model sees: images are resized to 224 px first, so it is
 # native GSD x native tile size / 224 (the UniverSat authors' guidance on #549); every sensor of a
 # multi-sensor input shares it. These values assume the default image_size of 224. Patch sizes
-# follow UniverSat's GeoBench classification recipes in metres (S2 10 m, Landsat 30 m, VHR 4-8 m;
+# follow UniverSat's GeoBench classification recipes in meters (S2 10 m, Landsat 30 m, VHR 4-8 m;
 # https://github.com/gastruc/UniverSat/tree/d4e8712/configs/dataset/geobench_dataset), as pixel
 # counts that divide 224, kept to 4-16 px (56x56 to 14x14 tokens): BigEarthNet (21 m) and ForestNet
 # (89 m) stay coarser than the recipe. AID (0.5-8 m) and RESISC45 (0.2-30 m) mix resolutions; both

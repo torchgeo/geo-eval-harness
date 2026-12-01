@@ -23,6 +23,13 @@ from geo_eval_harness.datasets.base import BandSpec
 
 from .interface import BenchModel
 
+#: Spatial statistics that each ``stats_mode`` pools from both rectified responses.
+_POOLING_STATS = {
+    "mean": (torch.mean,),
+    "stdev": (torch.mean, torch.std),
+    "all": (torch.mean, torch.std, torch.amax, torch.amin),
+}
+
 
 class RCF(nn.Module):
     """This model extracts random convolutional features (RCFs) from its input.
@@ -72,7 +79,7 @@ class RCF(nn.Module):
         """
         super().__init__()
         assert mode in ["empirical", "gaussian"]
-        assert stats_mode in ["mean", "stdev", "all"]
+        assert stats_mode in _POOLING_STATS
         if mode == "empirical" and dataset is None:
             raise ValueError("dataset must be provided when mode is 'empirical'")
         assert features % 2 == 0
@@ -179,32 +186,10 @@ class RCF(nn.Module):
             -F.conv2d(x, self.weights, bias=self.biases, stride=1, padding=0),
             inplace=False,
         )
-
-        x1a_mean = torch.mean(x1a, dim=(2, 3), keepdim=False)
-        x1b_mean = torch.mean(x1b, dim=(2, 3), keepdim=False)
-        assert len(x1a_mean.shape) == 2
-        if self.stats_mode == "stdev":
-            x1a_std = torch.std(x1a, dim=(2, 3), keepdim=False)
-            x1b_std = torch.std(x1b, dim=(2, 3), keepdim=False)
-
-            output = torch.cat((x1a_mean, x1b_mean, x1a_std, x1b_std), dim=1)
-            return output
-        if self.stats_mode == "all":
-            x1a_std = torch.std(x1a, dim=(2, 3), keepdim=False)
-            x1b_std = torch.std(x1b, dim=(2, 3), keepdim=False)
-            x1a_max = torch.amax(x1a, dim=(2, 3), keepdim=False)
-            x1b_max = torch.amax(x1b, dim=(2, 3), keepdim=False)
-            x1a_min = torch.amin(x1a, dim=(2, 3), keepdim=False)
-            x1b_min = torch.amin(x1b, dim=(2, 3), keepdim=False)
-
-            output = torch.cat(
-                (x1a_mean, x1b_mean, x1a_std, x1b_std, x1a_max, x1b_max, x1a_min, x1b_min), dim=1
-            )
-            return output
-        if self.stats_mode == "mean":
-            output = torch.cat((x1a_mean, x1b_mean), dim=1)
-            return output
-        raise ValueError(f"Unknown stats_mode: {self.stats_mode}")
+        if self.stats_mode not in _POOLING_STATS:
+            raise ValueError(f"Unknown stats_mode: {self.stats_mode}")
+        stats = _POOLING_STATS[self.stats_mode]
+        return torch.cat([stat(half, dim=(2, 3)) for stat in stats for half in (x1a, x1b)], dim=1)
 
 
 class _NormalizingDatasetView(Dataset):
@@ -231,6 +216,37 @@ class _NormalizingDatasetView(Dataset):
         return sample
 
 
+@dataclass(frozen=True)
+class RCFModelSettings:
+    """Validated constructor settings for :class:`RCFBench`."""
+
+    features: int = 512
+    kernel_size: int = 3
+    mode: str = "gaussian"
+    stats_mode: str = "mean"
+    seed: int | None = None
+    dataset: Dataset | None = None
+
+    def __post_init__(self) -> None:
+        """Validate settings before constructing the filter bank."""
+        if not isinstance(self.features, int) or not isinstance(self.kernel_size, int):
+            raise TypeError("features and kernel_size must be integers")
+        if self.features <= 0 or self.features % 2:
+            raise ValueError("features must be a positive even number")
+        if self.kernel_size <= 0:
+            raise ValueError("kernel_size must be positive")
+        if self.mode not in ("gaussian", "empirical"):
+            raise ValueError("mode must be 'gaussian' or 'empirical'")
+        if self.stats_mode not in ("mean", "stdev", "all"):
+            raise ValueError("stats_mode must be 'mean', 'stdev', or 'all'")
+        if self.mode == "empirical" and self.dataset is None:
+            raise ValueError("dataset must be provided for empirical mode")
+
+    def build(self, bands: list[BandSpec], *, normalization: str = "bandspec_zscore") -> "RCFBench":
+        """Construct the wrapper these settings describe."""
+        return RCFBench(bands=bands, normalization=normalization, **vars(self))
+
+
 class RCFBench(BenchModel):
     """Wrapper for the existing :class:`RCF` implementation.
 
@@ -254,6 +270,8 @@ class RCFBench(BenchModel):
         dataset: Optional dataset used to sample empirical patches when ``mode="empirical"``.
         **_kwargs: Additional keyword arguments forwarded to :class:`BenchModel`.
     """
+
+    validated_settings = RCFModelSettings
 
     def __init__(  # noqa: PLR0913 - public YAML options
         self,
@@ -287,37 +305,3 @@ class RCFBench(BenchModel):
     ) -> torch.Tensor:
         """Return RCF embeddings for already-normalized images."""
         return self.rcf(images)
-
-
-@dataclass(frozen=True)
-class RCFModelSettings:
-    """Validated constructor settings for :class:`RCFBench`."""
-
-    features: int = 512
-    kernel_size: int = 3
-    mode: str = "gaussian"
-    stats_mode: str = "mean"
-    seed: int | None = None
-    dataset: Dataset | None = None
-
-    def __post_init__(self) -> None:
-        """Validate settings before constructing the filter bank."""
-        if not isinstance(self.features, int) or not isinstance(self.kernel_size, int):
-            raise TypeError("features and kernel_size must be integers")
-        if self.features <= 0 or self.features % 2:
-            raise ValueError("features must be a positive even number")
-        if self.kernel_size <= 0:
-            raise ValueError("kernel_size must be positive")
-        if self.mode not in ("gaussian", "empirical"):
-            raise ValueError("mode must be 'gaussian' or 'empirical'")
-        if self.stats_mode not in ("mean", "stdev", "all"):
-            raise ValueError("stats_mode must be 'mean', 'stdev', or 'all'")
-        if self.mode == "empirical" and self.dataset is None:
-            raise ValueError("dataset must be provided for empirical mode")
-
-    def build(self, bands: list[BandSpec], *, normalization: str = "bandspec_zscore") -> RCFBench:
-        """Construct the wrapper these settings describe."""
-        return RCFBench(bands=bands, normalization=normalization, **vars(self))
-
-
-RCFBench.validated_settings = RCFModelSettings

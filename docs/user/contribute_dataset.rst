@@ -36,7 +36,6 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
 .. code-block:: python
 
    from collections.abc import Callable
-   from pathlib import Path
    from typing import ClassVar
 
    from torch import Tensor
@@ -46,18 +45,13 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
 
    class MyDataset(BenchDataset):
        name = "my_dataset"
+       data_dir = "my_dataset"        # files live under data/my_dataset
        task = "classification"        # or "segmentation"
        num_classes = 10
        class_names: ClassVar[tuple[str, ...]] = (...)
-       multilabel = False
-       supports_partitions = False
        bands: ClassVar[list[BandSpec]] = [...]  # Supply measured BandSpecs.
        rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
        split_sizes: ClassVar[dict[str, int]] = {"train": 5000, "val": 1000, "test": 2000}
-
-       @classmethod
-       def data_root(cls) -> Path:
-           return Path("data/my_dataset")
 
        def get_dataset(
            self,
@@ -72,17 +66,19 @@ Create a new module under :file:`src/geo_eval_harness/datasets/` and subclass
 Required class-level attributes:
 
 * ``name`` — unique string identifier used by the dataset registry and CLI
+* ``data_dir`` — directory under ``data/`` that holds the dataset's files; ``data_root()`` returns ``data/<data_dir>``
 * ``task`` — ``"classification"`` or ``"segmentation"``
 * ``num_classes`` — integer label count
 * ``class_names`` — for classification datasets, a tuple of ``num_classes`` distinct class names indexed by label
 * ``bands`` — list of :class:`~geo_eval_harness.datasets.BandSpec` objects
-  supplying per-channel sensor / wavelength / normalisation stats.  See
+  supplying per-channel sensor / wavelength / normalization stats.  See
   `Compute the band statistics`_ — these must be measured, not copied.
 * ``rgb_bands`` — short names of the bands used in RGB-only mode
 * ``split_sizes`` — dict with ``train``, ``val``, and ``test`` keys
-* ``multilabel`` — ``True`` for multi-hot labels (``m-bigearthnet``, ``benv2``, ``treesatai``).
-  Selects micro-mAP over accuracy as the reported metric, so getting it wrong
-  silently reports the wrong number.
+
+Optional class-level attributes, both ``False`` unless the wrapper sets them:
+
+* ``multilabel`` — ``True`` for multi-hot labels (``m-bigearthnet``, ``benv2``, ``treesatai``). Selects micro-mAP over accuracy as the reported metric, so getting it wrong silently reports the wrong number.
 * ``supports_partitions`` — ``True`` when the wrapper supports training partitions, as V1, HOTOSM, and Open Cities do. When ``False``, a non-default ``input.partition`` is an error.
 
 The ``get_dataset`` method takes ``split`` (``"train"``, ``"val"``, or
@@ -108,7 +104,7 @@ Band selection when the loader has no ``bands`` argument
 
 The runner passes ``get_dataset`` the band subset a model asked for, and then
 checks that the loaded tensor's channel count matches the ``BandSpec`` list it
-built.  How you honour that subset depends on the upstream loader:
+built.  How you honor that subset depends on the upstream loader:
 
 * **The loader accepts bands.** Forward them and you are done —
   :class:`~geo_eval_harness.datasets.EuroSAT` passes ``source_name`` codes
@@ -130,7 +126,7 @@ Each :class:`~geo_eval_harness.datasets.BandSpec` carries ``mean``, ``std``, ``m
 Measure statistics from the training data:
 
 * **Train split only.**  Statistics that include val or test leak evaluation
-  data into the normalisation every model sees.
+  data into the normalization every model sees.
 * **Raw sensor units.**  Do not pre-scale to ``[0, 1]``; unit detection depends
   on the raw magnitudes.
 
@@ -145,15 +141,13 @@ It accumulates in float64 over the train split and prints a ``bands = [...]`` bl
 Register and configure
 ----------------------
 
-**1. Register the class** by adding an entry to ``_REGISTRY_SPEC`` in
-:file:`src/geo_eval_harness/datasets/loading.py`, mapping the dataset name to
-its ``(submodule, class_name, task)``:
+**1. Register the class** by adding a ``DatasetEntry`` to ``_REGISTRY_SPEC`` in :file:`src/geo_eval_harness/datasets/loading.py`, mapping the dataset name to its submodule, class name, task, and the ``geo-eval-harness download`` target that provides its files:
 
 .. code-block:: python
 
-   "my_dataset": ("my_dataset", "MyDataset", "classification"),
+   "my_dataset": DatasetEntry("my_dataset", "MyDataset", "classification", "my_dataset"),
 
-This entry enables loading, CLI listing/details, and run selection. Its task must be ``"classification"`` or ``"segmentation"`` and match the wrapper's ``task``. ``list_datasets()`` and ``get_dataset_task(name)`` read the registry without importing dataset wrappers. Dataset selection uses this registry.
+This entry enables loading, CLI listing/details, run selection, and download routing. Its task must be ``"classification"`` or ``"segmentation"`` and match the wrapper's ``task``. Its download target is ``"geobench_v2"`` for a GeoBench V2 dataset, the dataset's own name for a standalone dataset, or the name of another dataset whose download provides its files, as ``eurosat-spatial`` names ``eurosat``. ``list_datasets()`` and ``get_dataset_task(name)`` read the registry without importing dataset wrappers. Dataset selection uses this registry.
 
 The registry stores strings rather than imported classes so metadata queries stay cheap. ``get_bench_dataset_class`` imports only the requested wrapper.
 
@@ -172,8 +166,8 @@ Dataset class imports are derived from ``_REGISTRY_SPEC`` and load lazily throug
 
 **3. Wire up the download.** Which files you touch depends on the family:
 
-* **GeoBench V2** — add the name → upstream class mapping to ``_V2_REGISTRY`` and the full ``aialliance/<name>`` commit hash to ``V2_REVISIONS`` in :file:`src/geo_eval_harness/datasets/geobench_v2.py`, and a ``<digest>  <name>/<file>`` line for each ``.tortilla`` file to :file:`src/geo_eval_harness/checksums/geobench_v2.sha256`. The download rejects a dataset without a pinned commit and any ``.tortilla`` file without a listed digest. ``DEFAULT_V2_DATASETS`` is derived from ``_V2_REGISTRY``.
-* **A standalone dataset** — add a ``download_<name>`` helper to :file:`src/geo_eval_harness/download.py`, writing any hyphen in the name as an underscore, and add the name to ``TORCHGEO_DATASETS`` for a torchgeo downloader or ``DIRECT_DATASETS`` for any other source; ``download_datasets`` calls the helper by that name. ``DOWNLOADABLE_DATASETS`` is derived from the family lists. ``download_resisc45`` and ``download_aid`` are the torchgeo and pinned Hugging Face reference implementations. Also add the name to the standalone set in ``download_command`` in :file:`src/geo_eval_harness/datasets/loading.py`, or its missing-data hint points to ``download geobench_v2``.
+* **GeoBench V2** — add a ``_V2Source`` row to ``_V2_SOURCES`` in :file:`src/geo_eval_harness/datasets/geobench_v2.py` with the upstream class name, the full ``aialliance/<name>`` commit hash, and ``val_split`` if the upstream loader does not call its validation split ``validation``. Add a ``<digest>  <name>/<file>`` line for each ``.tortilla`` file to :file:`src/geo_eval_harness/checksums/geobench_v2.sha256`; the download rejects any ``.tortilla`` file without a listed digest. ``V2_REVISIONS`` and ``DEFAULT_V2_DATASETS`` are derived from ``_V2_SOURCES``.
+* **A standalone dataset** — add a ``download_<name>`` helper to :file:`src/geo_eval_harness/download.py`, writing any hyphen in the name as an underscore; ``download_datasets`` calls the helper by that name. ``DOWNLOADABLE_DATASETS`` and the missing-data hint from ``download_command`` are derived from the download targets in ``_REGISTRY_SPEC``. ``download_resisc45`` and ``download_aid`` are the torchgeo and pinned Hugging Face reference implementations.
 
 The CLI delegates through :file:`src/geo_eval_harness/commands/_download.py`. Downloading somewhere other than ``data/`` does not change the loader's fixed paths.
 

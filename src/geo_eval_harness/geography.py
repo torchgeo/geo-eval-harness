@@ -23,8 +23,8 @@ Coordinate sources:
 * **HOTOSM buildings**: read the ``lon``/``lat``/``country`` columns that
   ``geo-eval-harness download hotosm_buildings`` writes into its split files.
 * **GeoTIFF**: reproject image header origins to EPSG:4326.
-* **Packaged index**: Open Cities chip centres from the committed index; no download needed.
-* **PLANTEUR**: read the patch centres and islands in the ``metadata.csv`` that
+* **Packaged index**: Open Cities chip centers from the committed index; no download needed.
+* **PLANTEUR**: read the patch centers and islands in the ``metadata.csv`` that
   ``geo-eval-harness download planteur`` writes.
 
 Unchanged raw data produces byte-identical JSON.
@@ -136,7 +136,7 @@ class GeoRecord:
     points: list[list[Any]] = field(default_factory=list)
 
     def to_json(self) -> dict:
-        """Return the JSON-serialisable form written to the store."""
+        """Return the JSON-serializable form written to the store."""
         return asdict(self)
 
     @classmethod
@@ -176,7 +176,7 @@ def _extract_v2(paths: list[str]) -> dict | None:
 
 
 def _extract_hotosm(paths: list[Path]) -> dict:
-    """Read tile centres and countries from the converted ``hotosm_buildings`` splits."""
+    """Read tile centers and countries from the converted ``hotosm_buildings`` splits."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -192,7 +192,7 @@ def _extract_hotosm(paths: list[Path]) -> dict:
 
 
 def _extract_planteur(path: Path) -> dict:
-    """Read patch centres and islands from the converted ``planteur`` metadata."""
+    """Read patch centers and islands from the converted ``planteur`` metadata."""
     import pandas as pd
 
     frame = pd.read_csv(path)
@@ -205,7 +205,7 @@ def _extract_planteur(path: Path) -> dict:
 
 
 def _extract_open_cities() -> dict:
-    """Read chip-centre lon/lat and city names from the packaged Open Cities index."""
+    """Read chip-center lon/lat and city names from the packaged Open Cities index."""
     from .datasets.open_cities import CITY_NAME, load_index
 
     index = load_index()
@@ -218,7 +218,7 @@ def _extract_open_cities() -> dict:
 
 
 def _extract_oscd(root: Path) -> dict:
-    """Place OSCD tile centres in each city's GeoJSON bounding box; the rasters have no CRS."""
+    """Place OSCD tile centers in each city's GeoJSON bounding box; the rasters have no CRS."""
     from .datasets.oscd_post import OSCDPost, read_window
 
     lon, lat, place = [], [], []
@@ -395,7 +395,7 @@ def extract_geotiffs(paths: list[Path]) -> dict | None:
 
 
 def _extract_infrabench(directory: Path) -> dict:
-    """Read tile-centre coordinates from the Infra-Bench cell manifests."""
+    """Read tile-center coordinates from the Infra-Bench cell manifests."""
     from .datasets.infrabench_cls import CELL_GLOB
 
     records = [

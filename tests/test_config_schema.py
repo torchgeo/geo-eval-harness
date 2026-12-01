@@ -287,3 +287,14 @@ def test_lora_requires_targets_from_the_preset_or_config() -> None:
     config["segmentation"] = {"lora_rank": 8, "backbone_learning_rate": 1e-4}
     with pytest.raises(ValueError, match="does not define LoRA target modules"):
         resolve_run_config(validate_run_config(config), "burn_scars")
+
+
+@pytest.mark.parametrize(
+    "few_shot",
+    [{"shots": [1, 1]}, {"shots": [0]}, {"shots": []}, {"episodes": 0}, {"c": 0.0}],
+)
+def test_invalid_few_shot_settings_are_rejected(few_shot: dict[str, object]) -> None:
+    config = valid_config()
+    config["classification"] = {"few_shot": few_shot}
+    with pytest.raises(ValidationError):
+        validate_run_config(config)

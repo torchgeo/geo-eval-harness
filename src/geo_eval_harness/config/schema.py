@@ -24,6 +24,11 @@ from pydantic import (
 )
 from yaml.constructor import ConstructorError
 
+type Method = Literal["knn", "linear", "few_shot"]
+
+#: Segmentation heads that accept ``neck: vit`` (they fuse a coarse-to-fine pyramid).
+NECK_HEADS = frozenset({"linear", "fpn", "upernet", "unet"})
+
 
 class _UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader that rejects duplicate mapping keys."""
@@ -116,7 +121,6 @@ def _check_output_path(value: str) -> str:
     return value
 
 
-type Method = Literal["knn", "linear"]
 type Device = Annotated[StrictStr, AfterValidator(_check_device)]
 type KnnDevice = Annotated[Device, AfterValidator(_check_knn_device)]
 type Methods = Annotated[list[Method], AfterValidator(_check_methods)]
@@ -220,6 +224,25 @@ class LinearConfig(StrictModel):
         return self
 
 
+class FewShotConfig(StrictModel):
+    """Few-shot linear probe episodes drawn from the training split."""
+
+    shots: list[Annotated[StrictInt, Field(gt=0)]] = Field(
+        default_factory=lambda: [1, 5, 10, 20], min_length=1
+    )
+    episodes: StrictInt = Field(default=5, gt=0)
+    #: C for one-shot episodes, which have no example to hold out.
+    c: StrictFloat = Field(default=1.0, gt=0)
+
+    @field_validator("shots")
+    @classmethod
+    def validate_shots(cls, value: list[int]) -> list[int]:
+        """Reject repeated shot counts."""
+        if len(set(value)) != len(value):
+            raise ValueError("few_shot.shots must not contain duplicates")
+        return value
+
+
 class CalibrationConfig(StrictModel):
     """Classification calibration metrics."""
 
@@ -236,6 +259,7 @@ class ClassificationConfig(StrictModel):
     knn_device: KnnDevice | None = None
     linear: LinearConfig = Field(default_factory=LinearConfig)
     calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)
+    few_shot: FewShotConfig = Field(default_factory=FewShotConfig)
     bootstrap_samples: StrictInt = Field(default=200, gt=0)
     feature_standardize: StrictBool = False
 
@@ -250,6 +274,11 @@ class ClassificationConfig(StrictModel):
         return f"linear{self._method_suffix}"
 
     @property
+    def few_shot_method(self) -> str:
+        """Return ``linear-fewshot``, with ``-std`` when features are standardized."""
+        return f"linear-fewshot{self._method_suffix}"
+
+    @property
     def _method_suffix(self) -> str:
         return "-std" if self.feature_standardize else ""
 
@@ -261,10 +290,6 @@ class ClassificationConfig(StrictModel):
         ):
             raise ValueError("temp_scale requires linear selected and refit_train_val=false")
         return self
-
-
-#: Segmentation heads that accept ``neck: vit`` (they fuse a coarse-to-fine pyramid).
-NECK_HEADS = frozenset({"linear", "fpn", "upernet", "unet"})
 
 
 class Adaptation(StrEnum):

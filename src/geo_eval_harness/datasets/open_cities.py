@@ -2,14 +2,13 @@
 
 The upstream drone scenes stay byte-identical on disk. A committed chip index
 (``open_cities_index.csv.gz``) fixes 512 px chips on each scene's native pixel grid and assigns
-them to train/val/test by 500 m geographic block. Masks are rasterised once, on the same
+them to train/val/test by 500 m geographic block. Masks are rasterized once, on the same
 native grid, into one sparse GeoTIFF per scene. Chips are read by window; nothing is resampled.
 """
 
 import gzip
 import hashlib
 import io
-import logging
 import os
 from collections.abc import Callable
 from importlib import resources
@@ -29,13 +28,12 @@ from rasterio.windows import Window
 from torch.utils.data import Dataset
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
-
-logger = logging.getLogger(__name__)
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 BASE_URL = "https://data.source.coop/open-cities/ai-challenge/train_tier_1"
 # source.coop answers 403 to Python's default urllib User-Agent.
 USER_AGENT = "geo-eval-harness"
+# Masks are written as GeoTIFF blocks of this size, which must be a multiple of 16.
 CHIP_SIZE = 512
 IGNORE_INDEX = 255
 # The alpha band is JPEG-compressed, so nodata edges carry alpha 1-127; four Zanzibar
@@ -115,9 +113,7 @@ def upstream_url(relative: str) -> str:
     return f"{BASE_URL}/{city}/{folder}/{filename}"
 
 
-def build_scene_mask(
-    image_path: Path, label_path: Path, windows: pd.DataFrame, chip_size: int = CHIP_SIZE
-) -> Path:
+def build_scene_mask(image_path: Path, label_path: Path, windows: pd.DataFrame) -> Path:
     """Write ``<scene>_mask.tif`` next to the image, filling only the indexed windows.
 
     The mask shares the image's grid. Values: 0 background, 1 building, and
@@ -128,7 +124,6 @@ def build_scene_mask(
         image_path: Upstream RGBA scene GeoTIFF.
         label_path: The scene's label GeoJSON.
         windows: Index rows with ``col_off`` and ``row_off`` for this scene.
-        chip_size: Window size in pixels; must be a multiple of 16.
 
     Returns:
         Path of the written mask.
@@ -148,17 +143,17 @@ def build_scene_mask(
             "transform": src.transform,
             "nodata": IGNORE_INDEX,
             "tiled": True,
-            "blockxsize": chip_size,
-            "blockysize": chip_size,
+            "blockxsize": CHIP_SIZE,
+            "blockysize": CHIP_SIZE,
             "compress": "deflate",
             "sparse_ok": True,
         }
         with rasterio.open(tmp, "w", **profile) as dst:
             for col_off, row_off in zip(windows.col_off, windows.row_off, strict=True):
-                window = Window(col_off, row_off, chip_size, chip_size)
+                window = Window(col_off, row_off, CHIP_SIZE, CHIP_SIZE)
                 transform = src.window_transform(window)
                 hits = tree.query(shapely.box(*rasterio.windows.bounds(window, src.transform)))
-                mask = np.zeros((chip_size, chip_size), dtype=np.uint8)
+                mask = np.zeros((CHIP_SIZE, CHIP_SIZE), dtype=np.uint8)
                 if len(hits):
                     mask = rasterize(
                         ((geom, 1) for geom in geoms[hits]),
@@ -176,26 +171,18 @@ class _OpenCitiesSplit(Dataset):
     """Native-resolution chips read by window from the scene and mask GeoTIFFs."""
 
     def __init__(
-        self,
-        root: Path,
-        index: pd.DataFrame,
-        transform: Callable[[dict], dict] | None,
-        chip_size: int = CHIP_SIZE,
+        self, root: Path, index: pd.DataFrame, transform: Callable[[dict], dict] | None
     ) -> None:
         self.root = root
         self.scenes = index.city.str.cat(index.scene, sep="/").to_numpy()
         self.offsets = index[["col_off", "row_off"]].to_numpy()
         self.transform = transform
-        self.chip_size = chip_size
         self._handles: dict[str, rasterio.DatasetReader] = {}
         self._pid = os.getpid()
         for scene in np.unique(self.scenes):
             for path in (root / f"{scene}.tif", root / f"{scene}_mask.tif"):
                 if not path.is_file():
-                    raise FileNotFoundError(
-                        f"Open Cities file not found: {path}. "
-                        "Run `geo-eval-harness download open_cities` first."
-                    )
+                    raise FileNotFoundError(f"Open Cities file not found: {path}")
 
     def __len__(self) -> int:
         return len(self.scenes)
@@ -215,7 +202,7 @@ class _OpenCitiesSplit(Dataset):
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         scene = self.scenes[index]
         col_off, row_off = self.offsets[index]
-        window = Window(col_off, row_off, self.chip_size, self.chip_size)
+        window = Window(col_off, row_off, CHIP_SIZE, CHIP_SIZE)
         image = self._open(self.root / f"{scene}.tif").read((1, 2, 3), window=window)
         mask = self._open(self.root / f"{scene}_mask.tif").read(1, window=window)
         sample = {
@@ -230,7 +217,7 @@ class OpenCities(BenchDataset):
 
     Open Cities AI Challenge (GFDRR Labs 2020, DOI 10.34911/rdnt.f94cxb), tier 1 only:
     31 scenes over Accra, Dar es Salaam, Kampala, Monrovia, Niamey, Pointe-Noire and
-    Zanzibar, labelled with OpenStreetMap / Zanzibar Mapping Initiative footprints.
+    Zanzibar, labeled with OpenStreetMap / Zanzibar Mapping Initiative footprints.
 
     Samples are 512x512 RGB chips cut on each scene's native pixel grid, so the ground
     sampling distance varies from 0.02 m to 0.20 m (a chip spans 10-100 m). Resizing is left
@@ -251,26 +238,17 @@ class OpenCities(BenchDataset):
     """
 
     name = "open_cities"
+    data_dir = "open_cities"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 10000, "val": 11236, "test": 22408}
     supports_partitions = True
 
     # Train-split statistics from scripts/compute_band_statistics.py --ignore-index 255.
-    # fmt: off
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec("aerial", "red", "R", mean=126.5779, std=49.1320, min=0, max=255, wavelength_um=0.65),
-        BandSpec("aerial", "green", "G", mean=122.1465, std=45.8053, min=0, max=255, wavelength_um=0.55),
-        BandSpec("aerial", "blue", "B", mean=100.8429, std=52.7224, min=0, max=255, wavelength_um=0.45),
-    ]
-    # fmt: on
-
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/open_cities")``."""
-        return Path("data/open_cities")
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(126.5779, 122.1465, 100.8429), std=(49.1320, 45.8053, 52.7224)
+    )
 
     def get_dataset(
         self,
@@ -281,12 +259,10 @@ class OpenCities(BenchDataset):
         transform: Callable[[dict], dict] | None = None,
     ) -> Dataset:
         """Return the split with ``image`` (float32 CHW, 0-255) and ``mask`` (int64 HW)."""
-        if split not in self.split_sizes:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         if partition not in PARTITIONS:
             raise ValueError(f"Unknown Open Cities partition {partition!r}. Expected {PARTITIONS}.")
-        specs = self.select_band_specs(bands)
-        indices = [self.bands.index(spec) for spec in specs]
+        indices = self.band_indices(bands)
         index = load_index()
         rows = index[index.split == split].reset_index(drop=True)
         if split == "train" and partition == "default":

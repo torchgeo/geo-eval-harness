@@ -19,8 +19,14 @@ from torchgeo.models.scale_mae import (
 from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
-from ._band_mapping import S2_WAVELENGTHS_UM, canonical_band_name
+from ._band_mapping import (
+    ELEVATION_SENSORS,
+    S2_WAVELENGTHS_UM,
+    canonical_band_name,
+    sar_polarization,
+)
 from ._hub_helpers import group_by_sensor
+from ._image_size import require_square_tiles
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
 
@@ -38,13 +44,12 @@ _S2_WAVELENGTHS_NM: dict[str, float] = {
 }
 # Untagged Sentinel-1 maps to ascending vectors, matching upstream's PANGAEA config.
 _SAR_ORBITS = {"s1": "asc", "sar": "asc", "s1_asc": "asc", "s1_desc": "des"}
-_POLARISATIONS = ("vv", "vh", "hv", "hh")
-_NON_SPECTRAL = frozenset({"dem", "elevation"})
+_POLARIZATIONS = ("vv", "vh", "hv", "hh")
 
 
 def _sar_channel(band: BandSpec) -> str:
-    name = canonical_band_name(band.name).removesuffix("_asc").removesuffix("_desc")
-    if name not in _POLARISATIONS:
+    name = sar_polarization(band)
+    if name not in _POLARIZATIONS:
         raise BandCompatibilityError(
             f"RAMEN radar takes VV, VH, HV, or HH backscatter; got {band.name!r} ({band.sensor!r})."
         )
@@ -57,7 +62,7 @@ def _sar_channel(band: BandSpec) -> str:
 
 def _optical_channel(band: BandSpec) -> float:
     sensor = band.sensor.lower()
-    if sensor in _NON_SPECTRAL:
+    if sensor in ELEVATION_SENSORS:
         raise BandCompatibilityError(f"RAMEN has no mapping for {sensor!r} band {band.name!r}.")
     if sensor == "s2":
         name = canonical_band_name(band.name)
@@ -66,7 +71,7 @@ def _optical_channel(band: BandSpec) -> float:
         return _S2_WAVELENGTHS_NM[name]
     if band.wavelength_um is None:
         raise BandCompatibilityError(
-            f"RAMEN needs a centre wavelength for {band.name!r} ({band.sensor!r})."
+            f"RAMEN needs a center wavelength for {band.name!r} ({band.sensor!r})."
         )
     return band.wavelength_um * 1000.0
 
@@ -95,7 +100,7 @@ def _projection_mlp(dim: int) -> nn.Sequential:
 
 
 class _SpectralProjector(nn.Module):
-    """Map centre wavelengths in nm to ``(C, D)`` channel embeddings."""
+    """Map center wavelengths in nm to ``(C, D)`` channel embeddings."""
 
     def __init__(self, dim: int) -> None:
         super().__init__()
@@ -108,12 +113,12 @@ class _SpectralProjector(nn.Module):
 
 
 class _RadarProjector(nn.Module):
-    """Map radar orbit and polarisation keys to ``(C, D)`` channel embeddings."""
+    """Map radar orbit and polarization keys to ``(C, D)`` channel embeddings."""
 
     def __init__(self, dim: int) -> None:
         super().__init__()
         for orbit in ("asc", "des"):
-            for pol in _POLARISATIONS:
+            for pol in _POLARIZATIONS:
                 self.register_parameter(f"{orbit}_{pol}_param", nn.Parameter(torch.zeros(dim)))
         self.mlp = _projection_mlp(dim)
 
@@ -152,15 +157,15 @@ class _ScaleResampler(nn.Module):
 class RamenBench(BenchModel):
     """RAMEN ViT-B encoder for optical and Sentinel-1 dB inputs.
 
-    Channels are grouped by sensor, projected per pixel from wavelengths or radar polarisations,
+    Channels are grouped by sensor, projected per pixel from wavelengths or radar polarizations,
     resampled from ``input_gsd`` to ``target_gsd``, and encoded by a shared ViT-B. Classification
     concatenates per-modality mean tokens (width ``768 * M``); segmentation hooks ``norm`` and
     intermediate ``blocks.<i>`` via :meth:`tokens_to_grid`.
 
     Args:
         bands: Ordered ``BandSpec`` list describing the input channels.
-        input_gsd: Native pixel GSD in metres.
-        target_gsd: Token-grid GSD in metres.
+        input_gsd: Native pixel GSD in meters.
+        target_gsd: Token-grid GSD in meters.
         max_tokens: Maximum total spatial tokens accepted across modalities.
         pretrained: Load the pinned, SHA-256-verified checkpoint.
         checkpoint_path: Local checkpoint file to verify and load instead of downloading.
@@ -254,9 +259,7 @@ class RamenBench(BenchModel):
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, M * D)`` modality-concatenated mean tokens."""
-        side = images.shape[-1]
-        if images.ndim != 4 or images.shape[-2] != side:
-            raise ValueError(f"RAMEN needs square (B, C, H, W) tiles; got {tuple(images.shape)}.")
+        side = require_square_tiles("RAMEN", images)
         grid = self.grid_side(side)
         scale = self.input_gsd / self.target_gsd
         tokens = torch.cat(

@@ -25,6 +25,35 @@ requires_terratorch = pytest.mark.skipif(
 )
 PRITHVI = pytest.param("terratorch_prithvi", marks=requires_terratorch)
 
+_PRETRAINED_512 = {
+    "swinv2_base": (
+        "timm/vit/swinv2_base_window12to16_192to256",
+        {"auto_resize": False, "img_size": 512},
+    ),
+    "swinv2_large": (
+        "timm/vit/swinv2_large_window12to16_192to256",
+        {"auto_resize": False, "img_size": 512},
+    ),
+    "prithvi_600": ("terratorch/prithvi_eo_v2_600", {"target_size": None}),
+    "olmoearth_v1_2_base": ("olmoearth_v1_2_base", {}),
+}
+#: (model, adaptation, decoder): the 11 setups of the 82 rows stop-listed for OOM at 512.
+_OOM_SETUPS = [
+    ("olmoearth_v1_2_base", "full", "neck"),
+    ("olmoearth_v1_2_base", "lora", "neck-unet"),
+    ("swinv2_base", "full", "native"),
+    ("swinv2_large", "full", "native"),
+    ("swinv2_large", "full", "native-unet"),
+    ("swinv2_large", "lora", "native"),
+    ("swinv2_large", "lora", "native-unet"),
+    ("prithvi_600", "full", "neck"),
+    ("prithvi_600", "full", "neck-unet"),
+    ("prithvi_600", "lora", "neck"),
+    ("prithvi_600", "lora", "neck-unet"),
+]
+#: Patch grid at 512 px of the shallowest hooked layer (Prithvi-600 is ViT-H/14: 512 // 14 = 36).
+_GRID_512 = {"swinv2_base": 128, "swinv2_large": 128, "prithvi_600": 36, "olmoearth_v1_2_base": 64}
+
 
 def _rgb() -> list:
     return get_bench_dataset_class("loveda")().resolve_band_specs("rgb")
@@ -34,7 +63,7 @@ def _tiny_swinv2() -> tuple[nn.Module, list[str], str, int]:
     model = TimmPatchBenchModel(
         bands(3), model_name="swinv2_tiny_window8_256", pretrained=False, img_size=256
     )
-    # timm zero-initialises SwinV2's post-norms, which zeroes every residual branch and its
+    # timm zero-initializes SwinV2's post-norms, which zeroes every residual branch and its
     # gradient in an untrained model; give them pretrained-like unit scales.
     with torch.no_grad():
         for name, param in model.named_parameters():
@@ -111,7 +140,7 @@ def _train_step(
     torch.manual_seed(0)
     probe, solver = build_seg_probe_and_solver(model, 3, config, torch.device("cpu"))
     with torch.no_grad():
-        # A zero-initialised lora_B blocks the gradient of lora_A.
+        # A zero-initialized lora_B blocks the gradient of lora_A.
         for name, param in sorted(model.named_parameters()):
             if "lora_B" in name:
                 param.normal_(0, 1e-2)
@@ -273,35 +302,6 @@ def test_checkpointing_saves_fewer_activations(
 
 # --- 512 px with pretrained weights: the setups that ran out of memory --------------------------
 
-_PRETRAINED_512 = {
-    "swinv2_base": (
-        "timm/vit/swinv2_base_window12to16_192to256",
-        {"auto_resize": False, "img_size": 512},
-    ),
-    "swinv2_large": (
-        "timm/vit/swinv2_large_window12to16_192to256",
-        {"auto_resize": False, "img_size": 512},
-    ),
-    "prithvi_600": ("terratorch/prithvi_eo_v2_600", {"target_size": None}),
-    "olmoearth_v1_2_base": ("olmoearth_v1_2_base", {}),
-}
-#: (model, adaptation, decoder): the 11 setups of the 82 rows stop-listed for OOM at 512.
-_OOM_SETUPS = [
-    ("olmoearth_v1_2_base", "full", "neck"),
-    ("olmoearth_v1_2_base", "lora", "neck-unet"),
-    ("swinv2_base", "full", "native"),
-    ("swinv2_large", "full", "native"),
-    ("swinv2_large", "full", "native-unet"),
-    ("swinv2_large", "lora", "native"),
-    ("swinv2_large", "lora", "native-unet"),
-    ("prithvi_600", "full", "neck"),
-    ("prithvi_600", "full", "neck-unet"),
-    ("prithvi_600", "lora", "neck"),
-    ("prithvi_600", "lora", "neck-unet"),
-]
-#: Patch grid at 512 px of the shallowest hooked layer (Prithvi-600 is ViT-H/14: 512 // 14 = 36).
-_GRID_512 = {"swinv2_base": 128, "swinv2_large": 128, "prithvi_600": 36, "olmoearth_v1_2_base": 64}
-
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
@@ -354,7 +354,7 @@ def test_pretrained_probe_at_512_with_checkpointing(model_key: str, mode: str, a
     assert logits.shape == (2, 6, 512, 512)
     assert torch.isfinite(logits).all()
     # Every trainable weight inside a hooked block feeds the head, so it must get a gradient
-    # (lora_A only once lora_B, zero at initialisation, has moved).
+    # (lora_A only once lora_B, zero at initialization, has moved).
     hooked = [
         p
         for n, p in model.named_parameters()

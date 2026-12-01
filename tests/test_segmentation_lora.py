@@ -32,13 +32,36 @@ VIT_TARGETS = r"blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])"
 SWIN_TARGETS = r"features\.\d+\.\d+\.(attn\.(qkv|proj)|mlp\.[03])"
 TIMM_SWIN_TARGETS = r"layers\.\d+\.blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])"
 
+_MULTISPECTRAL_INPUTS = {
+    "crossearth_sar/vit_s": ("kuro_siwo", "all"),
+    "crossearth_sar/vit_b": ("kuro_siwo", "all"),
+    "crossearth_sar/vit_l": ("kuro_siwo", "all"),
+    "mmearth/convnextv2_atto": ("m-eurosat", "all"),
+    "terratorch/terramind_v1_base": ("burn_scars", "all"),
+    "terratorch/terramind_v1_base_s1": ("sen1floods11-s1", "all"),
+    "terratorch/terramind_v1_large_s1": ("kuro_siwo", "all"),
+    "torchgeo/swinv2b_s2ms_satlas_si": ("m-eurosat", "all"),
+    "terrafm/base_s1": ("kuro_siwo", "all"),
+    "terrafm/base_s2": ("m-eurosat", "all"),
+    "terrafm/base_s2_l1c": ("m-eurosat", "all"),
+    "torchgeo/deo_s2": ("cloudsen12", "all"),
+    "torchgeo/croma_base": ("cloudsen12", "all"),
+    "torchgeo/croma_large": ("cloudsen12", "all"),
+    "torchgeo/croma_base_s1": ("sen1floods11-s1", "all"),
+    "torchgeo/croma_large_s1": ("kuro_siwo", "all"),
+    "universat_base_seg": ("burn_scars", "all"),
+    "satmaepp/s2_vit_l": ("m-eurosat", "all"),
+    "smarties/base": ("m-eurosat", "all"),
+    "smarties/large": ("m-eurosat", "all"),
+}
+
 
 def _assert_only_lora_trains(model: nn.Module, layers: list[str], images: torch.Tensor) -> None:
     """Every adapter tensor must get a nonzero gradient and no base weight any gradient."""
     probe = SegmentationProbe(model, layers, num_classes=3, freeze_backbone=False, head_type="fpn")
     model.eval()
     with torch.no_grad():
-        # A zero-initialised lora_B blocks the gradient of lora_A.
+        # A zero-initialized lora_B blocks the gradient of lora_A.
         for name, param in model.named_parameters():
             if "lora_B" in name:
                 param.normal_(0, 1e-3)
@@ -67,7 +90,7 @@ def test_apply_lora_trains_every_adapter_and_no_base_weight(model_kind: str) -> 
         model = TimmPatchBenchModel(
             bands(3), model_name="swinv2_tiny_window8_256", pretrained=False, auto_resize=True
         )
-        # Untrained Swin V2 zero-initialises its residual post-norms, which blocks every gradient.
+        # Untrained Swin V2 zero-initializes its residual post-norms, which blocks every gradient.
         for module in model.modules():
             if isinstance(module, nn.LayerNorm):
                 nn.init.ones_(module.weight)
@@ -157,30 +180,6 @@ def test_apply_lora_names_the_extra_when_peft_is_missing(
         model, targets = swin_v2_t(), r"features\.\d+\.\d+\.attn\.(qkv|proj)"
     with pytest.raises(ImportError, match=re.escape("geo-eval-harness[lora]")):
         apply_lora(model, targets, rank=4, alpha=8.0)
-
-
-_MULTISPECTRAL_INPUTS = {
-    "crossearth_sar/vit_s": ("kuro_siwo", "all"),
-    "crossearth_sar/vit_b": ("kuro_siwo", "all"),
-    "crossearth_sar/vit_l": ("kuro_siwo", "all"),
-    "mmearth/convnextv2_atto": ("m-eurosat", "all"),
-    "terratorch/terramind_v1_base": ("burn_scars", "all"),
-    "terratorch/terramind_v1_base_s1": ("sen1floods11-s1", "all"),
-    "terratorch/terramind_v1_large_s1": ("kuro_siwo", "all"),
-    "torchgeo/swinv2b_s2ms_satlas_si": ("m-eurosat", "all"),
-    "terrafm/base_s1": ("kuro_siwo", "all"),
-    "terrafm/base_s2": ("m-eurosat", "all"),
-    "terrafm/base_s2_l1c": ("m-eurosat", "all"),
-    "torchgeo/deo_s2": ("cloudsen12", "all"),
-    "torchgeo/croma_base": ("cloudsen12", "all"),
-    "torchgeo/croma_large": ("cloudsen12", "all"),
-    "torchgeo/croma_base_s1": ("sen1floods11-s1", "all"),
-    "torchgeo/croma_large_s1": ("kuro_siwo", "all"),
-    "universat_base_seg": ("burn_scars", "all"),
-    "satmaepp/s2_vit_l": ("m-eurosat", "all"),
-    "smarties/base": ("m-eurosat", "all"),
-    "smarties/large": ("m-eurosat", "all"),
-}
 
 
 def _lora_presets() -> list[str]:

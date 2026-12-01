@@ -1,17 +1,19 @@
 """Segmentation decoder heads for use with SegmentationProbe."""
 
-import functools
 import itertools
-from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from transformers import BeitConfig, DPTConfig, UperNetConfig
+from transformers.models.beit.modeling_beit import BeitFPNNeck
+from transformers.models.dpt.modeling_dpt import DPTFeatureFusionLayer
+from transformers.models.upernet.modeling_upernet import UperNetHead as ReferenceUperNetHead
+from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
 
 from geo_eval_harness.devices import float64_device
 
-if TYPE_CHECKING:
-    from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
+_INTERPOLATION_MATRICES: dict[tuple[int, int, torch.device], torch.Tensor] = {}
 
 
 def _resize_bilinear(x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
@@ -56,6 +58,31 @@ class LinearHead(nn.Module):
         return total_logits  # type: ignore[return-value]
 
 
+def _square_patch_size(
+    head: "PatchLinearHead | SweepPatchLinearHead", feat: torch.Tensor, input_h: int, input_w: int
+) -> int:
+    """Return the square patch size that maps the token grid of ``feat`` onto the input.
+
+    The size must match ``head.patch_size`` once the head's first forward pass has set it.
+    """
+    grid_h, grid_w = feat.shape[-2:]
+    patch_h, patch_w = round(input_h / grid_h), round(input_w / grid_w)
+    name = type(head).__name__
+    if patch_h != patch_w:
+        raise ValueError(
+            f"{name} requires square patch geometry. "
+            f"Got input=({input_h}, {input_w}) and grid=({grid_h}, {grid_w})."
+        )
+    if patch_h <= 0:
+        raise ValueError(f"Patch size must be positive, got {patch_h}.")
+    if head.patch_size is not None and head.patch_size != patch_h:
+        raise ValueError(
+            f"{name} was initialized for patch_size={head.patch_size}, "
+            f"but got patch_size={patch_h}."
+        )
+    return patch_h
+
+
 class PatchLinearHead(nn.Module):
     """ViT-specific patch decoder using a per-token linear projection.
 
@@ -78,50 +105,31 @@ class PatchLinearHead(nn.Module):
         self.patch_size: int | None = None
 
     def _ensure_conv(self, patch_size: int, device: torch.device) -> nn.Conv2d:
-        if patch_size <= 0:
-            raise ValueError(f"Patch size must be positive, got {patch_size}.")
-
         if self.conv is None:
             conv = nn.Conv2d(self.in_channels, self.num_classes * patch_size**2, kernel_size=1)
             self.conv = conv.to(device=device, dtype=self.norm.norm.weight.dtype)
             self.patch_size = patch_size
-            return self.conv
-
-        if self.patch_size != patch_size:
-            raise ValueError(
-                f"PatchLinearHead was initialized for patch_size={self.patch_size}, "
-                f"but got patch_size={patch_size}."
-            )
-
-        if self.conv.weight.device != device:
+        elif self.conv.weight.device != device:
             self.conv = self.conv.to(device)
         return self.conv
 
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Project the token grid into pixel logits."""
         feat = features[0]
-        grid_h, grid_w = feat.shape[-2:]
-        patch_h = round(input_h / grid_h)
-        patch_w = round(input_w / grid_w)
-        if patch_h != patch_w:
-            raise ValueError(
-                "PatchLinearHead requires square patch geometry. "
-                f"Got input=({input_h}, {input_w}) and grid=({grid_h}, {grid_w})."
-            )
-
-        conv = self._ensure_conv(patch_h, feat.device)
+        patch_size = _square_patch_size(self, feat, input_h, input_w)
+        conv = self._ensure_conv(patch_size, feat.device)
         logits = conv(self.norm(feat.to(conv.weight.dtype)))
-        logits = F.pixel_shuffle(logits, patch_h)
+        logits = F.pixel_shuffle(logits, patch_size)
         return _resize_bilinear(logits, (input_h, input_w))
 
 
 class SweepPatchLinearHead(nn.Module):
-    """``n_heads`` independent :class:`PatchLinearHead` probes trained in one vectorised pass.
+    """``n_heads`` independent :class:`PatchLinearHead` probes trained in one vectorized pass.
 
     Each head is LayerNorm + per-token linear projection to ``C * P^2`` logits + pixel shuffle,
     as in :class:`PatchLinearHead`. Every head has its own LayerNorm affine; the shared
-    normalisation is computed once and the affine is folded into the projection, so no head
-    materialises its own normalised copy of the features. This is the batched LayerNorm-linear
+    normalization is computed once and the affine is folded into the projection, so no head
+    materializes its own normalized copy of the features. This is the batched LayerNorm-linear
     probe of UniverSat's ``LP_eval.py`` (one head per learning-rate x weight-decay cell).
 
     Until :attr:`selected` is set, :meth:`forward` returns ``(n_heads, B, C, H, W)`` logits;
@@ -155,7 +163,7 @@ class SweepPatchLinearHead(nn.Module):
     def head_parameters(self, index: int) -> list[nn.Parameter]:
         """Return the trainable parameters of head ``index``."""
         if self.weight is None or self.bias is None:
-            raise RuntimeError("SweepPatchLinearHead has not been materialised by a dry run.")
+            raise RuntimeError("SweepPatchLinearHead has not been materialized by a dry run.")
         return [
             self.ln_weight[index],
             self.ln_bias[index],
@@ -164,8 +172,6 @@ class SweepPatchLinearHead(nn.Module):
         ]
 
     def _ensure_projection(self, patch_size: int, device: torch.device) -> None:
-        if patch_size <= 0:
-            raise ValueError(f"Patch size must be positive, got {patch_size}.")
         if self.weight is None:
             out = self.num_classes * patch_size**2
             weights = []
@@ -178,23 +184,13 @@ class SweepPatchLinearHead(nn.Module):
                 [nn.Parameter(torch.zeros(out, device=device)) for _ in range(self.n_heads)]
             )
             self.patch_size = patch_size
-        elif self.patch_size != patch_size:
-            raise ValueError(
-                f"SweepPatchLinearHead was initialized for patch_size={self.patch_size}, "
-                f"but got patch_size={patch_size}."
-            )
 
     def forward_all(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Return ``(n_heads, B, C, H, W)`` logits of every head."""
         feat = features[0]
-        bsz, channels, grid_h, grid_w = feat.shape
-        patch_h, patch_w = round(input_h / grid_h), round(input_w / grid_w)
-        if patch_h != patch_w:
-            raise ValueError(
-                "SweepPatchLinearHead requires square patch geometry. "
-                f"Got input=({input_h}, {input_w}) and grid=({grid_h}, {grid_w})."
-            )
-        self._ensure_projection(patch_h, feat.device)
+        bsz, channels, _, _ = feat.shape
+        patch_size = _square_patch_size(self, feat, input_h, input_w)
+        self._ensure_projection(patch_size, feat.device)
         assert self.weight is not None
         assert self.bias is not None
         x_hat = F.layer_norm(feat.float().permute(0, 2, 3, 1), (channels,), eps=self.ln_eps)
@@ -207,7 +203,7 @@ class SweepPatchLinearHead(nn.Module):
         bias_eff = bias + torch.einsum("nod,nd->no", weight, beta)
         logits = torch.einsum("bhwd,nod->nbohw", x_hat, weight_eff)
         logits = logits + bias_eff[:, None, :, None, None].to(logits.dtype)
-        logits = F.pixel_shuffle(logits.flatten(0, 1), patch_h)
+        logits = F.pixel_shuffle(logits.flatten(0, 1), patch_size)
         logits = _resize_bilinear(logits, (input_h, input_w))
         return logits.unflatten(0, (self.n_heads, bsz))
 
@@ -407,9 +403,6 @@ class FPNHead(nn.Module):
         return _resize_bilinear(logits, (input_h, input_w))
 
 
-_INTERPOLATION_MATRICES: dict[tuple[int, int, torch.device], torch.Tensor] = {}
-
-
 def _bilinear_matrix(size_in: int, size_out: int, device: torch.device) -> torch.Tensor:
     """Return the float32 ``(size_out, size_in)`` weights of 1-D bilinear resizing.
 
@@ -453,18 +446,13 @@ def separable_bilinear_upsample(x: torch.Tensor, size: tuple[int, int]) -> torch
     return out.to(dtype)
 
 
-@functools.cache
-def _separable_pyramid_pooling_class() -> "type[UperNetPyramidPoolingModule]":
-    from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
+class SeparablePyramidPoolingModule(UperNetPyramidPoolingModule):
+    """The ``transformers`` PSP module with matmul upsampling of its pooled maps."""
 
-    class SeparablePyramidPoolingModule(UperNetPyramidPoolingModule):
-        """The ``transformers`` PSP module with matmul upsampling of its pooled maps."""
-
-        def forward(self, x: torch.Tensor) -> list[torch.Tensor]:
-            size = (x.shape[-2], x.shape[-1])
-            return [separable_bilinear_upsample(ppm(x), size) for ppm in self.blocks]
-
-    return SeparablePyramidPoolingModule
+    def forward(self, x: torch.Tensor) -> list[torch.Tensor]:
+        """Return every pooled map upsampled to the size of ``x``."""
+        size = (x.shape[-2], x.shape[-1])
+        return [separable_bilinear_upsample(ppm(x), size) for ppm in self.blocks]
 
 
 def _separable_pyramid_pooling(module: nn.Module) -> None:
@@ -472,11 +460,9 @@ def _separable_pyramid_pooling(module: nn.Module) -> None:
 
     Only the pyramid-pooling upsampling changes; the FPN and logit resizing stay ``F.interpolate``.
     """
-    from transformers.models.upernet.modeling_upernet import UperNetPyramidPoolingModule
-
     if type(module) is not UperNetPyramidPoolingModule or module.align_corners:
         raise TypeError(f"Expected a transformers PSP module without align_corners, got {module}")
-    module.__class__ = _separable_pyramid_pooling_class()
+    module.__class__ = SeparablePyramidPoolingModule
 
 
 class UPerNetHead(nn.Module):
@@ -487,7 +473,7 @@ class UPerNetHead(nn.Module):
     **coarse-to-fine order**; they may share one resolution (ViT blocks) or form a pyramid
     (CNN or Swin stages).
 
-    Convolutions use the ``N(0, 0.02)`` initialisation of ``UperNetForSemanticSegmentation``.
+    Convolutions use the ``N(0, 0.02)`` initialization of ``UperNetForSemanticSegmentation``.
     The pool-scale-1 branch applies BatchNorm to a ``1x1`` map, so training batches need at
     least two samples; :class:`~geo_eval_harness.segmentation_task.SegmentationSolver` skips
     smaller ones (``min_train_batch_size``) and rejects a training batch size below it.
@@ -508,12 +494,9 @@ class UPerNetHead(nn.Module):
 
     def __init__(self, channels_list: list[int], num_classes: int, hidden_dim: int = 256) -> None:
         super().__init__()
-        from transformers import UperNetConfig
-        from transformers.models.upernet.modeling_upernet import UperNetHead as ReferenceHead
-
         config = UperNetConfig(hidden_size=hidden_dim)
         config.num_labels = num_classes
-        self.decoder = ReferenceHead(config, list(reversed(channels_list)))
+        self.decoder = ReferenceUperNetHead(config, list(reversed(channels_list)))
         _separable_pyramid_pooling(self.decoder.psp_modules)
         for module in self.decoder.modules():
             if isinstance(module, nn.Conv2d):
@@ -530,14 +513,14 @@ class UPerNetHead(nn.Module):
 class UNetHead(nn.Module):
     """U-Net decoder head using the ``segmentation_models_pytorch`` ``UnetDecoder``.
 
-    The coarsest map is the decoder input and each finer map is one skip (no centre block, no
+    The coarsest map is the decoder input and each finer map is one skip (no center block, no
     attention, nearest upsampling, BatchNorm). Decoding stops at the finest hooked map (stride 4 for
     ConvNeXt stages or the ViT neck), the same resolution as :class:`UPerNetHead`; a 1x1 classifier
     then gives logits that are upsampled bilinearly to the input. There is no raw-image skip, so
     ViT blocks need ``neck: vit`` to form the pyramid.
 
     Every stage has ``hidden_dim`` channels, so at the default 256 the decoder is about as large as
-    :class:`UPerNetHead`. Convolutions use UPerNet's ``N(0, 0.02)`` initialisation, and
+    :class:`UPerNetHead`. Convolutions use UPerNet's ``N(0, 0.02)`` initialization, and
     ``min_train_batch_size`` is 2 like :class:`UPerNetHead`, so both heads see identical batches.
 
     Args:
@@ -615,12 +598,7 @@ def _dpt_fusion_layer(hidden_dim: int) -> nn.Module:
 
     Stock ViT-DPT uses ``use_batch_norm_in_fusion_residual=False``.
     This disables BatchNorm and enables biased residual convolutions.
-
-    The ``transformers`` import is deferred because only the optional ``dpt`` head needs it.
     """
-    from transformers import DPTConfig
-    from transformers.models.dpt.modeling_dpt import DPTFeatureFusionLayer
-
     config = DPTConfig(
         fusion_hidden_size=hidden_dim,
         use_batch_norm_in_fusion_residual=False,
@@ -634,7 +612,7 @@ class DPTHead(nn.Module):
 
     Requires exactly **4** feature layers in **coarse-to-fine order** (same
     convention as FPN, e.g. ``["layer4", "layer3", "layer2", "layer1"]`` for
-    ResNet). Features are normalised and projected to ``hidden_dim``, then run
+    ResNet). Features are normalized and projected to ``hidden_dim``, then run
     through a top-down cascade of :class:`DPTFeatureFusionLayer`.
 
     Imported fusion layers preserve Intel-ISL DPT's residual and upsampling arithmetic.
@@ -735,9 +713,6 @@ class ViTNeck(nn.Module):
         native_finest: bool = False,
     ) -> None:
         super().__init__()
-        from transformers import BeitConfig
-        from transformers.models.beit.modeling_beit import BeitFPNNeck
-
         self.single_input = len(channels_list) == 1
         if self.single_input and native_finest:
             raise ValueError("native_finest needs 4 inputs; a single-map pyramid has none finer.")
@@ -761,7 +736,7 @@ class ViTNeck(nn.Module):
             self.fpn.add_module("fpn1", nn.Identity())
 
     def forward(self, features: list[torch.Tensor]) -> list[torch.Tensor]:
-        """Normalise each level (if enabled), then rescale coarse-to-fine maps by 1/2, 1, 2, 4."""
+        """Normalize each level (if enabled), then rescale coarse-to-fine maps by 1/2, 1, 2, 4."""
         if self.single_input:
             features = list(features) * 4
         normed = [norm(f) for norm, f in zip(self.input_norms, features, strict=True)]

@@ -11,41 +11,54 @@ from timm.models import is_model_in_modules
 
 from geo_eval_harness.datasets.base import BandSpec
 
-from ._normalization import InputUnit, NormalizationStrategy
+from ._image_size import resize_to_square
+from ._normalization import InputUnit, NormalizationStrategy, bandspec_min_max
 from .interface import BenchModel
 
 logger = logging.getLogger(__name__)
 
 _VALID_INPUT_NORMALIZATIONS = ("bands_zscore", "imagenet", "timm_default", "none")
 
-# Wavelength windows (micrometres) identify RGB despite names such as "red" and "b04".
+# Wavelength windows (micrometers) identify RGB despite names such as "red" and "b04".
 _BLUE_UM = (0.45, 0.515)
 _GREEN_UM = (0.515, 0.60)
 _RED_UM = (0.60, 0.70)
 
 
+def _rgb_indices(bands: list[BandSpec], candidates: list[int]) -> list[int] | None:
+    """Return the red, green, and blue indices among ``candidates`` if each window has one band."""
+    windows = (_RED_UM, _GREEN_UM, _BLUE_UM)
+    matches: list[list[int]] = [[], [], []]
+    for i in candidates:
+        wavelength = bands[i].wavelength_um
+        if wavelength is None:
+            continue
+        for found, (lo, hi) in zip(matches, windows, strict=True):
+            if lo <= wavelength < hi:
+                found.append(i)
+    if any(len(found) != 1 for found in matches):
+        return None
+    return [found[0] for found in matches]
+
+
 def _rgb_first_permutation(bands: list[BandSpec]) -> list[int] | None:
     """Return a channel permutation with red/green/blue moved to the front.
 
-    ``None`` if the band list doesn't contain exactly one band in each of
-    the red/green/blue wavelength windows -- e.g. a SAR-only or otherwise
-    non-optical band set, where there is nothing to reorder.
+    The triplet must be the only band in each red/green/blue wavelength window. When several
+    sensors each carry one, such as Planet and Sentinel-2 in DynamicEarthNet, the first sensor in
+    band order supplies it. ``None`` if no single triplet exists -- e.g. a SAR-only band set, or
+    WorldView-3 whose yellow band shares the red window.
     """
-    windows = {"red": _RED_UM, "green": _GREEN_UM, "blue": _BLUE_UM}
-    matches: dict[str, list[int]] = {"red": [], "green": [], "blue": []}
-    for i, band in enumerate(bands):
-        if band.wavelength_um is None:
-            continue
-        for key, (lo, hi) in windows.items():
-            if lo <= band.wavelength_um < hi:
-                matches[key].append(i)
-
-    if any(len(idx) != 1 for idx in matches.values()):
-        return None
-
-    rgb_idx = [matches["red"][0], matches["green"][0], matches["blue"][0]]
-    rest = [i for i in range(len(bands)) if i not in rgb_idx]
-    return rgb_idx + rest
+    sensors = dict.fromkeys(band.sensor for band in bands)
+    groups = [
+        list(range(len(bands))),
+        *([i for i, band in enumerate(bands) if band.sensor == sensor] for sensor in sensors),
+    ]
+    for group in groups:
+        rgb_idx = _rgb_indices(bands, group)
+        if rgb_idx is not None:
+            return rgb_idx + [i for i in range(len(bands)) if i not in rgb_idx]
+    return None
 
 
 def _model_size_kwargs(
@@ -77,6 +90,55 @@ def _create_backbone(model_name: str, global_pool: str | None, **options: Any) -
     if backbone.global_pool != global_pool:
         raise ValueError(f"{model_name} does not support global_pool={global_pool!r}.")
     return backbone
+
+
+@dataclass(frozen=True)
+class TimmModelSettings:
+    """Validated constructor settings for :class:`TimmPatchBenchModel`."""
+
+    model_name: str
+    pretrained: bool = True
+    global_pool: str | None = "avg"
+    input_normalization: str = "bands_zscore"
+    normalize: bool = False
+    auto_resize: bool = False
+    target_size: int | None = None
+    img_size: int | None = None
+    dynamic_img_size: bool = False
+    dynamic_img_pad: bool = False
+    use_cls_token: bool = False
+
+    def __post_init__(self) -> None:
+        """Validate settings before importing or constructing a backbone."""
+        for name in (
+            "pretrained",
+            "normalize",
+            "auto_resize",
+            "dynamic_img_size",
+            "dynamic_img_pad",
+            "use_cls_token",
+        ):
+            if not isinstance(getattr(self, name), bool):
+                raise TypeError(f"{name} must be a boolean")
+        if not self.model_name:
+            raise ValueError("model_name must not be empty")
+        for name in ("target_size", "img_size"):
+            value = getattr(self, name)
+            if value is not None:
+                if not isinstance(value, int) or isinstance(value, bool):
+                    raise TypeError(f"{name} must be an integer")
+                if value <= 0:
+                    raise ValueError(f"{name} must be positive")
+        if self.global_pool not in (None, "", "avg", "max", "avgmax", "catavgmax"):
+            raise ValueError(f"unsupported global_pool: {self.global_pool!r}")
+        if self.input_normalization not in _VALID_INPUT_NORMALIZATIONS:
+            raise ValueError(f"unsupported input_normalization: {self.input_normalization!r}")
+
+    def build(
+        self, bands: list[BandSpec], *, normalization: str = "bandspec_zscore"
+    ) -> "TimmPatchBenchModel":
+        """Construct the wrapper these settings describe."""
+        return TimmPatchBenchModel(bands=bands, normalization=normalization, **vars(self))
 
 
 class TimmPatchBenchModel(BenchModel):
@@ -119,7 +181,7 @@ class TimmPatchBenchModel(BenchModel):
 
     #: Constructor kwargs come from user YAML; these settings validate their values before the
     #: backbone is built.
-    validated_settings: "type[TimmModelSettings]"
+    validated_settings = TimmModelSettings
 
     def __init__(  # noqa: PLR0913 - public YAML options
         self,
@@ -258,13 +320,7 @@ class TimmPatchBenchModel(BenchModel):
             self.register_buffer("_rgb_mean", mean)
             self.register_buffer("_rgb_std", std)
 
-            spec_min = torch.tensor([b.min for b in self.bands], dtype=torch.float32).view(
-                1, self.num_channels, 1, 1
-            )
-            spec_max = torch.tensor([b.max for b in self.bands], dtype=torch.float32).view(
-                1, self.num_channels, 1, 1
-            )
-            spec_range = (spec_max - spec_min).clamp_min(1e-8)
+            spec_min, spec_range = bandspec_min_max(self.bands)
             self.register_buffer("_band_min", spec_min)
             self.register_buffer("_band_range", spec_range)
 
@@ -295,15 +351,8 @@ class TimmPatchBenchModel(BenchModel):
     ) -> torch.Tensor:
         """Return pooled patch embeddings of shape ``(B, K)`` from normalized inputs."""
         images = self._permute_channels(images)
-        if self.auto_resize and self.target_size is not None:
-            h, w = images.shape[-2], images.shape[-1]
-            if h != self.target_size or w != self.target_size:
-                images = F.interpolate(
-                    images,
-                    size=(self.target_size, self.target_size),
-                    mode="bilinear",
-                    align_corners=False,
-                )
+        if self.auto_resize:
+            images = resize_to_square(images, self.target_size)
         x = self.backbone(images)
 
         # timm returns (B, C) for pooled models, a 4D feature map or (B, N, C) tokens otherwise.
@@ -318,55 +367,3 @@ class TimmPatchBenchModel(BenchModel):
             x = F.normalize(x, p=2, dim=-1)
 
         return x
-
-
-@dataclass(frozen=True)
-class TimmModelSettings:
-    """Validated constructor settings for :class:`TimmPatchBenchModel`."""
-
-    model_name: str
-    pretrained: bool = True
-    global_pool: str | None = "avg"
-    input_normalization: str = "bands_zscore"
-    normalize: bool = False
-    auto_resize: bool = False
-    target_size: int | None = None
-    img_size: int | None = None
-    dynamic_img_size: bool = False
-    dynamic_img_pad: bool = False
-    use_cls_token: bool = False
-
-    def __post_init__(self) -> None:
-        """Validate settings before importing or constructing a backbone."""
-        for name in (
-            "pretrained",
-            "normalize",
-            "auto_resize",
-            "dynamic_img_size",
-            "dynamic_img_pad",
-            "use_cls_token",
-        ):
-            if not isinstance(getattr(self, name), bool):
-                raise TypeError(f"{name} must be a boolean")
-        if not self.model_name:
-            raise ValueError("model_name must not be empty")
-        for name in ("target_size", "img_size"):
-            value = getattr(self, name)
-            if value is not None:
-                if not isinstance(value, int) or isinstance(value, bool):
-                    raise TypeError(f"{name} must be an integer")
-                if value <= 0:
-                    raise ValueError(f"{name} must be positive")
-        if self.global_pool not in (None, "", "avg", "max", "avgmax", "catavgmax"):
-            raise ValueError(f"unsupported global_pool: {self.global_pool!r}")
-        if self.input_normalization not in _VALID_INPUT_NORMALIZATIONS:
-            raise ValueError(f"unsupported input_normalization: {self.input_normalization!r}")
-
-    def build(
-        self, bands: list[BandSpec], *, normalization: str = "bandspec_zscore"
-    ) -> TimmPatchBenchModel:
-        """Construct the wrapper these settings describe."""
-        return TimmPatchBenchModel(bands=bands, normalization=normalization, **vars(self))
-
-
-TimmPatchBenchModel.validated_settings = TimmModelSettings

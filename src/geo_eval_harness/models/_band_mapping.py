@@ -10,83 +10,31 @@ from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 logger = logging.getLogger(__name__)
 
 
-_RGB_ALIASES = {
-    "red": "red",
-    "r": "red",
-    "b04": "red",
-    "04": "red",
-    "green": "green",
-    "g": "green",
-    "b03": "green",
-    "03": "green",
-    "blue": "blue",
-    "b": "blue",
-    "b02": "blue",
-    "02": "blue",
+#: Other accepted spellings of each canonical band name.
+_BAND_SPELLINGS: dict[str, tuple[str, ...]] = {
+    "red": ("r", "b04", "04"),
+    "green": ("g", "b03", "03"),
+    "blue": ("b", "b02", "02"),
+    "nir": ("b08", "08"),
+    "nir_narrow": ("red_edge_4", "rededge4", "b8a", "8a"),
+    "swir1": ("swir_1", "b11", "11"),
+    "swir2": ("swir_2", "b12", "12"),
+    "coastal": ("b01", "01", "coastal_aerosol"),
+    "rededge1": ("b05", "05", "red_edge_1"),
+    "rededge2": ("b06", "06", "red_edge_2"),
+    "rededge3": ("b07", "07", "red_edge_3"),
+    "watervapor": ("b09", "09", "water_vapour", "water_vapor"),
+    "cirrus": ("b10", "10", "swir_cirrus"),
+    "vv": (),
+    "vh": (),
+    "hh": (),
+    "hv": (),
 }
-
-_NIR_ALIASES = {
-    "nir": "nir",
-    "b08": "nir",
-    "08": "nir",
-    "nir_narrow": "nir_narrow",
-    "red_edge_4": "nir_narrow",
-    "rededge4": "nir_narrow",
-    "b8a": "nir_narrow",
-    "8a": "nir_narrow",
-}
-
-_SWIR_ALIASES = {
-    "swir1": "swir1",
-    "swir_1": "swir1",
-    "b11": "swir1",
-    "11": "swir1",
-    "swir2": "swir2",
-    "swir_2": "swir2",
-    "b12": "swir2",
-    "12": "swir2",
-}
-
-_S2_EXTRA = {
-    "b01": "coastal",
-    "01": "coastal",
-    "coastal": "coastal",
-    "coastal_aerosol": "coastal",
-    "b05": "rededge1",
-    "05": "rededge1",
-    "rededge1": "rededge1",
-    "red_edge_1": "rededge1",
-    "b06": "rededge2",
-    "06": "rededge2",
-    "rededge2": "rededge2",
-    "red_edge_2": "rededge2",
-    "b07": "rededge3",
-    "07": "rededge3",
-    "rededge3": "rededge3",
-    "red_edge_3": "rededge3",
-    "b09": "watervapor",
-    "09": "watervapor",
-    "watervapor": "watervapor",
-    "water_vapour": "watervapor",
-    "water_vapor": "watervapor",
-    "b10": "cirrus",
-    "10": "cirrus",
-    "cirrus": "cirrus",
-    "swir_cirrus": "cirrus",
-}
-
-_SAR = {"vv": "vv", "vh": "vh", "hh": "hh", "hv": "hv"}
-
 _BAND_ALIASES: dict[str, str] = {
-    **_RGB_ALIASES,
-    **_NIR_ALIASES,
-    **_SWIR_ALIASES,
-    **_S2_EXTRA,
-    **_SAR,
+    spelling: name for name, others in _BAND_SPELLINGS.items() for spelling in (name, *others)
 }
 
-
-#: Sentinel-2A MSI centre wavelengths in micrometres, from ESA's spectral response data.
+#: Sentinel-2A MSI center wavelengths in micrometers, from ESA's spectral response data.
 #: Used when a band has no wavelength_um; values for other sensors are approximate.
 S2_WAVELENGTHS_UM: dict[str, float] = {
     "coastal": 0.443,
@@ -104,6 +52,35 @@ S2_WAVELENGTHS_UM: dict[str, float] = {
     "swir2": 2.190,
 }
 
+#: The 12 Sentinel-2 L2A bands in MSI order, by canonical name: L1C without cirrus (B10).
+S2_L2A_BANDS: tuple[str, ...] = (
+    "coastal",
+    "blue",
+    "green",
+    "red",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "watervapor",
+    "swir1",
+    "swir2",
+)
+
+#: ``BandSpec.sensor`` tags of SAR bands that carry no orbit direction.
+SAR_SENSORS: frozenset[str] = frozenset({"s1", "sar"})
+
+#: :data:`SAR_SENSORS` plus the per-orbit Sentinel-1 tags.
+SAR_ORBIT_SENSORS: frozenset[str] = SAR_SENSORS | {"s1_asc", "s1_desc"}
+
+#: ``BandSpec.sensor`` tags of elevation channels, which datasets also use as the band name.
+ELEVATION_SENSORS: frozenset[str] = frozenset({"dem", "elevation"})
+
+#: Substitute blue (0.49 um) for missing coastal aerosol (0.443 um), its nearest spectral neighbor.
+#: Callers can override or disable this approximation with ``band_fallbacks``.
+DEFAULT_BAND_FALLBACKS: dict[str, str] = {"coastal": "blue"}
+
 
 def canonical_band_name(name: str) -> str:
     """Map an input band name to the canonical short name."""
@@ -114,10 +91,30 @@ def canonical_band_name(name: str) -> str:
     return _BAND_ALIASES.get(key, key)
 
 
+def sar_polarization(band: BandSpec) -> str:
+    """Return a SAR band's canonical name without an orbit suffix (``vv_asc`` gives ``vv``)."""
+    return canonical_band_name(band.name).removesuffix("_asc").removesuffix("_desc")
+
+
+def band_wavelength_um(band: BandSpec) -> float | None:
+    """Return a band's center wavelength, or the Sentinel-2 one for its canonical name.
+
+    ``None`` when the band declares no wavelength and has no Sentinel-2 namesake.
+    """
+    if band.wavelength_um is not None:
+        return band.wavelength_um
+    return S2_WAVELENGTHS_UM.get(canonical_band_name(band.name))
+
+
+def is_ordered_rgb(bands: list[BandSpec]) -> bool:
+    """Whether ``bands`` are exactly red, green, and blue, in that order."""
+    return [canonical_band_name(b.name) for b in bands] == ["red", "green", "blue"]
+
+
 def hls_band_specs(bands: list[BandSpec]) -> list[BandSpec]:
     """Name Landsat's NIR band ``nir_narrow``, the band it shares with Sentinel-2 B8A in HLS.
 
-    Landsat OLI B5 is centred at 0.865 um, like B8A; ``nir`` otherwise means the broad B08.
+    Landsat OLI B5 is centered at 0.865 um, like B8A; ``nir`` otherwise means the broad B08.
     """
     return [
         replace(b, name="nir_narrow")
@@ -176,11 +173,6 @@ def select_src_bands(
             f"Available canonical bands: {available}."
         )
     return indices, selected
-
-
-#: Substitute blue (0.49 um) for missing coastal aerosol (0.443 um), its nearest spectral neighbor.
-#: Callers can override or disable this approximation with ``band_fallbacks``.
-DEFAULT_BAND_FALLBACKS: dict[str, str] = {"coastal": "blue"}
 
 
 @dataclass(frozen=True, kw_only=True)

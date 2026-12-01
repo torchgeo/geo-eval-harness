@@ -43,6 +43,7 @@ class EuroSATSAR(BenchDataset):
     """
 
     name = "eurosat-sar"
+    data_dir = "eurosat-sar/EuroSAT-SAR"
     task = "classification"
     class_names = EuroSAT.class_names
     num_classes = len(class_names)
@@ -58,11 +59,6 @@ class EuroSATSAR(BenchDataset):
     ]
     # fmt: on
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the extracted directory containing the class folders and split lists."""
-        return Path("data/eurosat-sar/EuroSAT-SAR")
-
     def get_dataset(
         self,
         split: str,
@@ -74,18 +70,15 @@ class EuroSATSAR(BenchDataset):
         """Load the named EuroSAT split with bands in the requested order."""
         if partition != "default":
             raise ValueError(f"{self.name} supports only the default partition")
-        if split not in self._split_filenames:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
-        band_indices = [self.bands.index(spec) + 1 for spec in self.select_band_specs(bands)]
+        self.check_split(split)
+        band_indices = [index + 1 for index in self.band_indices(bands)]
         root = self.data_root()
         samples = []
         for filename in (root / self._split_filenames[split]).read_text().splitlines():
             class_name = filename.split("_", 1)[0]
             path = root / class_name / Path(filename).with_suffix(".tif")
             if not path.is_file():
-                raise FileNotFoundError(
-                    f"Missing {path}. Run `geo-eval-harness download eurosat-sar`."
-                )
+                raise FileNotFoundError(f"Missing {path}")
             samples.append((path, self.class_names.index(class_name)))
         return _EuroSATSARSplit(samples, band_indices, transform)
 

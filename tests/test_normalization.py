@@ -136,6 +136,6 @@ def test_model_native_without_pretrain_stats_raises_on_use() -> None:
     bands = _bands([10000.0])
     fn = build_normalizer("model_native", bands, expected_input_unit=InputUnit.S2_DN)
     with pytest.raises(
-        UnsupportedNormalizationError, match="model_native normalisation is undefined"
+        UnsupportedNormalizationError, match="model_native normalization is undefined"
     ):
         fn(torch.tensor([[[[5000.0]]]]))

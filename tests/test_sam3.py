@@ -14,6 +14,10 @@ from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.models import sam3
 from geo_eval_harness.models.sam3 import SAM3Encoder
 
+_FILES = {
+    name: hashlib.sha256(name.encode()).hexdigest() for name in ("config.json", "model.safetensors")
+}
+
 
 def _bands(n: int) -> list[BandSpec]:
     return [
@@ -43,11 +47,6 @@ def _rgb_bands() -> list[BandSpec]:
         )
         for name in ("red", "green", "blue")
     ]
-
-
-_FILES = {
-    name: hashlib.sha256(name.encode()).hexdigest() for name in ("config.json", "model.safetensors")
-}
 
 
 def _write_checkpoint(directory: Path) -> Path:

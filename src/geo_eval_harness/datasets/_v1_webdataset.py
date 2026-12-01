@@ -12,20 +12,18 @@ Output matches :class:`~geo_eval_harness.datasets.geobench_v1.GeoBenchv1`.
 """
 
 import io
-import json
 import logging
-import os
 import tarfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
-import torch
 from torch.utils.data import Dataset
 
 from ..hub import fetch_pinned, load_checksums
 from ._metadata import decode_metadata
+from ._v1_samples import band_key, build_sample, read_split_ids
 
 logger = logging.getLogger(__name__)
 
@@ -33,18 +31,12 @@ V1_HF_REPO_ID = "calebrob6/geobenchv1-webdataset"
 V1_HF_REVISION = "18c293d3a963c73e8e055a2fef6fca9e029c6e95"
 
 
-def download_sharded_root(
-    sharded_root: Path,
-    datasets: list[str] | None = None,
-    *,
-    cache_dir: str | os.PathLike[str] | None = None,
-) -> None:
+def download_sharded_root(sharded_root: Path, datasets: list[str] | None = None) -> None:
     """Download and verify the selected pickle-free V1 datasets.
 
     Args:
         sharded_root: Destination collection directory.
         datasets: Dataset names, or ``None`` for the full classification suite.
-        cache_dir: Optional Hugging Face download cache.
     """
     checksums = load_checksums("geobench_v1.sha256")
     available = {name.split("/", 1)[0] for name in checksums}
@@ -63,9 +55,32 @@ def download_sharded_root(
         sharded_root,
         {name: digest for name, digest in checksums.items() if name.split("/", 1)[0] in names},
         allow_patterns=[f"{name}/*" for name in names],
-        cache_dir=Path(cache_dir) if cache_dir is not None else None,
     )
     logger.info("GeoBench V1 download complete.")
+
+
+def index_shards(shard_paths: list[Path]) -> dict[str, dict[str, tuple[Path, int, int]]]:
+    """Map each sample id to the ``(shard, offset, size)`` of its bands and metadata members."""
+    # Sample IDs can contain dots; strip the suffix instead of splitting on the first dot.
+    index: dict[str, dict[str, tuple[Path, int, int]]] = {}
+    for path in shard_paths:
+        with tarfile.open(path, "r") as t:
+            for m in t.getmembers():
+                for ext in ("bands.npz", "meta.json"):
+                    suffix = "." + ext
+                    if m.name.endswith(suffix):
+                        base = m.name[: -len(suffix)]
+                        index.setdefault(base, {})[ext] = (path, m.offset_data, m.size)
+                        break
+    return index
+
+
+def read_member(ref: tuple[Path, int, int]) -> bytes:
+    """Read one member located by :func:`index_shards`."""
+    path, offset, size = ref
+    with open(path, "rb") as f:
+        f.seek(offset)
+        return f.read(size)
 
 
 class GeoBenchv1Sharded(Dataset):
@@ -83,53 +98,21 @@ class GeoBenchv1Sharded(Dataset):
         super().__init__()
         self.dataset_dir = Path(root) / dataset_name
         if not self.dataset_dir.exists():
-            raise FileNotFoundError(
-                f"Sharded dataset dir not found: {self.dataset_dir}. "
-                f"Run `geo-eval-harness download geobench_v1 --datasets {dataset_name}`."
-            )
+            raise FileNotFoundError(f"Sharded dataset dir not found: {self.dataset_dir}")
 
-        partition_file = self.dataset_dir / f"{partition}_partition.json"
-        if partition != "default" and not partition_file.exists():
-            raise ValueError(f"Unknown partition {partition!r}: {partition_file} not found")
-        with open(partition_file) as f:
-            partition_data = json.load(f)
-        if split not in partition_data:
-            raise ValueError(
-                f"Split '{split}' not found in partition. Available: {list(partition_data.keys())}"
-            )
-        self.sample_ids: list[str] = partition_data[split]
+        self.sample_ids: list[str] = read_split_ids(self.dataset_dir, partition, split)
         self.transform = transform
 
         shard_paths = sorted(self.dataset_dir.glob("shard_*.tar"))
         if not shard_paths:
             raise FileNotFoundError(f"No shard_*.tar in {self.dataset_dir}")
-        # Sample IDs can contain dots; strip the suffix instead of splitting on the first dot.
-        self._index: dict[str, dict[str, tuple[Path, int, int]]] = {}
-        for path in shard_paths:
-            with tarfile.open(path, "r") as t:
-                for m in t.getmembers():
-                    for ext in ("bands.npz", "meta.json"):
-                        suffix = "." + ext
-                        if m.name.endswith(suffix):
-                            base = m.name[: -len(suffix)]
-                            self._index.setdefault(base, {})[ext] = (
-                                path,
-                                m.offset_data,
-                                m.size,
-                            )
-                            break
+        self._index = index_shards(shard_paths)
 
         if bands is None:
             sample_meta = self._load_meta(self.sample_ids[0])
             self.band_names: list[str] = list(sample_meta["bands_order"])
         else:
             self.band_names = list(bands)
-
-    def _read(self, ref: tuple[Path, int, int]) -> bytes:
-        path, offset, size = ref
-        with open(path, "rb") as f:
-            f.seek(offset)
-            return f.read(size)
 
     def _load_meta(self, sample_id: str) -> dict:
         parts = self._index[sample_id]
@@ -139,7 +122,7 @@ class GeoBenchv1Sharded(Dataset):
                 "Legacy pickle shards are not supported. Replace this cache with "
                 f"'geo-eval-harness download geobench_v1 --datasets {self.dataset_dir.name}'."
             )
-        return decode_metadata(self._read(parts["meta.json"]))
+        return decode_metadata(read_member(parts["meta.json"]))
 
     def __len__(self) -> int:
         return len(self.sample_ids)
@@ -148,34 +131,9 @@ class GeoBenchv1Sharded(Dataset):
         sid = self.sample_ids[index]
         parts = self._index[sid]
         meta = self._load_meta(sid)
-        with np.load(io.BytesIO(self._read(parts["bands.npz"])), allow_pickle=False) as archive:
+        with np.load(io.BytesIO(read_member(parts["bands.npz"])), allow_pickle=False) as archive:
             bands_dict = {name: archive[name] for name in archive.files}
-
-        bands_data = []
         available = list(bands_dict)
-        for band_name in self.band_names:
-            if band_name in bands_dict:
-                bands_data.append(bands_dict[band_name])
-                continue
-            matching = [k for k in available if k.startswith(band_name)]
-            if not matching:
-                raise KeyError(
-                    f"Band '{band_name}' not found in shard sample {sid}. "
-                    f"Available: {available[:5]}..."
-                )
-            bands_data.append(bands_dict[matching[0]])
-
-        image = np.stack(bands_data, axis=0).astype(np.float32)
-        image_t = torch.from_numpy(image)
-
-        label = meta["label"]
-        label_arr = np.asarray(label)
-        if label_arr.ndim > 0:
-            label_t: torch.Tensor = torch.from_numpy(label_arr.astype(np.float32))
-        else:
-            label_t = torch.tensor(label_arr.item(), dtype=torch.long)
-
-        sample: dict = {"image": image_t, "label": label_t, "sample_id": sid}
-        if self.transform is not None:
-            sample = self.transform(sample)
-        return sample
+        where = f"shard sample {sid}"
+        bands = [bands_dict[band_key(name, available, where)] for name in self.band_names]
+        return build_sample(bands, meta["label"], sid, self.transform)

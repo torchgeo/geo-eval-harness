@@ -14,16 +14,17 @@ from typing import Any, ClassVar, Literal
 import torch
 import torch.nn as nn
 from einops import rearrange
+from timm.layers import Mlp
 
 from geo_eval_harness.bands import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
-from ._band_mapping import BandMappingPolicy, map_to_model_bands, resolve_src_indices
-from ._input_units import InputUnit, detect_input_unit, linear_power_to_db, to_s2_dn
+from ._band_mapping import S2_L2A_BANDS, BandMappingPolicy, map_to_model_bands, resolve_src_indices
+from ._image_size import resize_to_square
+from ._input_units import detect_input_unit, linear_power_to_db, to_s2_dn
 from ._normalization import NormalizationStrategy
 from ._pooling import pool_tokens
 from .interface import BenchModel
-from .torchgeo_models import _auto_resize
 
 logger = logging.getLogger(__name__)
 
@@ -91,21 +92,8 @@ TERRAFM_STD_S1 = [5.8491, 5.8516]
 
 # Sentinel-2 L2A band order is undocumented upstream.  TerraFM pretrains on
 # Major-TOM Core-S2L2A, whose 12 bands are the standard S2 sequence with the
-# cirrus band B10 dropped; this matches the order CROMA uses in this repo.
-TERRAFM_S2_12: tuple[str, ...] = (
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-)
+# cirrus band B10 dropped.
+TERRAFM_S2_12: tuple[str, ...] = S2_L2A_BANDS
 TERRAFM_S1_2: tuple[str, ...] = ("vv", "vh")
 TERRAFM_INPUT_SIZE = 224
 TERRAFM_PATCH_SIZE = 16
@@ -133,20 +121,6 @@ class _TerraFMAttention(nn.Module):
         return self.proj(rearrange(attn @ v, "batch head token dim -> batch token (head dim)"))
 
 
-class _TerraFMMlp(nn.Module):
-    """Two-layer GELU feed-forward block."""
-
-    def __init__(self, dim: int, hidden_dim: int) -> None:
-        super().__init__()
-        self.fc1 = nn.Linear(dim, hidden_dim)
-        self.act = nn.GELU()
-        self.fc2 = nn.Linear(hidden_dim, dim)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply the feed-forward transform to ``(B, N, D)`` tokens."""
-        return self.fc2(self.act(self.fc1(x)))
-
-
 class _TerraFMBlock(nn.Module):
     """Pre-norm transformer block (``norm1`` -> attention -> ``norm2`` -> MLP)."""
 
@@ -155,7 +129,7 @@ class _TerraFMBlock(nn.Module):
         self.norm1 = nn.LayerNorm(dim, eps=1e-6)
         self.attn = _TerraFMAttention(dim, num_heads)
         self.norm2 = nn.LayerNorm(dim, eps=1e-6)
-        self.mlp = _TerraFMMlp(dim, int(dim * mlp_ratio))
+        self.mlp = Mlp(dim, int(dim * mlp_ratio))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Run one residual attention/MLP stage over ``(B, N, D)`` tokens."""
@@ -229,10 +203,8 @@ class TerraFMBench(BenchModel):
     cross-sensor fusion is a pretraining construct with no released weights, so
     each config feeds one band stack (12-band Sentinel-2, or Sentinel-1 VV/VH).
 
-    Normalization deviates from the published model in one respect: no
-    pretraining mean/std statistics are published anywhere upstream, so this
-    wrapper uses the framework default ``bandspec_zscore`` rather than
-    declaring ``model_native``.
+    Presets use the framework default ``bandspec_zscore``; ``model_native`` applies TerraFM's
+    own per-sensor scaling instead (see ``normalization``).
 
     Args:
         bands: Ordered :class:`BandSpec` list describing the dataset channels.
@@ -246,6 +218,8 @@ class TerraFMBench(BenchModel):
         pool: Token pooling mode: ``cls``, ``mean``, or ``both``.
         auto_resize: Bilinearly resize inputs to ``target_size`` when needed.
         target_size: Spatial size fed to the backbone.
+        normalization: Input-normalization strategy. ``model_native`` applies TerraFM's
+            mean +/- 2 std scaling; other strategies use the shared normalizers.
     """
 
     #: Width, depth, heads.  ``large`` is advertised upstream but unpublished.
@@ -254,8 +228,6 @@ class TerraFMBench(BenchModel):
         "large": (1024, 24, 16),
     }
     num_prefix_tokens: int = 1
-    # Lets ``--normalization model`` select the native TerraFM pipeline below.
-    expected_input_unit = InputUnit.S2_DN
 
     def __init__(  # noqa: PLR0913 - public YAML options
         self,
@@ -271,26 +243,16 @@ class TerraFMBench(BenchModel):
         native_stats: Literal["pretrain", "dataset"] = "pretrain",
         auto_resize: bool = True,
         target_size: int = TERRAFM_INPUT_SIZE,
+        normalization: NormalizationStrategy | str = NormalizationStrategy.BANDSPEC_ZSCORE,
         **kwargs: Any,
     ) -> None:
         if variant not in self._VARIANTS:
             raise ValueError(f"Unknown TerraFM variant {variant!r}; choose base or large.")
         if modality not in ("s2", "s1"):
             raise ValueError(f"Unknown TerraFM modality {modality!r}; choose s2 or s1.")
-        # Native normalization is applied per sensor after band mapping (see
-        # _apply_native), so keep the base class from building its own
-        # model_native normalizer, which rejects mixed-sensor datasets.
-        native = (
-            NormalizationStrategy(
-                kwargs.get("normalization", NormalizationStrategy.BANDSPEC_ZSCORE)
-            )
-            == NormalizationStrategy.MODEL_NATIVE
-        )
-        if native:
-            kwargs["normalization"] = NormalizationStrategy.BANDSPEC_ZSCORE
-        super().__init__(bands=bands, **kwargs)
-        if native:
-            self.normalization = NormalizationStrategy.MODEL_NATIVE
+        # Native normalization is applied per sensor after band mapping (see _apply_native).
+        self.handles_own_normalization = normalization == NormalizationStrategy.MODEL_NATIVE
+        super().__init__(bands=bands, normalization=normalization, **kwargs)
         self.variant = variant
         self.modality = modality
         self.is_l2a = is_l2a
@@ -480,7 +442,7 @@ class TerraFMBench(BenchModel):
 
     def _prepare_input(self, images: torch.Tensor) -> torch.Tensor:
         if self.auto_resize:
-            images = _auto_resize(images, self.target_size)
+            images = resize_to_square(images, self.target_size)
         if self.modality == "s1":
             x = images[:, self.s1_indices]
             return self._apply_native(x) if self._native_pretrain else x

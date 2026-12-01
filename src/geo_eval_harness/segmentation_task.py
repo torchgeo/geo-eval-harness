@@ -3,13 +3,14 @@
 import logging
 import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
+from torchmetrics import Metric
 from torchmetrics.classification import (
     MulticlassF1Score,
     MulticlassJaccardIndex,
@@ -195,42 +196,16 @@ class SegmentationSolver:
             else nn.CrossEntropyLoss(ignore_index=self.ignore_index)
         )
 
-        self.metric = MulticlassJaccardIndex(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="macro",
-        )
-        self.metric_fw_iou = MulticlassJaccardIndex(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="weighted",
-        )
-        self.metric_precision = MulticlassPrecision(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="macro",
-        )
-        self.metric_recall = MulticlassRecall(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="macro",
-        )
-        self.metric_f1 = MulticlassF1Score(
-            num_classes=self.num_classes,
-            ignore_index=self.ignore_index,
-            average="macro",
-        )
-        self.metric_boundary_iou = MulticlassBoundaryIoU(
-            num_classes=self.num_classes, ignore_index=self.ignore_index
-        )
-        self._all_metrics = [
-            self.metric,
-            self.metric_fw_iou,
-            self.metric_precision,
-            self.metric_recall,
-            self.metric_f1,
-            self.metric_boundary_iou,
-        ]
+        metric_args = {"num_classes": num_classes, "ignore_index": ignore_index}
+        self._boundary_iou = MulticlassBoundaryIoU(**metric_args)
+        self._metrics: dict[str, Metric] = {
+            "mIoU": MulticlassJaccardIndex(average="macro", **metric_args),
+            "fw_IoU": MulticlassJaccardIndex(average="weighted", **metric_args),
+            "precision": MulticlassPrecision(average="macro", **metric_args),
+            "recall": MulticlassRecall(average="macro", **metric_args),
+            "f1": MulticlassF1Score(average="macro", **metric_args),
+            "boundary_IoU": self._boundary_iou,
+        }
 
         self.amp = amp
         self.use_amp = amp and device.startswith("cuda") and torch.cuda.is_available()
@@ -291,7 +266,7 @@ class SegmentationSolver:
     ) -> None:
         """Take one optimizer step, or count and skip a batch whose backbone features overflowed.
 
-        The probe raises before its head runs, so head normalisation statistics stay finite.
+        The probe raises before its head runs, so head normalization statistics stay finite.
         """
         self.optimizer.zero_grad()
         with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
@@ -336,7 +311,7 @@ class SegmentationSolver:
         """Train the head; a frozen or LoRA-adapted backbone stays in eval mode except adapters.
 
         With ``backbone_eval_mode`` (full fine-tuning) every backbone weight trains, but dropout,
-        stochastic depth, and normalisation statistics behave as at inference, like LoRA.
+        stochastic depth, and normalization statistics behave as at inference, like LoRA.
         """
         self.model.train()
         if self.model.freeze_backbone or self.backbone_eval_mode:
@@ -486,26 +461,12 @@ class SegmentationSolver:
 
             desc = f"Epoch {epoch + 1}/{epochs}"
             batches = tqdm(train_loader, desc=desc, disable=not verbose)
-            for batch in batches:
-                if isinstance(batch, dict):
-                    images = batch["image"].to(self.device)
-                    masks = batch["mask"].to(self.device).long()
-                else:
-                    images, masks = batch[0].to(self.device), batch[1].to(self.device).long()
-
-                if masks.ndim == 4:
-                    masks = masks.squeeze(1)
+            for images, masks, doy in self._image_batches(batches):
                 if self._skip_small_batch(len(images), skip_logged=skip_logged):
                     skip_logged = True
                     tracker.skipped += 1
                     continue
-
-                self._train_step(
-                    images,
-                    masks,
-                    tracker,
-                    doy=batch.get("doy") if isinstance(batch, dict) else None,
-                )
+                self._train_step(images, masks, tracker, doy=doy)
 
             self._check_nonfinite(tracker)
             self._require_training_step(epoch + 1, tracker.steps)
@@ -691,15 +652,9 @@ class SegmentationSolver:
 
     def _compute_metrics(self) -> "SegMetrics":
         """Compute and return all segmentation metrics."""
-        return {
-            "mIoU": self.metric.compute().item(),
-            "fw_IoU": self.metric_fw_iou.compute().item(),
-            "precision": self.metric_precision.compute().item(),
-            "recall": self.metric_recall.compute().item(),
-            "f1": self.metric_f1.compute().item(),
-            "boundary_IoU": self.metric_boundary_iou.compute().item(),
-            "boundary_IoU_width": float(self.metric_boundary_iou.boundary_width),
-        }
+        metrics = {name: metric.compute().item() for name, metric in self._metrics.items()}
+        metrics["boundary_IoU_width"] = float(self._boundary_iou.boundary_width)
+        return metrics
 
     def _evaluation_batches(
         self, data: DataLoader | GPUTensorCache, batch_size: int
@@ -712,7 +667,7 @@ class SegmentationSolver:
             if not bool(torch.isfinite(logits).all()):
                 raise FloatingPointError(
                     "Segmentation evaluation logits are not finite (float16 overflow or "
-                    "corrupted normalisation statistics?). Set segmentation.amp: off to run in "
+                    "corrupted normalization statistics?). Set segmentation.amp: off to run in "
                     "float32."
                 )
             yield logits, masks
@@ -744,21 +699,24 @@ class SegmentationSolver:
                 yield logits, masks
             return
 
-        for batch in data:
+        for images, masks, doy in self._image_batches(data):
+            with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
+                logits = self.model(images, doy=doy)
+            yield logits, masks
+
+    def _image_batches(
+        self, loader: Iterable
+    ) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]]:
+        """Yield device images, ``(B, H, W)`` long masks, and optional dates from a loader."""
+        for batch in loader:
             if isinstance(batch, dict):
-                images, masks = batch["image"], batch["mask"]
+                images, masks, doy = batch["image"], batch["mask"], batch.get("doy")
             else:
-                images, masks = batch[0], batch[1]
-            images = images.to(self.device)
-            masks = masks.to(self.device)
+                images, masks, doy = batch[0], batch[1], None
+            masks = masks.to(self.device).long()
             if masks.ndim == 4:
                 masks = masks.squeeze(1)
-            masks = masks.long()
-            with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                logits = self.model(
-                    images, doy=batch.get("doy") if isinstance(batch, dict) else None
-                )
-            yield logits, masks
+            yield images.to(self.device), masks, doy
 
     @torch.no_grad()
     def _evaluate(
@@ -775,7 +733,7 @@ class SegmentationSolver:
         Every split reports ``loss`` alongside the metrics; training logs only the validation loss.
         """
         self.model.eval()
-        for m in self._all_metrics:
+        for m in self._metrics.values():
             m.reset()
             m.to(self.device)
 
@@ -792,7 +750,7 @@ class SegmentationSolver:
         loss_weight: torch.Tensor | int = 0
         with merge:
             for logits, masks in self._evaluation_batches(data, batch_size):
-                for m in self._all_metrics:
+                for m in self._metrics.values():
                     m.update(logits, masks)
                 weight = self._loss_weight(masks)
                 batch_loss = self.criterion(logits.float(), masks) * weight

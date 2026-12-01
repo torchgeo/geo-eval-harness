@@ -4,7 +4,6 @@ import csv
 import gzip
 import hashlib
 import io
-import logging
 from collections.abc import Callable, Iterable
 from importlib import resources
 from pathlib import Path
@@ -18,9 +17,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
-
-logger = logging.getLogger(__name__)
+from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 # Benchmark split name -> upstream parquet shard prefix.
 UPSTREAM_SPLITS: dict[str, str] = {"train": "train", "val": "validation", "test": "test"}
@@ -177,25 +174,17 @@ class HOTOSMBuildings(BenchDataset, Dataset):
     """
 
     name = "hotosm_buildings"
+    data_dir = "hotosm_buildings"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 5000, "val": 7237, "test": 7236}
     supports_partitions = True
 
     # Train-split statistics from scripts/compute_band_statistics.py.
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec(
-            "aerial", "red", "R", mean=109.5668, std=52.4298, min=0, max=255, wavelength_um=0.65
-        ),
-        BandSpec(
-            "aerial", "green", "G", mean=102.0423, std=42.6833, min=0, max=255, wavelength_um=0.55
-        ),
-        BandSpec(
-            "aerial", "blue", "B", mean=87.5501, std=40.7742, min=0, max=255, wavelength_um=0.45
-        ),
-    ]
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(109.5668, 102.0423, 87.5501), std=(52.4298, 42.6833, 40.7742)
+    )
 
     def __init__(
         self,
@@ -240,11 +229,6 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         }
         return sample if self.transform is None else self.transform(sample)
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data") / "hotosm_buildings"``."""
-        return Path("data") / cls.name
-
     def get_dataset(
         self,
         split: str,
@@ -258,19 +242,14 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         *partition* selects the training tiles (``default``: the 5k benchmark subset,
         ``full``: every train tile); val and test are the same in every partition.
         """
-        if split not in UPSTREAM_SPLITS:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         if partition not in PARTITIONS:
             raise ValueError(
                 f"Unknown HOTOSM partition {partition!r}. Expected one of {PARTITIONS}."
             )
-        specs = self.select_band_specs(bands)
-        indices = [self.bands.index(spec) for spec in specs]
+        indices = self.band_indices(bands)
         path = self.data_root() / f"{split}.parquet"
         if not path.is_file():
-            raise FileNotFoundError(
-                f"HOTOSM buildings split not found: {path}. "
-                "Run `geo-eval-harness download hotosm_buildings` first."
-            )
+            raise FileNotFoundError(f"HOTOSM buildings split not found: {path}")
         rows = train_subset_rows(path) if split == "train" and partition == "default" else None
         return type(self)(path, select_bands(indices, len(self.bands), transform), rows=rows)

@@ -21,7 +21,6 @@ class BurnScars(_V2Dataset):
     num_classes = 2
     no_data_label = 2
     ignore_label = 255
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 524, "val": 160, "test": 120}
 

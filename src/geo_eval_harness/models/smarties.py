@@ -26,12 +26,12 @@ from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.hub import fetch_pinned_file
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import S2_L2A_BANDS, SAR_ORBIT_SENSORS, canonical_band_name, sar_polarization
+from ._image_size import require_input_size, resize_to_square, validate_fixed_img_size
 from ._input_units import InputUnit, detect_input_unit
-from ._normalization import NormalizationStrategy, build_normalizer
+from ._normalization import NormalizationStrategy
 from ._pooling import pool_tokens
 from .interface import BenchModel
-from .torchgeo_models import _auto_resize
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,6 @@ _OPTICAL_EXTRA_PROJECTIONS: dict[str, int] = {
     name: _S2_PROJECTIONS[name] for name in ("nir", "nir_narrow", "swir1", "swir2")
 }
 _SAR_PROJECTIONS: dict[str, int] = {"vv": 15, "vh": 16}
-_SAR_SENSORS = frozenset({"s1", "sar", "s1_asc", "s1_desc"})
 
 
 @dataclass(frozen=True)
@@ -109,22 +108,8 @@ def _stats(
 
 
 # Values copied from upstream config/pretraining_sensors.yaml (B10 omitted).
-_S2_ORDER = (
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-)
 _S2_L1C_STATS = _stats(
-    _S2_ORDER,
+    S2_L2A_BANDS,
     p1=[37.64585208929401, 29.18559466264501, 24.274741671330318, 17.254247202424953,
         19.13979780847942, 22.08922591601165, 22.869959399856562, 19.210916774736788,
         20.55911232659136, 6.0325504256503395, 9.016896751152418, 5.460257426649006],
@@ -139,7 +124,7 @@ _S2_L1C_STATS = _stats(
          0.2460414320230484, 0.2219637632369995, 0.251782089471817, 0.2531779110431671],
 )  # fmt: skip
 _S2_L2A_STATS = _stats(
-    _S2_ORDER,
+    S2_L2A_BANDS,
     p1=[1.0, 27.01892781481322, 45.058626301104624, 12.495476066364853, 5.990619300620652,
         1.0, 1.0793969725828485, 1.0, 1.0, 1.0, 2.3175878903313945, 4.277889404039971],
     p99=[2811.4529362270814, 2604.7705241174135, 2580.36014000968, 2829.486095366986,
@@ -168,12 +153,6 @@ _SAR_STATS = _stats(
     mean=[0.6493455171585083, 0.6035320162773132],
     std=[0.19030459225177765, 0.2288305163383484],
 )
-
-
-def _sar_name(band: BandSpec) -> str:
-    """Return ``vv``/``vh`` for a SAR band, accepting PASTIS-style orbit suffixes."""
-    name = canonical_band_name(band.name)
-    return name.removesuffix("_asc").removesuffix("_desc")
 
 
 @dataclass(frozen=True)
@@ -207,7 +186,7 @@ def resolve_projection_plan(bands: list[BandSpec]) -> _BandPlan:
     if sensor == "s2":
         family: Literal["s2", "sar", "optical"] = "s2"
         table = _S2_PROJECTIONS
-    elif sensor in _SAR_SENSORS:
+    elif sensor in SAR_ORBIT_SENSORS:
         family, table = "sar", _SAR_PROJECTIONS
     else:
         family, table = "optical", {**_RGB_PROJECTIONS, **_OPTICAL_EXTRA_PROJECTIONS}
@@ -216,7 +195,7 @@ def resolve_projection_plan(bands: list[BandSpec]) -> _BandPlan:
     projections: list[int] = []
     names: list[str] = []
     for i, band in enumerate(bands):
-        name = _sar_name(band) if family == "sar" else canonical_band_name(band.name)
+        name = sar_polarization(band) if family == "sar" else canonical_band_name(band.name)
         if family == "s2" and name in _S2_DROPPED:
             logger.info("SMARTIES drops Sentinel-2 cirrus band %r, as upstream does.", band.name)
             continue
@@ -317,17 +296,6 @@ def build_smarties_normalizer(
     return normalize
 
 
-def _validate_img_size(img_size: int) -> None:
-    """Reject an ``img_size`` that SMARTIES' 16 px patch grid cannot tile."""
-    if isinstance(img_size, bool) or not isinstance(img_size, int) or img_size <= 0:
-        raise ValueError(f"SMARTIES img_size must be a positive integer, got {img_size!r}.")
-    if img_size % SMARTIES_PATCH_SIZE:
-        raise ValueError(
-            f"SMARTIES img_size must be a multiple of the patch size {SMARTIES_PATCH_SIZE}, "
-            f"got {img_size}."
-        )
-
-
 def _sincos_pos_embed(embed_dim: int, grid_size: int) -> torch.Tensor:
     """Return MAE's fixed 2-D sin-cos embedding with a zero CLS slot, ``(1, 1 + G*G, D)``."""
     omega = 1.0 / 10000 ** (np.arange(embed_dim // 4, dtype=float) / (embed_dim / 4.0))
@@ -394,8 +362,10 @@ class SmartiesBench(BenchModel):
         img_size: Build the fixed sin-cos position grid for this input size (a multiple of 16)
             instead of 224. The released position embedding is that same analytic table at 224,
             so it is recomputed, not interpolated; all learned weights load unchanged. The model
-            then accepts only ``img_size`` inputs. ``None`` keeps the 224 behaviour.
-        **kwargs: Forwarded to :class:`BenchModel` (e.g. ``normalization``).
+            then accepts only ``img_size`` inputs. ``None`` keeps the 224 behavior.
+        normalization: Input-normalization strategy; ``model_native`` selects the ``model``
+            normalization described above.
+        **kwargs: Forwarded to :class:`BenchModel`.
     """
 
     #: Width, depth, heads.
@@ -403,7 +373,6 @@ class SmartiesBench(BenchModel):
         "base": (768, 12, 12),
         "large": (1024, 24, 16),
     }
-    handles_own_normalization = True
     num_prefix_tokens: int = 1
 
     def __init__(  # noqa: PLR0913 - public YAML options
@@ -415,23 +384,23 @@ class SmartiesBench(BenchModel):
         pool: str = "cls",
         s2_level: Literal["l2a", "l1c"] = "l2a",
         img_size: int | None = None,
+        normalization: NormalizationStrategy | str = NormalizationStrategy.BANDSPEC_ZSCORE,
         **kwargs: Any,
     ) -> None:
         if img_size is not None:
-            _validate_img_size(img_size)
+            validate_fixed_img_size("SMARTIES", img_size, SMARTIES_PATCH_SIZE)
         if variant not in self._VARIANTS:
             raise ValueError(f"Unknown SMARTIES variant {variant!r}; choose base or large.")
         if s2_level not in ("l2a", "l1c"):
             raise ValueError(f"Unknown Sentinel-2 level {s2_level!r}; choose l2a or l1c.")
-        super().__init__(bands=bands, **kwargs)
+        self.handles_own_normalization = normalization == NormalizationStrategy.MODEL_NATIVE
+        super().__init__(bands=bands, normalization=normalization, **kwargs)
         self.variant = variant
         self.pool = pool
         self.s2_level = s2_level
         self.plan = resolve_projection_plan(self.bands)
-        if self.normalization is NormalizationStrategy.MODEL_NATIVE:
+        if self.handles_own_normalization:
             self._normalizer = build_smarties_normalizer(self.bands, self.plan, s2_level)
-        else:
-            self._normalizer = build_normalizer(self.normalization, bands=self.bands)
 
         width, depth, heads = self._VARIANTS[variant]
         self.embed_dim = width
@@ -522,12 +491,9 @@ class SmartiesBench(BenchModel):
 
     def forward_tokens(self, images: torch.Tensor) -> torch.Tensor:
         """Return the normed ``(B, 1 + N, D)`` token sequence for normalized inputs."""
-        if self.img_size is not None and tuple(images.shape[-2:]) != (self.img_size,) * 2:
-            raise ValueError(
-                f"SMARTIES was built for {self.img_size}x{self.img_size} inputs, "
-                f"got {tuple(images.shape[-2:])}."
-            )
-        x = _auto_resize(images[:, self.plan.keep], self.input_size)
+        if self.img_size is not None:
+            require_input_size("SMARTIES", images, self.img_size)
+        x = resize_to_square(images[:, self.plan.keep], self.input_size)
         x = self.embed_patches(x)
         x = torch.cat((self.cls_token.expand(x.shape[0], -1, -1), x), dim=1) + self.pos_embed
         for block in self.blocks:

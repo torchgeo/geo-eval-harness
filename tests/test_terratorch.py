@@ -24,6 +24,21 @@ requires_terratorch = pytest.mark.skipif(
     reason="terratorch not installed",
 )
 
+_S2L2A_FULL = [
+    "coastal",
+    "blue",
+    "green",
+    "red",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "watervapor",
+    "swir1",
+    "swir2",
+]
+
 
 def _bands(names: list[str], sensor: str = "s2") -> list[BandSpec]:
     return [
@@ -118,6 +133,22 @@ def test_prithvi_feeds_landsat_nir_to_its_narrow_nir_slot(mock_registry: dict[st
     torch.testing.assert_close(model.backbone.last_forward_input, images)
 
 
+@pytest.mark.parametrize(
+    ("wrapper", "kwargs"),
+    [
+        (TerraTorchPrithviBench, {}),
+        (TerraTorchClayBench, {}),
+        (TerraTorchTerraMindBench, {"modality": "RGB"}),
+    ],
+)
+def test_wrong_channel_count_is_rejected(
+    mock_registry: dict[str, Any], wrapper: type, kwargs: dict[str, str]
+) -> None:
+    model = wrapper(bands=_bands(["red", "green", "blue"]), normalization="identity", **kwargs)
+    with pytest.raises(ValueError, match="received 4 channels for 3 bands"):
+        model.forward_patch_features(torch.zeros(1, 4, 224, 224))
+
+
 def test_prithvi_rejects_dataset_with_no_matching_band(mock_registry: dict[str, Any]) -> None:
     bands = _bands(["vv", "vh"], sensor="sar")
     with pytest.raises(ValueError, match="none of the target bands"):
@@ -201,22 +232,6 @@ def test_clay_without_any_clay_band_raises(mock_registry: dict[str, Any]) -> Non
     with pytest.raises(ValueError, match="none of the target bands"):
         TerraTorchClayBench(bands=_bands(["dem"], sensor="dem"), normalization="identity")
     assert mock_registry["build_calls"] == []
-
-
-_S2L2A_FULL = [
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-]
 
 
 def test_terramind_full_s2l2a_no_band_selection(mock_registry: dict[str, Any]) -> None:
@@ -383,7 +398,7 @@ def test_terramind_s1_skips_non_sar_bands(mock_registry: dict[str, Any]) -> None
     assert torch.equal(payload, x[:, [0, 1]])
 
 
-def test_terramind_s1_single_polarisation_uses_band_selection(
+def test_terramind_s1_single_polarization_uses_band_selection(
     mock_registry: dict[str, Any],
 ) -> None:
     TerraTorchTerraMindBench(bands=_sar(["vv"], "db"), normalization="identity", modality="S1GRD")

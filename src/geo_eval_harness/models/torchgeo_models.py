@@ -13,7 +13,6 @@ from typing import Any, cast
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 import torchgeo.models as tgm
 from torchvision.transforms import Normalize as NormalizeV1
 from torchvision.transforms.v2 import Normalize as NormalizeV2
@@ -22,11 +21,17 @@ from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
 from ._band_mapping import (
+    S2_L2A_BANDS,
+    SAR_SENSORS,
     BandMappingPolicy,
+    band_wavelength_um,
     canonical_band_name,
+    is_ordered_rgb,
     map_to_model_bands,
     resolve_src_indices,
 )
+from ._fmow import FMOW_RGB_MEAN, FMOW_RGB_STD, FMOW_S2_DN_STATS
+from ._image_size import require_input_size, resize_to_square, validate_fixed_img_size
 from ._input_units import (
     InputUnit,
     convert_unit,
@@ -39,6 +44,50 @@ from ._pooling import VALID_MODES, pool_tokens
 from ._seco import normalize_seco
 from ._torchgeo_bands import CheckpointBands, checkpoint_band_order
 from .interface import BenchModel
+
+_DEO_TARGET_SIZE = 224
+
+_UNIT_EXPECTED_SOURCE: dict[str, InputUnit] = {
+    "uint8_div255": InputUnit.UINT8,
+    "reflectance_0_1": InputUnit.REFLECTANCE_0_1,
+    "s2_dn_div10000": InputUnit.S2_DN,
+    "s2_tci_div255": InputUnit.S2_TCI,
+}
+
+_SCALEMAE_PATCH_SIZE = 16
+
+#: DOFA's SAR placeholder: ``"2": [3.75, 3.75]`` for VH/VV.
+#: Source: github.com/zhu-xlab/DOFA, ``pretraining/datasets/waves.json``.
+#: This value marks a radar channel; it is not a physical optical wavelength.
+_DOFA_SAR_WAVELENGTH_UM = 3.75
+
+_DEO_RGB_BANDS = ["red", "green", "blue"]
+_DEO_S2_BANDS = [
+    "red",
+    "green",
+    "blue",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "swir1",
+    "swir2",
+]
+# DEO-FM (github.com/wolfilip/DEO-FM, DEO/utils/augmentations.py) has two 10-channel
+# Normalize objects with the same 7 multispectral values: normalize_hr (aerial RGB in
+# reflectance, ~0.4; torchgeo's DEO_SWIN.transforms) for the RGB patch embedding, and
+# normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles. Both hold fMoW statistics.
+_DEO_RGB_MEAN, _DEO_RGB_STD = FMOW_RGB_MEAN, FMOW_RGB_STD
+_DEO_S2_MEAN = tuple(FMOW_S2_DN_STATS[band][0] for band in _DEO_S2_BANDS)
+_DEO_S2_STD = tuple(FMOW_S2_DN_STATS[band][1] for band in _DEO_S2_BANDS)
+
+_CROMA_S2_12 = list(S2_L2A_BANDS)
+
+# Negative SAR polarization codes ignore orbit direction, which BandSpec does not provide.
+# github.com/Panopticon-FM/panopticon/blob/main/dinov2/configs/data/satellites/sentinel1.yaml.
+_PANOPTICON_SAR_MU: dict[str, float] = {"vv": -1.0, "vh": -2.0, "hh": -3.0, "hv": -4.0}
+_PANOPTICON_PATCH_SIZE = 14
 
 
 def _resolve_torchgeo_factory(factory_name: str) -> Callable[..., Any]:
@@ -106,47 +155,6 @@ def _adapt_first_conv(model: nn.Module, attr_path: str, in_chans: int) -> None:
     setattr(parent, parts[-1], new_conv)
 
 
-def _auto_resize(images: torch.Tensor, target_size: int) -> torch.Tensor:
-    h, w = images.shape[-2], images.shape[-1]
-    if h != target_size or w != target_size:
-        images = F.interpolate(
-            images,
-            size=(target_size, target_size),
-            mode="bilinear",
-            align_corners=False,
-        )
-    return images
-
-
-def _validate_fixed_img_size(
-    name: str, img_size: int, patch_size: int, *, auto_resize: bool, target_size: int | None
-) -> None:
-    """Reject an ``img_size`` that the patch grid or the configured resize cannot honour."""
-    if isinstance(img_size, bool) or not isinstance(img_size, int) or img_size <= 0:
-        raise ValueError(f"{name} img_size must be a positive integer, got {img_size!r}.")
-    if img_size % patch_size:
-        lower = img_size // patch_size * patch_size
-        raise ValueError(
-            f"{name} img_size must be a multiple of the patch size {patch_size}, got {img_size}; "
-            f"the nearest valid sizes are {lower} and {lower + patch_size}."
-        )
-    if auto_resize and target_size != img_size:
-        raise ValueError(
-            f"{name} img_size={img_size} needs target_size={img_size} (or auto_resize: false), "
-            f"got target_size={target_size}."
-        )
-
-
-def _require_input_size(name: str, images: torch.Tensor, img_size: int) -> None:
-    if tuple(images.shape[-2:]) != (img_size, img_size):
-        raise ValueError(
-            f"{name} was built for {img_size}x{img_size} inputs, got {tuple(images.shape[-2:])}."
-        )
-
-
-_DEO_TARGET_SIZE = 224
-
-
 def _extract_normalize_transforms(weights: Any) -> nn.Sequential | None:
     """Copy the ``Normalize`` layers of a torchgeo weights transform as out-of-place layers.
 
@@ -171,14 +179,6 @@ def _extract_normalize_transforms(weights: Any) -> nn.Sequential | None:
     return nn.Sequential(*norms)
 
 
-_UNIT_EXPECTED_SOURCE: dict[str, InputUnit] = {
-    "uint8_div255": InputUnit.UINT8,
-    "reflectance_0_1": InputUnit.REFLECTANCE_0_1,
-    "s2_dn_div10000": InputUnit.S2_DN,
-    "s2_tci_div255": InputUnit.S2_TCI,
-}
-
-
 def _checkpoint_normalization(
     weights: Any, member: str, skip: int, clip_sigma: float | None
 ) -> nn.Sequential | None:
@@ -199,6 +199,24 @@ def _checkpoint_normalization(
         selected.append(NormalizeV2(mean=[-clip_sigma], std=[2 * clip_sigma]))
         selected.append(nn.Hardtanh(0.0, 1.0))
     return selected
+
+
+def _tile_normalize(layers: nn.Sequential, in_chans: int) -> nn.Sequential:
+    """Tile Normalize statistics to ``in_chans`` channels as ``adapt_input_conv`` tiles weights.
+
+    Seven channels use ``[r, g, b, r, g, b, r]`` statistics. Single-value and matching statistics
+    are kept.
+    """
+    tiled: list[nn.Module] = []
+    for layer in layers:
+        if isinstance(layer, (NormalizeV1, NormalizeV2)) and len(layer.mean) not in (1, in_chans):
+            n = len(layer.mean)
+            layer = type(layer)(
+                mean=[layer.mean[i % n] for i in range(in_chans)],
+                std=[layer.std[i % n] for i in range(in_chans)],
+            )
+        tiled.append(layer)
+    return nn.Sequential(*tiled)
 
 
 class _TorchGeoBackboneBench(BenchModel):
@@ -252,6 +270,8 @@ class _TorchGeoBackboneBench(BenchModel):
         self._weights_normalize = _checkpoint_normalization(
             weights, weights_member, skip_weight_normalize, clip_sigma
         )
+        if self._weights_normalize is not None and not order:
+            self._weights_normalize = _tile_normalize(self._weights_normalize, len(bands))
         self.weights = weights
         model_factory = _resolve_torchgeo_factory(factory)
         self.backbone = model_factory(weights=weights, **(factory_kwargs or {}))
@@ -273,50 +293,11 @@ class _TorchGeoBackboneBench(BenchModel):
                 )
             _adapt_first_conv(self.backbone, self.input_conv_path, len(bands))
 
-    def _tiled_normalize(self, in_chans: int) -> nn.Sequential | None:
-        """Build the pretrained normalization chain for ``in_chans`` channels.
-
-        Match ``adapt_input_conv``'s tiling: 7 channels use ``[r, g, b, r, g, b, r]`` stats.
-        This aligns statistics with the tiled convolution weights.
-
-        Preserve every stage, including ScaleMAE's ``/255 -> ImageNet z-score`` chain.
-        Cache the result per channel count.
-        """
-        cache_key = f"_tiled_norm_{in_chans}"
-        cached = getattr(self, cache_key, None)
-        if cached is not None:
-            return cached
-        if self._weights_normalize is None:
-            return None
-        from torchvision.transforms import Normalize as _N1
-        from torchvision.transforms.v2 import Normalize as _N2
-
-        layers: list[nn.Module] = []
-        for inner in self._weights_normalize:
-            if not isinstance(inner, (_N1, _N2)):
-                layers.append(inner)
-                continue
-            mean = inner.mean
-            std = inner.std
-            if isinstance(mean, torch.Tensor):
-                mean = mean.tolist()
-            if isinstance(std, torch.Tensor):
-                std = std.tolist()
-            mean = list(mean)
-            std = list(std)
-            source_channels = len(mean)
-            if source_channels == 0:
-                return None
-            if source_channels not in (1, in_chans):
-                mean = [mean[i % source_channels] for i in range(in_chans)]
-                std = [std[i % source_channels] for i in range(in_chans)]
-            layers.append(type(inner)(mean=mean, std=std))
-        if not layers:
-            return None
-        tiled = nn.Sequential(*layers)
-        # Normalize has no parameters, so this cached chain needs no .to() call.
-        object.__setattr__(self, cache_key, tiled)
-        return tiled
+    def _resize(self, images: torch.Tensor) -> torch.Tensor:
+        """Bilinearly resize to ``target_size`` when ``auto_resize`` is enabled."""
+        if self.auto_resize and self.target_size:
+            return resize_to_square(images, self.target_size)
+        return images
 
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Apply pretrained normalization for ``model_native``; otherwise use the parent strategy.
@@ -331,29 +312,15 @@ class _TorchGeoBackboneBench(BenchModel):
             return self._checkpoint_bands.prepare(
                 super().normalize_inputs(images), self._weights_normalize
             )
-        native = self.normalization is NormalizationStrategy.MODEL_NATIVE
-        weights_norm = self._weights_normalize if native else None
-        if self._weights_target_unit is not None and native:
+        if self.normalization is not NormalizationStrategy.MODEL_NATIVE:
+            return super().normalize_inputs(images)
+        if self._weights_target_unit is not None:
             images = convert_unit(
                 images, cast(InputUnit, self._dataset_input_unit), self._weights_target_unit
             )
-        if weights_norm is not None:
-            channel_counts: list[int] = []
-            for m in weights_norm.modules():
-                mean = getattr(m, "mean", None)
-                if mean is None:
-                    continue
-                if isinstance(mean, torch.Tensor):
-                    channel_counts.append(mean.shape[-1] if mean.ndim else mean.numel())
-                else:
-                    channel_counts.append(len(mean))
-            in_chans = images.shape[1]
-            if not channel_counts or all(count in (1, in_chans) for count in channel_counts):
-                return weights_norm(images)
-            tiled = self._tiled_normalize(in_chans)
-            if tiled is not None:
-                return tiled(images)
-        return super().normalize_inputs(images)
+        if self._weights_normalize is None:
+            return super().normalize_inputs(images)
+        return self._weights_normalize(images)
 
 
 class TorchGeoResNetBench(_TorchGeoBackboneBench):
@@ -413,7 +380,7 @@ class TorchGeoResNetBench(_TorchGeoBackboneBench):
         if (
             self._seco_weights
             and self.normalization is NormalizationStrategy.MODEL_NATIVE
-            and [canonical_band_name(band.name) for band in bands] != ["red", "green", "blue"]
+            and not is_ordered_rgb(bands)
         ):
             raise UnsupportedNormalizationError(
                 "SeCo model normalization requires exactly three ordered RGB bands; "
@@ -427,9 +394,7 @@ class TorchGeoResNetBench(_TorchGeoBackboneBench):
         return super().normalize_inputs(images)
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        if self.auto_resize and self.target_size:
-            images = _auto_resize(images, self.target_size)
-        return self.backbone(images)
+        return self.backbone(self._resize(images))
 
 
 class TorchGeoSwinBench(_TorchGeoBackboneBench):
@@ -474,9 +439,7 @@ class TorchGeoSwinBench(_TorchGeoBackboneBench):
         self.backbone.head = nn.Identity()
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        if self.auto_resize and self.target_size:
-            images = _auto_resize(images, self.target_size)
-        return self.backbone(images)
+        return self.backbone(self._resize(images))
 
 
 class TorchGeoViTBench(_TorchGeoBackboneBench):
@@ -527,9 +490,6 @@ class TorchGeoViTBench(_TorchGeoBackboneBench):
         grid = self.backbone.patch_embed.dynamic_feat_size(self._input_hw)
         patches = tokens[:, self.backbone.num_prefix_tokens :]
         return patches.transpose(1, 2).reshape(tokens.shape[0], tokens.shape[2], *grid)
-
-
-_SCALEMAE_PATCH_SIZE = 16
 
 
 class TorchGeoScaleMAEBench(_TorchGeoBackboneBench):
@@ -584,7 +544,7 @@ class TorchGeoScaleMAEBench(_TorchGeoBackboneBench):
             raise ValueError("Scale-MAE pool must be 'cls' or 'mean'.")
 
         image_size = image_size or target_size or 224
-        _validate_fixed_img_size(
+        validate_fixed_img_size(
             "Scale-MAE",
             image_size,
             _SCALEMAE_PATCH_SIZE,
@@ -607,17 +567,8 @@ class TorchGeoScaleMAEBench(_TorchGeoBackboneBench):
         self.pool = pool
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        if self.auto_resize and self.target_size:
-            images = _auto_resize(images, self.target_size)
-        tokens = self.backbone.forward_features(images)  # (B, N+1, D)
+        tokens = self.backbone.forward_features(self._resize(images))  # (B, N+1, D)
         return pool_tokens(tokens, mode=self.pool)
-
-
-#: DOFA's SAR placeholder: ``"2": [3.75, 3.75]`` for VH/VV.
-#: Source: github.com/zhu-xlab/DOFA, ``pretraining/datasets/waves.json``.
-#: This value marks a radar channel; it is not a physical optical wavelength.
-_DOFA_SAR_WAVELENGTH_UM = 3.75
-_SAR_SENSORS = frozenset({"s1", "sar"})
 
 
 def _resolve_dofa_wavelengths(
@@ -635,8 +586,6 @@ def _resolve_dofa_wavelengths(
 
     Pass an explicit ``wavelengths=`` list to override these choices.
     """
-    from ._band_mapping import S2_WAVELENGTHS_UM, canonical_band_name
-
     if wavelengths is not None:
         if len(wavelengths) != len(bands):
             raise ValueError(
@@ -646,11 +595,10 @@ def _resolve_dofa_wavelengths(
         return [float(w) for w in wavelengths]
 
     def _resolved(b: BandSpec) -> float | None:
-        if b.wavelength_um is not None:
-            return float(b.wavelength_um)
-        if b.sensor in _SAR_SENSORS:
+        if b.wavelength_um is None and b.sensor in SAR_SENSORS:
             return _DOFA_SAR_WAVELENGTH_UM
-        return S2_WAVELENGTHS_UM.get(canonical_band_name(b.name))
+        wavelength = band_wavelength_um(b)
+        return None if wavelength is None else float(wavelength)
 
     resolved = [_resolved(b) for b in bands]
     missing = [b.name for b, w in zip(bands, resolved, strict=True) if w is None]
@@ -721,7 +669,7 @@ class TorchGeoDOFABench(_TorchGeoBackboneBench):
         from timm.layers import resample_abs_pos_embed
 
         patch_size = int(self.backbone.patch_size)
-        _validate_fixed_img_size(
+        validate_fixed_img_size(
             "DOFA",
             img_size,
             patch_size,
@@ -738,10 +686,9 @@ class TorchGeoDOFABench(_TorchGeoBackboneBench):
         self.backbone.num_patches = new_grid * new_grid
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        if self.auto_resize and self.target_size:
-            images = _auto_resize(images, self.target_size)
+        images = self._resize(images)
         if self.img_size is not None:
-            _require_input_size("DOFA", images, self.img_size)
+            require_input_size("DOFA", images, self.img_size)
         return self.backbone.forward_features(images, wavelengths=self.wavelengths)
 
 
@@ -786,54 +733,7 @@ class TorchGeoEarthLocBench(_TorchGeoBackboneBench):
         _adapt_first_conv(self.backbone, "backbone.conv1", len(bands))
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        if self.auto_resize and self.target_size:
-            images = _auto_resize(images, self.target_size)
-        return self.backbone(images)
-
-
-_DEO_RGB_BANDS = ["red", "green", "blue"]
-_DEO_S2_BANDS = [
-    "red",
-    "green",
-    "blue",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "swir1",
-    "swir2",
-]
-# DEO-FM (github.com/wolfilip/DEO-FM, DEO/utils/augmentations.py) has two 10-channel
-# Normalize objects with the same 7 multispectral values: normalize_hr (aerial RGB in
-# reflectance, ~0.4; torchgeo's DEO_SWIN.transforms) for the RGB patch embedding, and
-# normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles.
-_DEO_RGB_MEAN = (0.4182007312774658, 0.4214799106121063, 0.3991275727748871)
-_DEO_RGB_STD = (0.28774282336235046, 0.27541765570640564, 0.2764017581939697)
-_DEO_S2_MEAN = (
-    1136.26026392,
-    1120.77120066,
-    1184.3824625,
-    1263.73947144,
-    1645.40315151,
-    1846.87040806,
-    1762.59530783,
-    1972.62420416,
-    1732.16362238,
-    1247.91870117,
-)
-_DEO_S2_STD = (
-    965.23119807,
-    712.12507725,
-    650.2842772,
-    948.9819932,
-    1108.06650639,
-    1258.36394548,
-    1233.1492281,
-    1364.38688993,
-    1310.36996126,
-    1087.6020813,
-)
+        return self.backbone(self._resize(images))
 
 
 class TorchGeoDEOBench(BenchModel):
@@ -982,7 +882,7 @@ class TorchGeoDEOBench(BenchModel):
         # gradients for LoRA; frozen probes and classification extraction already run
         # without gradients.
         if self.auto_resize:
-            images = _auto_resize(images, self.target_size)
+            images = resize_to_square(images, self.target_size)
         features = self.backbone(images)
         if features.ndim != 4 or features.shape[-1] != 1024:
             raise RuntimeError(
@@ -990,22 +890,6 @@ class TorchGeoDEOBench(BenchModel):
                 f"got shape {tuple(features.shape)}."
             )
         return features.mean(dim=(1, 2))
-
-
-_CROMA_S2_12 = [
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-]
 
 
 class TorchGeoCromaBench(_TorchGeoBackboneBench):
@@ -1054,7 +938,7 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
             raise ValueError(f"CROMA modality must be 'optical' or 'sar', got {modality!r}.")
         if modality == "sar":
             if _kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE and {
-                b.unit for b in bands if b.sensor in _SAR_SENSORS
+                b.unit for b in bands if b.sensor in SAR_SENSORS
             } != {"db"}:
                 raise UnsupportedNormalizationError(
                     "CROMA radar model normalization needs Sentinel-1 bands in dB; "
@@ -1086,11 +970,8 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
         return ((images - lo) / (hi - lo).clamp_min(1e-8)).clamp(0.0, 1.0)
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
+        images = self._resize(images)
         # CROMA.forward references sar_encodings even for optical-only inputs.
-        from ._band_mapping import map_to_model_bands
-
-        if self.auto_resize and self.target_size:
-            images = _auto_resize(images, self.target_size)
         if self.modality == "sar":
             x_sar, _ = map_to_model_bands(
                 images,
@@ -1107,12 +988,6 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
         return self.backbone.s2_GAP_FFN(encodings.mean(dim=1))
 
 
-# Negative SAR polarization codes ignore orbit direction, which BandSpec does not provide.
-# github.com/Panopticon-FM/panopticon/blob/main/dinov2/configs/data/satellites/sentinel1.yaml.
-_PANOPTICON_SAR_MU: dict[str, float] = {"vv": -1.0, "vh": -2.0, "hh": -3.0, "hv": -4.0}
-_PANOPTICON_PATCH_SIZE = 14
-
-
 def _resolve_panopticon_chn_ids(bands: list[BandSpec]) -> list[float]:
     """Return one Panopticon ``chn_id`` (nm wavelength, or negative SAR code) per band.
 
@@ -1120,18 +995,15 @@ def _resolve_panopticon_chn_ids(bands: list[BandSpec]) -> list[float]:
     channels and a negative integer polarization code for SAR channels (see
     :data:`_PANOPTICON_SAR_MU`), per its own forward-pass docstring. Optical
     bands with no declared ``wavelength_um`` fall back to the true Sentinel-2
-    centre wavelength for that canonical band name, mirroring DOFA's fallback
+    center wavelength for that canonical band name, mirroring DOFA's fallback
     (:func:`_resolve_dofa_wavelengths`).
     """
-    from ._band_mapping import S2_WAVELENGTHS_UM, canonical_band_name
 
     def _resolved(b: BandSpec) -> float | None:
-        if b.sensor in _SAR_SENSORS:
+        if b.sensor in SAR_SENSORS:
             return _PANOPTICON_SAR_MU.get(canonical_band_name(b.name))
-        if b.wavelength_um is not None:
-            return float(b.wavelength_um) * 1000.0
-        wl = S2_WAVELENGTHS_UM.get(canonical_band_name(b.name))
-        return wl * 1000.0 if wl is not None else None
+        wavelength = band_wavelength_um(b)
+        return None if wavelength is None else float(wavelength) * 1000.0
 
     resolved = [_resolved(b) for b in bands]
     missing = [b.name for b, w in zip(bands, resolved, strict=True) if w is None]
@@ -1182,7 +1054,7 @@ class TorchGeoPanopticonBench(_TorchGeoBackboneBench):
         **_kwargs: Any,
     ) -> None:
         if img_size is not None:
-            _validate_fixed_img_size(
+            validate_fixed_img_size(
                 "Panopticon",
                 img_size,
                 _PANOPTICON_PATCH_SIZE,
@@ -1208,9 +1080,8 @@ class TorchGeoPanopticonBench(_TorchGeoBackboneBench):
         self.register_buffer("_chn_ids", torch.tensor(chn_ids, dtype=torch.float32))
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        if self.auto_resize and self.target_size:
-            images = _auto_resize(images, self.target_size)
+        images = self._resize(images)
         if self.img_size is not None:
-            _require_input_size("Panopticon", images, self.img_size)
+            require_input_size("Panopticon", images, self.img_size)
         chn_ids = self._chn_ids.unsqueeze(0).expand(images.shape[0], -1)
         return self.backbone({"imgs": images, "chn_ids": chn_ids})

@@ -1,6 +1,5 @@
 """Logistic regression (single-label and multi-label) with PyTorch optimizers."""
 
-import logging
 from typing import Self
 
 import numpy as np
@@ -8,8 +7,6 @@ import torch
 from torch import Tensor
 
 from geo_eval_harness.devices import resolve_device
-
-logger = logging.getLogger(__name__)
 
 
 class LogisticRegression:
@@ -35,7 +32,6 @@ class LogisticRegression:
         patience: Consecutive epochs without improvement before stopping (``adam`` only).
         random_state: Optional random seed for initialization and shuffling.
         device: Target device (``None`` for CPU, ``"auto"``, or explicit torch device).
-        verbose: Whether to log training progress.
         multi_label: Whether to fit independent sigmoid BCE heads instead of softmax.
     """
 
@@ -51,7 +47,6 @@ class LogisticRegression:
         random_state: int | None = None,
         device: str | torch.device | None = None,
         *,
-        verbose: bool = False,
         multi_label: bool = False,
     ) -> None:
         if C <= 0:
@@ -68,7 +63,6 @@ class LogisticRegression:
         self.patience = int(patience)
         self.random_state = random_state
         self.device = resolve_device("cpu" if device is None else device)
-        self.verbose = verbose
         self.multi_label = multi_label
 
         self._fitted = False
@@ -78,13 +72,6 @@ class LogisticRegression:
 
         if self.random_state is not None:
             torch.manual_seed(self.random_state)
-
-    def _build_model(self, n_features: int, n_classes: int) -> None:
-        model = torch.nn.Linear(n_features, n_classes, bias=True)
-        torch.nn.init.zeros_(model.weight)
-        torch.nn.init.zeros_(model.bias)
-        model.to(self.device)
-        self._model = model
 
     def fit(self, X: Tensor, y: Tensor) -> Self:
         """Fit the logistic regression model on training data.
@@ -113,30 +100,25 @@ class LogisticRegression:
             y_tensor = y.to(self.device, dtype=torch.float32, non_blocking=True).contiguous()
             n_classes = y_tensor.shape[1]
             self.classes_ = np.arange(n_classes)
+            criterion: torch.nn.Module = torch.nn.BCEWithLogitsLoss(reduction="mean")
+            # BCE averages over samples and labels; match sklearn's weight-penalty scaling.
+            reg = 0.5 * (1.0 / self.C) / float(n_samples * n_classes)
         else:
             y_tensor = y.to(self.device, dtype=torch.long, non_blocking=True).contiguous()
             unique_classes, y_inv = torch.unique(y_tensor, sorted=True, return_inverse=True)
             self.classes_ = unique_classes.detach().cpu().numpy()
             y_tensor = y_inv
             n_classes = unique_classes.numel()
+            criterion = torch.nn.CrossEntropyLoss(reduction="mean")
+            reg = 0.5 * (1.0 / self.C) / float(n_samples)
 
         if n_samples != y_tensor.shape[0]:
             raise ValueError("X and y length mismatch.")
 
-        self._build_model(n_features, n_classes)
-        assert self._model is not None
-        model = self._model
-
-        if self.multi_label:
-            criterion = torch.nn.BCEWithLogitsLoss(reduction="mean")
-        else:
-            criterion = torch.nn.CrossEntropyLoss(reduction="mean")
-
-        # BCE averages over samples and labels; match sklearn's weight-penalty scaling.
-        if self.multi_label:
-            reg = 0.5 * (1.0 / self.C) / float(n_samples * n_classes)
-        else:
-            reg = 0.5 * (1.0 / self.C) / float(n_samples)
+        model = torch.nn.Linear(n_features, n_classes, bias=True)
+        torch.nn.init.zeros_(model.weight)
+        torch.nn.init.zeros_(model.bias)
+        self._model = model.to(self.device)
 
         if self.solver == "lbfgs":
             self.fit_lbfgs(model, X_tensor, y_tensor, criterion, reg)
@@ -284,21 +266,9 @@ class LogisticRegression:
         Returns:
             Probability matrix of shape ``(n_samples, n_classes)``.
         """
-        if not self._fitted or self._model is None or self.classes_ is None:
-            raise RuntimeError("Model has not been fit yet.")
-        if not torch.is_tensor(X):
-            raise TypeError("X must be a torch.Tensor")
-        if X.ndim != 2:
-            raise ValueError(f"X must be 2D (n_samples, n_features); got shape {tuple(X.shape)}")
-        X_tensor = X.to(self.device, dtype=torch.float32, non_blocking=True).contiguous()
-        self._model.eval()
-        with torch.inference_mode():
-            logits = self._model(X_tensor)
-            if self.multi_label:
-                probs = torch.sigmoid(logits).cpu().numpy()
-            else:
-                probs = torch.softmax(logits, dim=1).cpu().numpy()
-        return probs
+        logits = self._logits(X)
+        probs = torch.sigmoid(logits) if self.multi_label else torch.softmax(logits, dim=1)
+        return probs.cpu().numpy()
 
     def decision_function(self, X: Tensor) -> np.ndarray:
         """Compute unnormalized class scores.
@@ -309,6 +279,10 @@ class LogisticRegression:
         Returns:
             Logits array of shape ``(n_samples, n_classes)``.
         """
+        return self._logits(X).cpu().numpy()
+
+    def _logits(self, X: Tensor) -> Tensor:
+        """Return class scores on the model device for a ``(n_samples, n_features)`` matrix."""
         if not self._fitted or self._model is None:
             raise RuntimeError("Model has not been fit yet.")
         if not torch.is_tensor(X):
@@ -318,8 +292,7 @@ class LogisticRegression:
         X_tensor = X.to(self.device, dtype=torch.float32, non_blocking=True).contiguous()
         self._model.eval()
         with torch.inference_mode():
-            logits = self._model(X_tensor).cpu().numpy()
-        return logits
+            return self._model(X_tensor)
 
     def __repr__(self) -> str:  # pragma: no cover
         return (
