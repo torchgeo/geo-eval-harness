@@ -1,7 +1,7 @@
 Time-series segmentation
 ========================
 
-A run with a ``temporal`` section evaluates a frozen encoder on time-series segmentation datasets. Each acquisition series is reduced to an input configuration, encoded once, and stored on disk. A temporal aggregator and an embedding decoder are then trained on the stored embeddings, so runs that differ only in the head reuse the same embeddings without loading the model.
+A run with a ``temporal`` section evaluates a frozen encoder on time-series segmentation datasets and on dense regression datasets such as BioMassters (see :ref:`temporal-regression`). Each acquisition series is reduced to an input configuration, encoded once, and stored on disk. A temporal aggregator and an embedding decoder are then trained on the stored embeddings, so runs that differ only in the head reuse the same embeddings without loading the model.
 
 .. code-block:: console
 
@@ -58,7 +58,16 @@ Results and resume
 
 Rows go to ``<output root>/temporal/<model name>.csv`` with method ``seg-temporal``. Besides the segmentation setup columns, each row records ``input_config``, ``temporal_steps``, ``cloud_mask``, ``encoder_mode``, ``aggregator``, ``positional_encoding``, ``decoder_widths``, and ``label_ratio``; ``decoder`` holds the temporal decoder. Each row has an ``.npz`` sidecar in ``<output root>/temporal/<model name>/`` with the pooled test confusion matrix and every test sample's mIoU, whose mean is the per-sample mIoU. With ``output.epoch_metrics`` set, the training loss and validation mIoU of every epoch are appended there.
 
-The row's ``config_hash`` covers the segmentation hash and every ``temporal`` setting except ``embedding_dir``. ``--resume`` skips a dataset whose row with the same hash is stored, and recomputes it when any axis or the seed changes.
+The row's ``config_hash`` covers the segmentation hash and every ``temporal`` setting except ``embedding_dir``. ``--resume`` skips a dataset whose row (``mIoU``, or ``RMSE`` for regression) with the same hash is stored, and recomputes it when any axis or the seed changes.
+
+.. _temporal-regression:
+
+Dense regression
+----------------
+
+Regression datasets predict one value per pixel. The ``biomassters`` wrapper (``geo_eval_harness.datasets.biomassters``) reads above-ground biomass (Mg/ha) of the official BioMassters release from ``data/biomassters``: per chip, twelve monthly Sentinel-2 and Sentinel-1 rasters from September to August and a 256 x 256 biomass target. A month without data for every selected satellite is an invalid frame; frames carry the middle day of their month and no year. The Sentinel-2 cloud probability band is never an input channel; with ``cloud_mask``, pixels whose cloud probability exceeds 40 % or that have no data are masked. Validation is a fixed 10 % of the official training chips, drawn with a seed-0 permutation and recorded in ``data/biomassters/val_indices_seed0.txt`` on first use; the official test chips are the test split. The wrapper is outside the dataset registry, so runs cannot select it by name and ``geo-eval-harness download`` cannot fetch the release; its band statistics are placeholders until they are computed on the training split.
+
+The head uses a one-channel decoder whose output is standardized with the mean and standard deviation of the training targets. It trains with the mean squared error over valid target pixels (no-data pixels are NaN and excluded) and is restored to the epoch with the lowest validation RMSE. The test split yields two rows: ``RMSE``, the RMSE of each chip over its valid pixels averaged over chips (the headline, every chip weighing the same), and ``RMSE_pooled`` over all valid test pixels. Their ``selection_metric`` is ``val_rmse`` and ``best_val_miou`` is empty. Both rows have the same sidecar with every test chip's RMSE, its valid pixel count, and the validation RMSE of every epoch, which ``output.epoch_metrics`` does not record.
 
 From-scratch baseline
 ---------------------
