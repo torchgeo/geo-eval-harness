@@ -139,6 +139,10 @@ python -m geo_eval_harness run --model handcrafted_level2 \
 
 All four presets default to all bands and identity normalization. Custom YAML can set `model: {name: handcrafted, kwargs: {level: 3}}`; preprocessing belongs under `input`, not constructor kwargs.
 
+## Embedding products
+
+`geo-eval-harness embeddings` reads precomputed embedding products (AlphaEarth Foundations, TESSERA and OlmoEarth v1.3) onto the pixel grid of each sample, so embedding cells line up with the sample's pixels and labels. `embeddings download` does this for every sample of a supported GeoBench V2 dataset, and `embeddings retrieve` for any footprints, given as a table of bounds or a folder of georeferenced GeoTIFFs. See the [embedding products guide](https://torchgeo.org/geo-eval-harness/user/embedding-products.html).
+
 <!-- skip-on-docs-landing-start -->
 
 ## Learn more
