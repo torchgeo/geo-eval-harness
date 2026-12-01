@@ -64,8 +64,8 @@ from geo_eval_harness.results import (
     write_temporal_result,
 )
 from geo_eval_harness.resume import (
+    TEMPORAL_HEADLINE_METRICS,
     completed_temporal_keys,
-    load_completed,
     temporal_config_hash,
     temporal_row_key,
 )
@@ -101,11 +101,13 @@ from geo_eval_harness.temporal.series import TemporalBatch, TemporalSeries
 
 logger = logging.getLogger(__name__)
 
-#: ``method`` of temporal result rows; the setup and temporal columns describe the protocol.
+#: ``method`` of temporal segmentation rows; the setup and temporal columns describe the protocol.
 METHOD = "seg-temporal"
+#: ``method`` of temporal regression rows.
+REGRESSION_METHOD = "reg-temporal"
 #: ``metric_name`` of the headline and the pooled rows of regression datasets.
-REGRESSION_METRIC = "RMSE"
-POOLED_REGRESSION_METRIC = "RMSE_pooled"
+REGRESSION_METRIC = TEMPORAL_HEADLINE_METRICS["regression"]
+POOLED_REGRESSION_METRIC = f"{REGRESSION_METRIC}_pooled"
 #: ``selection_metric`` cell of regression rows: the epoch with the lowest validation RMSE.
 REGRESSION_SELECTION_METRIC = "val_rmse"
 #: ``temporal.aggregator`` value that trains the decoder on fused (already aggregated) embeddings.
@@ -834,13 +836,6 @@ def _write_regression(
     )
 
 
-def completed_regression_keys(csv_path: Path) -> set[tuple[str, ...]]:
-    """Return the resume keys of the stored headline regression rows of ``csv_path``."""
-    if not csv_path.exists():
-        return set()
-    return load_completed(str(csv_path))[1].get(REGRESSION_METRIC, set())
-
-
 def run_temporal(cfg: RunConfig, dataset_names: Sequence[str], csv_path: Path) -> None:
     """Evaluate every dataset of a run with a ``temporal`` section.
 
@@ -849,8 +844,6 @@ def run_temporal(cfg: RunConfig, dataset_names: Sequence[str], csv_path: Path) -
         dataset_names: Datasets to evaluate, in order.
         csv_path: Temporal results CSV, normally ``<output root>/temporal/<model name>.csv``.
     """
-    completed: set[tuple[str, ...]] = set()
-    if cfg.output.resume:
-        completed = completed_temporal_keys(csv_path) | completed_regression_keys(csv_path)
+    completed = completed_temporal_keys(csv_path) if cfg.output.resume else set()
     for ds_name in dataset_names:
         run_temporal_dataset(cfg, ds_name, csv_path, completed)
