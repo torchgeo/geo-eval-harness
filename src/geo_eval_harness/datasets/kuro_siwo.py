@@ -1,6 +1,6 @@
 """Kuro Siwo (GeoBench V2) benchmark dataset."""
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 
@@ -48,7 +48,7 @@ class KuroSiwo(_V2Dataset):
             )
         return super().build_band_order(bands)
 
-    def canonicalize_sample(self, sample: dict) -> dict:
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Join post-event SAR and optional DEM into a ``(C, H, W)`` image.
 
         Place ``image_post`` channels before ``image_dem`` and remove the original keys.

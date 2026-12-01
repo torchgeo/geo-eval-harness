@@ -13,7 +13,7 @@ import os
 from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import geopandas as gpd
 import numpy as np
@@ -167,11 +167,14 @@ def build_scene_mask(image_path: Path, label_path: Path, windows: pd.DataFrame) 
     return out
 
 
-class _OpenCitiesSplit(Dataset):
+class _OpenCitiesSplit(Dataset[dict[str, torch.Tensor]]):
     """Native-resolution chips read by window from the scene and mask GeoTIFFs."""
 
     def __init__(
-        self, root: Path, index: pd.DataFrame, transform: Callable[[dict], dict] | None
+        self,
+        root: Path,
+        index: pd.DataFrame,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None,
     ) -> None:
         self.root = root
         self.scenes = index.city.str.cat(index.scene, sep="/").to_numpy()
@@ -256,8 +259,8 @@ class OpenCities(BenchDataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable[[dict], dict] | None = None,
-    ) -> Dataset:
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> Dataset[dict[str, torch.Tensor]]:
         """Return the split with ``image`` (float32 CHW, 0-255) and ``mask`` (int64 HW)."""
         self.check_split(split)
         if partition not in PARTITIONS:

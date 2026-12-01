@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.nn as nn
@@ -719,7 +719,7 @@ class SegmentationSolver:
             yield logits, masks
 
     def _image_batches(
-        self, loader: Iterable
+        self, loader: Iterable[Any]
     ) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]]:
         """Yield device images, ``(B, H, W)`` long masks, and optional dates from a loader."""
         for batch in loader:

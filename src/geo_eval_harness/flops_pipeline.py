@@ -98,7 +98,7 @@ _COLUMNS = (
 )
 
 
-def _load_completed(path: str) -> frozenset[tuple]:
+def _load_completed(path: str) -> frozenset[tuple[object, ...]]:
     """Return complete measurement identities, including resolution and settings."""
     if not os.path.exists(path):
         return frozenset()
@@ -237,14 +237,14 @@ def _n_tokens(model: nn.Module, image_size: int) -> int | None:
 
 
 def _flops_row(
-    base_meta: dict,
+    base_meta: dict[str, Any],
     model: nn.Module,
     image_size: int,
     *,
     task: str,
     head_type: str = "",
     **values: object,
-) -> dict:
+) -> dict[str, Any]:
     """Build a compute_cost.csv row, leaving unmeasured columns as None."""
     row: dict[str, Any] = dict.fromkeys(_COLUMNS)
     row.update(
@@ -262,7 +262,7 @@ def _flops_row(
 
 def classification_row(
     cfg: FlopsConfig, model: nn.Module, base_meta: dict[str, Any], device: torch.device
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Measure classification cost, skipping incompatible input bands."""
     model_name = base_meta["name"]
     band_config = base_meta["band_config"]
@@ -329,10 +329,10 @@ def classification_row(
 def segmentation_rows(
     config: FlopsConfig,
     model: nn.Module,
-    base_meta: dict,
+    base_meta: dict[str, Any],
     device: torch.device,
-    completed: frozenset[tuple],
-) -> Iterator[dict]:
+    completed: frozenset[tuple[object, ...]],
+) -> Iterator[dict[str, Any]]:
     """Yield each completed segmentation measurement before starting the next head."""
     options = config.segmentation
     model_name = base_meta["name"]

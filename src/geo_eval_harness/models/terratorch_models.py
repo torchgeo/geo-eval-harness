@@ -188,7 +188,9 @@ def _build_backbone(name: str, **kwargs: Any) -> nn.Module:
     return cast(nn.Module, BACKBONE_REGISTRY.build(name, **kwargs))
 
 
-def _reduce_to_vec(out: torch.Tensor | list | tuple, pool: str) -> torch.Tensor:
+def _reduce_to_vec(
+    out: torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...], pool: str
+) -> torch.Tensor:
     if isinstance(out, list | tuple):
         out = out[-1]
     if out.ndim == 4:
@@ -239,7 +241,9 @@ class _TerraTorchBench(BenchModel):
         for p in self._trainable_before_freeze:
             p.requires_grad_(True)
 
-    def _encode(self, x: torch.Tensor) -> torch.Tensor | list | tuple:
+    def _encode(
+        self, x: torch.Tensor
+    ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]:
         return self.backbone(x)
 
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
@@ -554,5 +558,7 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
 
         return _f
 
-    def _encode(self, x: torch.Tensor) -> torch.Tensor | list | tuple:
+    def _encode(
+        self, x: torch.Tensor
+    ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]:
         return self.backbone({self.modality: x})

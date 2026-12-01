@@ -59,7 +59,7 @@ class UCMerced(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Return a torchgeo split with requested bands selected before transforms."""
         del partition
         split = self.check_split(split)

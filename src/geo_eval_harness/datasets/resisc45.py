@@ -1,7 +1,7 @@
 """NWPU-RESISC45 aerial scene classification via torchgeo."""
 
 from collections.abc import Callable
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from torch.utils.data import Dataset
 from torchgeo.datasets import RESISC45 as TGRESISC45
@@ -94,8 +94,8 @@ class RESISC45(BenchDataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
-    ) -> Dataset:
+        transform: Callable[..., Any] | None = None,
+    ) -> Dataset[Any]:
         """Return the wrapped torchgeo dataset for the split.
 
         Select bands before transforms so unused RGB channels are not resized.

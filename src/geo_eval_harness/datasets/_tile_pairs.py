@@ -10,7 +10,7 @@ from torch.utils.data import Dataset
 from torchgeo.datasets.utils import Sample
 
 
-class UInt8TilePairs(Dataset):
+class UInt8TilePairs(Dataset[Sample]):
     """Serve ``(1, H, W)`` float32 images with the int64 masks a wrapper decodes.
 
     Args:

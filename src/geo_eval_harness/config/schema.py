@@ -5,6 +5,7 @@
 
 import pathlib
 import re
+from collections.abc import Hashable
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -37,7 +38,7 @@ class _UniqueKeyLoader(yaml.SafeLoader):
         self,
         node: yaml.MappingNode,
         deep: bool = False,  # noqa: FBT001, FBT002 - PyYAML passes this positionally
-    ) -> dict:
+    ) -> dict[Hashable, Any]:
         """Construct a mapping and reject duplicate or unhashable keys."""
         mapping = {}
         for key_node, value_node in node.value:

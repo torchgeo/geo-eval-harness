@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 from torch.utils.data import Dataset
@@ -11,7 +11,7 @@ from .base import BandSpec
 from .geobench_v2 import GeoBenchv2, _V2Dataset
 
 
-class _DatedSnapshotDataset(Dataset):
+class _DatedSnapshotDataset(Dataset[dict[str, Any]]):
     """Attach the date of the S2 frame actually selected by the upstream loader."""
 
     def __init__(self, dataset: GeoBenchv2) -> None:
@@ -20,7 +20,7 @@ class _DatedSnapshotDataset(Dataset):
     def __len__(self) -> int:
         return len(self.dataset)
 
-    def __getitem__(self, index: int) -> dict:
+    def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self.dataset[index]
         sample["doy"] = self._doy(index)
         return sample
@@ -59,9 +59,9 @@ class PASTIS(_V2Dataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
+        transform: Callable[..., Any] | None = None,
         time_steps: int | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Any]:
         """Return snapshots with aligned S2 dates, leaving temporal protocols unchanged."""
         dataset = super().get_dataset(
             split, partition=partition, bands=bands, transform=transform, time_steps=time_steps

@@ -89,7 +89,7 @@ def _resolve_num_prefix_tokens(backbone: nn.Module) -> int | None:
     return None
 
 
-class CachedFeaturesDataset(Dataset):
+class CachedFeaturesDataset(Dataset[tuple[list[torch.Tensor], torch.Tensor]]):
     """Backbone features and masks cached in RAM.
 
     ``layer_tensors[li]`` holds contiguous ``(N, C, H, W)`` features, float16 by default.

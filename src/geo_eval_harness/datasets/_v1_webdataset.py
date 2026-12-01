@@ -16,7 +16,7 @@ import logging
 import tarfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from torch.utils.data import Dataset
@@ -83,7 +83,7 @@ def read_member(ref: tuple[Path, int, int]) -> bytes:
         return f.read(size)
 
 
-class GeoBenchv1Sharded(Dataset):
+class GeoBenchv1Sharded(Dataset[dict[str, Any]]):
     """GeoBench V1 dataset reading from WebDataset tar shards."""
 
     def __init__(  # noqa: PLR0913 - public dataset constructor.
@@ -93,7 +93,7 @@ class GeoBenchv1Sharded(Dataset):
         split: Literal["train", "valid", "test"],
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable[[dict], dict] | None = None,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         super().__init__()
         self.dataset_dir = Path(root) / dataset_name
@@ -114,7 +114,7 @@ class GeoBenchv1Sharded(Dataset):
         else:
             self.band_names = list(bands)
 
-    def _load_meta(self, sample_id: str) -> dict:
+    def _load_meta(self, sample_id: str) -> dict[str, Any]:
         parts = self._index[sample_id]
         if "meta.json" not in parts:
             raise ValueError(
@@ -131,7 +131,7 @@ class GeoBenchv1Sharded(Dataset):
         """Return every sample's metadata label in index order without reading its bands."""
         return np.array([self._load_meta(sid)["label"] for sid in self.sample_ids], dtype=np.int64)
 
-    def __getitem__(self, index: int) -> dict:
+    def __getitem__(self, index: int) -> dict[str, Any]:
         sid = self.sample_ids[index]
         parts = self._index[sid]
         meta = self._load_meta(sid)

@@ -70,14 +70,18 @@ def v2_checksums(dataset: str) -> dict[str, str]:
 class _ChainedTransform:
     """Canonicalize an upstream V2 sample, then apply the framework transform."""
 
-    def __init__(self, canonicalize: Callable[[dict], dict], transform: Callable | None) -> None:
+    def __init__(
+        self,
+        canonicalize: Callable[[dict[str, Any]], dict[str, Any]],
+        transform: Callable[..., Any] | None,
+    ) -> None:
         self.canonicalize = canonicalize
         self.transform = transform
         #: ``resized_from`` of the latest sample. Upstream loaders that stack sensors rebuild
         #: the sample after the transform and drop extra keys, so the dataset re-attaches it.
         self.last_resized_from: tuple[int, int] | None = None
 
-    def __call__(self, sample: dict) -> dict:
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
         sample = self.canonicalize(sample)
         if self.transform is None:
             return sample
@@ -99,7 +103,7 @@ class _ChainedTransform:
         return sample
 
 
-class GeoBenchv2(Dataset):
+class GeoBenchv2(Dataset[dict[str, Any]]):
     """Load a GeoBench V2 dataset through its upstream class.
 
     Args:
@@ -121,7 +125,7 @@ class GeoBenchv2(Dataset):
         split: str,
         *,
         band_order: object,
-        transforms: Callable | None = None,
+        transforms: Callable[..., Any] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -129,7 +133,7 @@ class GeoBenchv2(Dataset):
         import geobench_v2.datasets as _gb_v2
 
         source = _V2_SOURCES[dataset_name]
-        cls: type[Dataset] = getattr(_gb_v2, source.upstream_class)
+        cls: type[Dataset[Any]] = getattr(_gb_v2, source.upstream_class)
         upstream_split = source.val_split if split == "val" else split
 
         forward: dict[str, object] = {
@@ -140,13 +144,13 @@ class GeoBenchv2(Dataset):
         }
         forward.update(kwargs)
 
-        self._inner: Dataset = cls(**forward)
+        self._inner: Dataset[Any] = cls(**forward)
         self._chained = transforms if isinstance(transforms, _ChainedTransform) else None
 
     def __len__(self) -> int:
         return len(cast(Sized, self._inner))
 
-    def __getitem__(self, index: int) -> dict:
+    def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self._inner[index]
         if (
             self._chained is not None
@@ -164,7 +168,7 @@ class GeoBenchv2(Dataset):
         return np.array([index[name] for name in inner.data_df["labels"]], dtype=np.int64)
 
 
-class _TimeFirstDataset(Dataset):
+class _TimeFirstDataset(Dataset[dict[str, Any]]):
     """Return upstream ``(C, T, H, W)`` time series as ``(T, C, H, W)``."""
 
     def __init__(self, dataset: GeoBenchv2) -> None:
@@ -173,7 +177,7 @@ class _TimeFirstDataset(Dataset):
     def __len__(self) -> int:
         return len(self.dataset)
 
-    def __getitem__(self, index: int) -> dict:
+    def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self.dataset[index]
         sample["image"] = sample["image"].movedim(0, 1)
         return sample
@@ -216,7 +220,7 @@ class _V2Dataset(BenchDataset):
             return grouped
         return [spec.source_name for spec in specs]
 
-    def canonicalize_sample(self, sample: dict) -> dict:
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Adapt an upstream sample to ``image`` and ``label``/``mask`` keys.
 
         The default is a no-op; override for image pairs or temporal stacks.
@@ -229,9 +233,9 @@ class _V2Dataset(BenchDataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
+        transform: Callable[..., Any] | None = None,
         time_steps: int | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Any]:
         """Return raw sensor values for a split.
 
         Use ``nn.Identity`` upstream; ``BenchModel`` owns per-channel normalization.
@@ -264,7 +268,7 @@ class _V2Dataset(BenchDataset):
         )
         return dataset if time_steps in (None, 1) else _TimeFirstDataset(dataset)
 
-    def split_labels(self, dataset: Dataset) -> np.ndarray | None:
+    def split_labels(self, dataset: Dataset[Any]) -> np.ndarray | None:
         """Return each sample's class index for single-label classification, else ``None``."""
         if self.task != "classification" or self.multilabel:
             return None
@@ -281,7 +285,7 @@ class _OffsetMaskV2Dataset(_V2Dataset):
     See the SpaceNet2/7 loaders in https://github.com/The-AI-Alliance/GEO-Bench-2.
     """
 
-    def canonicalize_sample(self, sample: dict) -> dict:
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Reverse GeoBench's ``+1`` offset: mask ``1 -> 0``, ``2 -> 1``.
 
         Clamp reserved class 0 to no-building, avoiding negative labels before resizing.

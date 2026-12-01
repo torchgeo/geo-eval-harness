@@ -6,7 +6,7 @@ import logging
 import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar, Self
+from typing import Any, ClassVar, Self
 
 import numpy as np
 import torch
@@ -124,7 +124,7 @@ def _split_positions(root: Path) -> dict[int, tuple[str, int]]:
     return positions
 
 
-class PLANTEUR(BenchDataset, Dataset):
+class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
     """Crop-type semantic segmentation (8 classes) in France's overseas territories.
 
     Guadeloupe, Martinique, Guyane, Réunion, Mayotte and Saint-Martin: 2,750 patches of
@@ -184,7 +184,7 @@ class PLANTEUR(BenchDataset, Dataset):
         *,
         band_indices: list[int] | None = None,
         months: list[int] | None = None,
-        transform: Callable[[dict], dict] | None = None,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         """Index *rows* (default split, row) of the converted arrays under *root*."""
         self.root = root
@@ -205,7 +205,7 @@ class PLANTEUR(BenchDataset, Dataset):
         self._permutation = [read_order.index(i) for i in band_indices]
         self._arrays: dict[str, np.ndarray] = {}
 
-    def __getstate__(self) -> dict:
+    def __getstate__(self) -> dict[str, Any]:
         """Drop open memory maps so workers reopen them instead of copying the split."""
         return {**self.__dict__, "_arrays": {}}
 
@@ -248,7 +248,7 @@ class PLANTEUR(BenchDataset, Dataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable[[dict], dict] | None = None,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         time_steps: int | None = None,
     ) -> Self:
         """Return a new instance holding *split*, with *time_steps* evenly spaced months."""

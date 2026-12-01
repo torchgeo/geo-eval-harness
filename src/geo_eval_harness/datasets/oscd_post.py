@@ -44,7 +44,7 @@ def _tile_starts(length: int, size: int) -> list[tuple[int, int]]:
     return [(start, max(min(start, length - size), 0)) for start in range(0, length, size)]
 
 
-class OSCDTileDataset(Dataset):
+class OSCDTileDataset(Dataset[Sample]):
     """Read one post-image tile and its change mask per index.
 
     Args:
@@ -192,7 +192,7 @@ class OSCDPost(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Load raw L1C DN tiles as float32 and change masks as int64 (255 = ignore)."""
         if partition != "default":
             raise ValueError("OSCD supports only the default partition")

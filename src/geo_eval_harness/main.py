@@ -5,7 +5,7 @@ import os
 from collections.abc import Callable, Iterator, Mapping, Sequence, Sized
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NotRequired, TypedDict
 
 import numpy as np
 import torch
@@ -139,7 +139,7 @@ class SegmentationOutcome(NamedTuple):
 
 def embed_split(
     model: BenchModel,
-    dataloader: DataLoader,
+    dataloader: DataLoader[Any],
     device: torch.device,
     *,
     verbose: bool,
@@ -500,7 +500,7 @@ def evaluate_intrinsic_dim(
     cfg: RunConfig,
     common_meta: ResultMetadata,
     only_metrics: frozenset[str] | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Return intrinsic-dimension and centered feature-spectrum results for selected splits.
 
     Each estimator produces an ``id_<estimator>_<split>`` row.
@@ -510,7 +510,7 @@ def evaluate_intrinsic_dim(
     ``only_metrics`` selects unfinished metrics on resume. ``None`` computes everything.
     """
     id_cfg = cfg.intrinsic_dim
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for split_name in id_cfg.splits:
         if split_name not in splits:
             logger.warning("[intrinsic-dim] unknown split '%s', skipping", split_name)
@@ -535,10 +535,10 @@ def evaluate_intrinsic_dim(
 
 def evaluate_profile(
     model: BenchModel,
-    sample_loader: DataLoader,
+    sample_loader: DataLoader[Any],
     cfg: RunConfig,
     common_meta: ResultMetadata,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Measure backbone throughput, memory, and parameter count as CSV rows.
 
     One row per metric, with ``method="profile"``.
@@ -687,7 +687,7 @@ def run_segmentation(
     model: BenchModel,
     loaders: "LoaderSplits[BatchLoader]",
     common_meta: ResultMetadata,
-) -> Iterator[list[dict]]:
+) -> Iterator[list[dict[str, Any]]]:
     """Yield the completed segmentation probe measurement."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
     train_dataset = train_loader.dataset
@@ -899,7 +899,7 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
     common_meta: ResultMetadata,
     *,
     strict: bool = False,
-) -> Iterator[dict]:
+) -> Iterator[dict[str, Any]]:
     """Yield one row per planned few-shot episode from unstandardized features."""
     if not episodes:
         return
@@ -957,12 +957,12 @@ def run_few_shot_on_episode_samples(  # noqa: PLR0913 - keep the CLI failure pol
     cfg: RunConfig,
     plan: DatasetRunPlan,
     model: BenchModel,
-    loaders: LoaderSplits,
+    loaders: LoaderSplits[DataLoader[Any]],
     train_labels: np.ndarray,
     common_meta: ResultMetadata,
     *,
     strict: bool = False,
-) -> Iterator[tuple[OutputKind, list[dict]]]:
+) -> Iterator[tuple[OutputKind, list[dict[str, Any]]]]:
     """Score pending few-shot episodes, embedding only their training samples and the test split.
 
     ``train_labels`` lists every training label, so the episodes match those of a full run.
@@ -1006,11 +1006,11 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     cfg: RunConfig,
     plan: DatasetRunPlan,
     model: BenchModel,
-    loaders: LoaderSplits[DataLoader],
+    loaders: LoaderSplits[DataLoader[Any]],
     common_meta: ResultMetadata,
     *,
     strict: bool = False,
-) -> Iterator[tuple[OutputKind, list[dict]]]:
+) -> Iterator[tuple[OutputKind, list[dict[str, Any]]]]:
     """Yield each completed measurement's output kind and rows for immediate persistence."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
     device = torch.device(cfg.runtime.device)
@@ -1114,7 +1114,7 @@ def instantiate_dataset_model(
     cfg: RunConfig,
     model_cfg: ModelPreset,
     bench: BenchDataset,
-    train_dataset: Dataset,
+    train_dataset: Dataset[Any],
     device: torch.device,
 ) -> BenchModel:
     """Construct the model with bands matching the loaded tensor channels."""
@@ -1127,7 +1127,7 @@ def instantiate_dataset_model(
             f"for dataset {bench.name}; sample-level canonicalization may have changed shape."
         )
 
-    instantiate_kwargs: dict = {
+    instantiate_kwargs: dict[str, Any] = {
         "bands": bands_list,
         "normalization": NORMALIZATIONS[cfg.input.normalization],
     }
@@ -1176,7 +1176,7 @@ def dataset_metadata(
 
 
 def _cache_segmentation_loaders(
-    cfg: RunConfig, ds_name: str, loaders: LoaderSplits[DataLoader]
+    cfg: RunConfig, ds_name: str, loaders: LoaderSplits[DataLoader[Any]]
 ) -> "LoaderSplits[BatchLoader]":
     """Serve segmentation splits from ``runtime.sample_cache``; ``none`` keeps the loaders."""
     mode = cfg.runtime.sample_cache
@@ -1186,7 +1186,7 @@ def _cache_segmentation_loaders(
 
     num_classes = get_bench_dataset_class(ds_name).num_classes
 
-    def cached(loader: DataLoader, split: str) -> "BatchLoader":
+    def cached(loader: DataLoader[Any], split: str) -> "BatchLoader":
         identity: dict[str, object] = {
             "dataset": ds_name,
             "num_classes": num_classes,
@@ -1217,7 +1217,7 @@ def run_dataset(
     completed: ResumeState,
     *,
     strict: bool = False,
-) -> Iterator[tuple[OutputKind, list[dict]]]:
+) -> Iterator[tuple[OutputKind, list[dict[str, Any]]]]:
     """Load and evaluate one dataset unless resume marks it complete."""
     ds_cls = get_bench_dataset_class(ds_name)
 

@@ -135,18 +135,18 @@ class GeoRecord:
     bins: list[list[int]] = field(default_factory=list)
     points: list[list[Any]] = field(default_factory=list)
 
-    def to_json(self) -> dict:
+    def to_json(self) -> dict[str, Any]:
         """Return the JSON-serializable form written to the store."""
         return asdict(self)
 
     @classmethod
-    def from_json(cls, data: dict) -> "GeoRecord":
+    def from_json(cls, data: dict[str, Any]) -> "GeoRecord":
         """Rebuild a record from its stored form, ignoring unknown keys."""
         known = set(cls.__dataclass_fields__)
         return cls(**{k: v for k, v in data.items() if k in known})
 
 
-def _extract_v2(paths: list[str]) -> dict | None:
+def _extract_v2(paths: list[str]) -> dict[str, Any] | None:
     """Read lon/lat (and any place labels) from a dataset's tortilla files."""
     import tacoreader
 
@@ -175,7 +175,7 @@ def _extract_v2(paths: list[str]) -> dict | None:
     return {"lon": lon[ok], "lat": lat[ok], "place": place[ok], "version": "v2"}
 
 
-def _extract_hotosm(paths: list[Path]) -> dict:
+def _extract_hotosm(paths: list[Path]) -> dict[str, Any]:
     """Read tile centers and countries from the converted ``hotosm_buildings`` splits."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -191,7 +191,7 @@ def _extract_hotosm(paths: list[Path]) -> dict:
     }
 
 
-def _extract_planteur(path: Path) -> dict:
+def _extract_planteur(path: Path) -> dict[str, Any]:
     """Read patch centers and islands from the converted ``planteur`` metadata."""
     import pandas as pd
 
@@ -204,7 +204,7 @@ def _extract_planteur(path: Path) -> dict:
     }
 
 
-def _extract_open_cities() -> dict:
+def _extract_open_cities() -> dict[str, Any]:
     """Read chip-center lon/lat and city names from the packaged Open Cities index."""
     from .datasets.open_cities import CITY_NAME, load_index
 
@@ -217,7 +217,7 @@ def _extract_open_cities() -> dict:
     }
 
 
-def _extract_oscd(root: Path) -> dict:
+def _extract_oscd(root: Path) -> dict[str, Any]:
     """Place OSCD tile centers in each city's GeoJSON bounding box; the rasters have no CRS."""
     from .datasets.oscd_post import OSCDPost, read_window
 
@@ -242,7 +242,7 @@ def _extract_oscd(root: Path) -> dict:
     }
 
 
-def _metadata_origin(meta: dict) -> tuple[float | None, float | None, str]:
+def _metadata_origin(meta: dict[str, Any]) -> tuple[float | None, float | None, str]:
     """Return the first usable affine origin and CRS from JSON metadata."""
     for entry in meta.values():
         if not isinstance(entry, dict):
@@ -316,7 +316,7 @@ def _v1_shard_origins(path: str) -> list[tuple[float | None, float | None, str]]
     return list(results.values())
 
 
-def _extract_v1(name: str, files: list[str], workers: int) -> dict | None:
+def _extract_v1(name: str, files: list[str], workers: int) -> dict[str, Any] | None:
     """Extract and reproject raster origins for every sample of a V1 dataset."""
     with ProcessPoolExecutor(max_workers=workers) as pool:
         if files and files[0].endswith(".tar"):
@@ -372,7 +372,7 @@ def reproject_origins(origins: list[tuple[float, float, str]]) -> tuple[np.ndarr
     return np.concatenate(lons), np.concatenate(lats)
 
 
-def extract_geotiffs(paths: list[Path]) -> dict | None:
+def extract_geotiffs(paths: list[Path]) -> dict[str, Any] | None:
     """Read image origins from GeoTIFF headers, omitting images without georeferencing."""
     import rasterio
 
@@ -394,7 +394,7 @@ def extract_geotiffs(paths: list[Path]) -> dict | None:
     }
 
 
-def _extract_infrabench(directory: Path) -> dict:
+def _extract_infrabench(directory: Path) -> dict[str, Any]:
     """Read tile-center coordinates from the Infra-Bench cell manifests."""
     from .datasets.infrabench_cls import CELL_GLOB
 
@@ -414,7 +414,7 @@ def _extract_infrabench(directory: Path) -> dict:
     }
 
 
-def _extract_landsatbench(directory: Path) -> dict | None:
+def _extract_landsatbench(directory: Path) -> dict[str, Any] | None:
     """Read WGS84 centroids from a Landsat-Bench ``index.parquet`` table."""
     import pandas as pd
 
@@ -442,7 +442,7 @@ def _natural_earth_countries() -> str:
     return shpreader.natural_earth(resolution="110m", category="cultural", name="admin_0_countries")
 
 
-def _attribute_continents(lon: np.ndarray, lat: np.ndarray) -> Counter:
+def _attribute_continents(lon: np.ndarray, lat: np.ndarray) -> Counter[str]:
     """Count samples by continent using Natural Earth country boundaries."""
     import geopandas as gpd
 
@@ -476,7 +476,7 @@ def _dataset_dir(name: str) -> Path | None:
     return root if root.is_dir() else None
 
 
-def _build_record(name: str, data: dict, continents: Counter) -> GeoRecord:
+def _build_record(name: str, data: dict[str, Any], continents: Counter[str]) -> GeoRecord:
     """Summarize sample locations as density bins, map points, and continent shares."""
     lon, lat = data["lon"], data["lat"]
 
@@ -530,7 +530,7 @@ _NAMED_EXTRACTORS = {
 }
 
 
-def _extract_files(name: str, workers: int) -> dict | GeoRecord:
+def _extract_files(name: str, workers: int) -> dict[str, Any] | GeoRecord:
     """Read coordinates from downloaded dataset files, or return a ``no_geo`` record."""
     command = (
         "geo-eval-harness download geobench_v1" if name.startswith("m-") else download_command(name)
@@ -627,7 +627,7 @@ def write_record(record: GeoRecord, store_dir: Path | None = None) -> Path:
     return path
 
 
-def build_index(store_dir: Path | None = None) -> dict:
+def build_index(store_dir: Path | None = None) -> dict[str, Any]:
     """Rebuild ``index.json`` from the per-dataset files and return it.
 
     The summary supports map legends and coverage warnings without loading per-dataset point lists.

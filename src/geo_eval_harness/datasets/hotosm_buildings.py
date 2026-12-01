@@ -7,7 +7,7 @@ import io
 from collections.abc import Callable, Iterable
 from importlib import resources
 from pathlib import Path
-from typing import ClassVar, Self
+from typing import Any, ClassVar, Self
 
 import numpy as np
 import pyarrow as pa
@@ -146,7 +146,7 @@ def train_subset_rows(path: Path) -> list[int]:
     return rows
 
 
-class HOTOSMBuildings(BenchDataset, Dataset):
+class HOTOSMBuildings(BenchDataset, Dataset[dict[str, torch.Tensor]]):
     """Building footprint segmentation (2 classes) on VHR OpenAerialMap imagery.
 
     72,363 RGB tiles at 256x256 (zoom 19, about 0.3 m GSD) from 93 HOT Tasking
@@ -189,7 +189,7 @@ class HOTOSMBuildings(BenchDataset, Dataset):
     def __init__(
         self,
         path: Path | None = None,
-        transform: Callable[[dict], dict] | None = None,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         *,
         rows: list[int] | None = None,
     ) -> None:
@@ -206,7 +206,7 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         self.masks = table["mask"]
         self.transform = transform
 
-    def __getstate__(self) -> dict:
+    def __getstate__(self) -> dict[str, Any]:
         """Refuse to serialize a loaded split, which would copy it into every spawned worker."""
         if len(self.images):
             raise ValueError(
@@ -235,7 +235,7 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable[[dict], dict] | None = None,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> Self:
         """Return a new instance holding *split*.
 

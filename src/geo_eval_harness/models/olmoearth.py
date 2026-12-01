@@ -47,7 +47,7 @@ OLMOEARTH_S2_BANDS = (
 
 
 # Map semantic and source band names to OlmoEarth's per-modality channel indices.
-_MODALITY_INFO: dict[str, dict] = {
+_MODALITY_INFO: dict[str, dict[str, Any]] = {
     "s2": {
         "modality_name": "SENTINEL2_L2A",
         "sample_field": "sentinel2_l2a",
@@ -724,7 +724,7 @@ class OlmoEarthBenchModel(BenchModel):
         timestamps[:, :, 1] = 6
         timestamps[:, :, 2] = 2020
 
-        sample_kwargs: dict = {}
+        sample_kwargs: dict[str, Any] = {}
         for group in self._sensor_groups:
             g_nhwtc = self.normalize_sensor_group(images, group)
 

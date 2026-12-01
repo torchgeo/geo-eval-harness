@@ -63,7 +63,7 @@ class RCF(nn.Module):
         seed: int | None = None,
         mode: str = "gaussian",
         stats_mode: str = "mean",
-        dataset: Dataset | None = None,
+        dataset: Dataset[Any] | None = None,
     ) -> None:
         """Initializes the RCF model.
 
@@ -192,7 +192,7 @@ class RCF(nn.Module):
         return torch.cat([stat(half, dim=(2, 3)) for stat in stats for half in (x1a, x1b)], dim=1)
 
 
-class _NormalizingDatasetView(Dataset):
+class _NormalizingDatasetView(Dataset[dict[str, Any]]):
     """Wraps a benchmark dataset so ``__getitem__`` returns z-scored images.
 
     Used by :class:`RCFBench` empirical mode so the patches sampled to seed
@@ -200,7 +200,7 @@ class _NormalizingDatasetView(Dataset):
     that :meth:`BenchModel.normalize_inputs` will produce at inference time.
     """
 
-    def __init__(self, base: Dataset, mean: torch.Tensor, std: torch.Tensor) -> None:
+    def __init__(self, base: Dataset[Any], mean: torch.Tensor, std: torch.Tensor) -> None:
         self._base = base
         self._mean = mean.detach().view(-1, 1, 1).cpu().float()
         self._std = std.detach().clamp_min(1e-8).view(-1, 1, 1).cpu().float()
@@ -208,7 +208,7 @@ class _NormalizingDatasetView(Dataset):
     def __len__(self) -> int:
         return len(cast(Sized, self._base))
 
-    def __getitem__(self, index: int) -> dict:
+    def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self._base[index]
         img = sample["image"].float()
         sample = dict(sample)
@@ -225,7 +225,7 @@ class RCFModelSettings:
     mode: str = "gaussian"
     stats_mode: str = "mean"
     seed: int | None = None
-    dataset: Dataset | None = None
+    dataset: Dataset[Any] | None = None
 
     def __post_init__(self) -> None:
         """Validate settings before constructing the filter bank."""
@@ -281,7 +281,7 @@ class RCFBench(BenchModel):
         mode: str = "gaussian",
         stats_mode: str = "mean",
         seed: int | None = None,
-        dataset: Dataset | None = None,
+        dataset: Dataset[Any] | None = None,
         **_kwargs: Any,
     ) -> None:
         super().__init__(bands=bands, **_kwargs)

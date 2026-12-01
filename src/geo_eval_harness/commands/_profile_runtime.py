@@ -27,7 +27,9 @@ from ..errors import MissingDatasetError
 from ..model_profile import ProfileResult, profile_inference
 
 
-def _load_batch(config: ProfileConfig) -> tuple[Dataset, dict[str, torch.Tensor], list[BandSpec]]:
+def _load_batch(
+    config: ProfileConfig,
+) -> tuple[Dataset[Any], dict[str, torch.Tensor], list[BandSpec]]:
     """Load one full batch and its ordered band metadata."""
     inputs = config.input
     dataset = get_bench_dataset_class(config.dataset)()
@@ -55,7 +57,7 @@ def _load_batch(config: ProfileConfig) -> tuple[Dataset, dict[str, torch.Tensor]
 def _build_model(
     preset: ModelPreset,
     config: ProfileConfig,
-    train_dataset: Dataset,
+    train_dataset: Dataset[Any],
     selected_bands: list[BandSpec],
     batch: dict[str, Any],
 ) -> nn.Module:

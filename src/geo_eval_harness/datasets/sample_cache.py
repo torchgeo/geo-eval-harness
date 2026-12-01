@@ -26,7 +26,7 @@ import sys
 import time
 from collections.abc import Generator, Iterator, Sized
 from pathlib import Path
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import torch
@@ -50,7 +50,7 @@ def _mask_dtype(masks: torch.Tensor) -> np.dtype:
     return np.dtype(np.int64)
 
 
-def _source_digest(dataset: Dataset) -> str:
+def _source_digest(dataset: Dataset[Any]) -> str:
     """Hash the code that produces samples: the dataset's module and the loading transforms."""
     digest = hashlib.sha256()
     objects = [type(dataset)]
@@ -86,7 +86,7 @@ def _worker_threads() -> Generator[None, None, None]:
         torch.set_num_threads(before)
 
 
-def cache_key(dataset: Dataset, identity: dict[str, object]) -> str:
+def cache_key(dataset: Dataset[Any], identity: dict[str, object]) -> str:
     """Return a key for ``dataset`` from its run identity, code, length, and two sample digests.
 
     The sample digests catch changed data files under an unchanged configuration.
@@ -111,7 +111,7 @@ def cache_key(dataset: Dataset, identity: dict[str, object]) -> str:
     return hashlib.sha256(encoded).hexdigest()[:20]
 
 
-def _iterate(dataset: Dataset, num_workers: int) -> Iterator[dict[str, torch.Tensor]]:
+def _iterate(dataset: Dataset[Any], num_workers: int) -> Iterator[dict[str, torch.Tensor]]:
     # A private generator supplies the loader's base seed, so building leaves the global RNG alone.
     loader = DataLoader(
         dataset,
@@ -143,7 +143,7 @@ def _combine_doys(chunks: list[torch.Tensor], count: int) -> torch.Tensor | None
 
 
 def _materialize(
-    dataset: Dataset, num_workers: int
+    dataset: Dataset[Any], num_workers: int
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     images, masks, dates = [], [], []
     for batch in _iterate(dataset, num_workers):
@@ -158,7 +158,7 @@ def _materialize(
     return combined, torch.cat(masks), _combine_doys(dates, len(combined))
 
 
-def _build_disk(dataset: Dataset, directory: Path, num_workers: int) -> None:
+def _build_disk(dataset: Dataset[Any], directory: Path, num_workers: int) -> None:
     """Write ``images.npy``/``masks.npy`` into a temporary directory, then rename it into place."""
     tmp = directory.with_name(f"{directory.name}.tmp-{os.getpid()}")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -242,7 +242,7 @@ def _pid_exited(pid: int) -> bool:
 
 
 def _open_disk(
-    dataset: Dataset, directory: Path, num_workers: int
+    dataset: Dataset[Any], directory: Path, num_workers: int
 ) -> tuple[np.ndarray, np.ndarray, torch.Tensor | None]:
     """Return memory maps for ``directory``, building them under a lock if needed."""
     lock = directory.with_name(f"{directory.name}.lock")
@@ -285,7 +285,7 @@ def _open_disk(
     )
 
 
-class CachedSamples(Dataset):
+class CachedSamples(Dataset[dict[str, torch.Tensor]]):
     """Serve ``{"image", "mask"}`` samples from cached arrays or tensors.
 
     Images and masks independently accept NumPy arrays or Torch tensors.
@@ -377,11 +377,11 @@ class DeviceBatchLoader:
             yield sample
 
 
-type BatchLoader = DataLoader | DeviceBatchLoader
+type BatchLoader = DataLoader[Any] | DeviceBatchLoader
 
 
 def cache_loader(  # noqa: PLR0913 - one entry point for every mode
-    loader: DataLoader,
+    loader: DataLoader[Any],
     *,
     mode: SampleCacheMode,
     identity: dict[str, object],
