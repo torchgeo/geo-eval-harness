@@ -3,7 +3,8 @@
 
 """BRIGHT post-event SAR building damage segmentation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 from typing import ClassVar
@@ -48,6 +49,24 @@ class BRIGHTPostSAR(BenchDataset):
         ),
     ]
 
+    #: Opt-in aliases for models that only accept Sentinel-1 polarizations, as in
+    #: ``openearthmap-sar``: ``--bands vv`` (or ``vv,vh``) feeds the single X-band SAR channel under
+    #: that name with the same statistics. An adapter for comparison, not a physical match.
+    band_aliases: ClassVar[tuple[str, ...]] = ("vv", "vh")
+
+    @classmethod
+    def select_band_specs(cls, bands: "Iterable[str] | None") -> list[BandSpec]:
+        """Like the base class, plus the ``vv``/``vh`` aliases of the single ``sar`` band."""
+        if bands is None:
+            return list(cls.bands)
+        sar = cls.bands[0]
+        return [
+            replace(sar, name=b, source_name=b)
+            if b in cls.band_aliases
+            else super(BRIGHTPostSAR, cls).select_band_specs([b])[0]
+            for b in bands
+        ]
+
     @classmethod
     def split_ids(cls, split: str) -> list[str]:
         """Return the packaged, sorted tile ids (``<event>_<8 digits>``) of one split."""
@@ -80,10 +99,11 @@ class BRIGHTPostSAR(BenchDataset):
         return mask
 
     def channel_copies(self, bands: tuple[str, ...] | None) -> int:
-        """Return how often the SAR channel is served: once, for exactly the ``sar`` band."""
-        if self.select_band_specs(bands) != self.bands:
-            raise ValueError("BRIGHT requires exactly the single sar band")
-        return 1
+        """Return one copy of the SAR channel per selected ``sar``/``vv``/``vh`` band."""
+        specs = self.select_band_specs(bands)
+        if not specs or len({b.name for b in specs}) != len(specs):
+            raise ValueError("BRIGHT needs the sar band (or its vv/vh aliases), each at most once")
+        return len(specs)
 
     def get_dataset(
         self,
@@ -114,6 +134,7 @@ class BRIGHTPostSARRGB(BRIGHTPostSAR):
 
     name = "bright-post-sar-rgb"
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
+    band_aliases: ClassVar[tuple[str, ...]] = ()
     bands: ClassVar[list[BandSpec]] = [
         BandSpec("aerial", name, "sar", mean=56.8231, std=45.8553, min=0, max=255)
         for name in ("red", "green", "blue")
