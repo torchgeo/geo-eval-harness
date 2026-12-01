@@ -1,14 +1,86 @@
 """PASTIS (GeoBench V2) benchmark dataset."""
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, ClassVar, override
 
+import h5py
 import torch
 from torch.utils.data import Dataset
 
+from ..temporal.series import TemporalSeries
 from .base import BandSpec
 from .geobench_v2 import GeoBenchv2, _V2Dataset
+
+#: Tortilla row index and metadata id of each sensor's acquisition cube.
+_SENSOR_ROWS: dict[str, tuple[int, str]] = {
+    "s2": (0, "s2"),
+    "s1_asc": (1, "s1a"),
+    "s1_desc": (2, "s1d"),
+}
+_SEMANTIC_ROW = 3
+
+
+def _acquisition_dates(rows: Any, tortilla_id: str) -> list[date]:
+    """Return the acquisition dates the tortilla metadata lists for one sensor."""
+    matching = rows.loc[rows["tortilla:id"] == tortilla_id, "dates"]
+    if matching.empty:
+        raise ValueError(f"PASTIS sample has no {tortilla_id!r} acquisition metadata.")
+    return [datetime.strptime(str(int(value)), "%Y%m%d").date() for value in matching.iloc[0]]
+
+
+def _nearest_indices(targets: list[date], candidates: list[date]) -> list[int]:
+    """Return, for each target date, the index of the closest candidate (the earlier on ties)."""
+    if not candidates:
+        raise ValueError("PASTIS secondary sensor has no acquisitions to align.")
+    return [
+        min(range(len(candidates)), key=lambda j: abs((candidates[j] - target).days))
+        for target in targets
+    ]
+
+
+class _SeriesDataset(Dataset):
+    """Yield each PASTIS patch as a :class:`TemporalSeries` of every primary acquisition.
+
+    Secondary sensors contribute, at each primary date, their nearest acquisition in time as
+    extra channels, so all selected bands share the primary schedule.
+    """
+
+    def __init__(self, dataset: GeoBenchv2, primary: str) -> None:
+        self.dataset = dataset
+        self.primary = primary
+
+    def __len__(self) -> int:
+        return len(self.dataset)
+
+    def __getitem__(self, index: int) -> TemporalSeries:
+        inner: Any = self.dataset._inner
+        rows = inner.data_df.read(index)
+        dates = _acquisition_dates(rows, _SENSOR_ROWS[self.primary][1])
+        cubes = {}
+        for sensor in inner.band_order:
+            row, tortilla_id = _SENSOR_ROWS[sensor]
+            with h5py.File(inner._return_byte_stream(rows.read(row)), "r") as handle:
+                cube = torch.from_numpy(handle["data"][:]).float()
+            sensor_dates = (
+                dates if sensor == self.primary else _acquisition_dates(rows, tortilla_id)
+            )
+            if cube.shape[0] != len(sensor_dates):
+                raise ValueError(
+                    f"PASTIS sample {index} has {cube.shape[0]} {sensor} frames but "
+                    f"{len(sensor_dates)} dates."
+                )
+            if sensor != self.primary:
+                cube = cube[_nearest_indices(dates, sensor_dates)]
+            cubes[sensor] = cube
+        images = inner.rearrange_bands(cubes, inner.band_order)
+        return TemporalSeries(
+            frames=torch.cat([images[f"image_{sensor}"] for sensor in inner.band_order], dim=1),
+            doy=torch.tensor([d.timetuple().tm_yday for d in dates], dtype=torch.long),
+            year=torch.tensor([d.year for d in dates], dtype=torch.long),
+            frame_valid=torch.ones(len(dates), dtype=torch.bool),
+            mask=inner._load_semantic_targets(rows.read(_SEMANTIC_ROW)),
+        )
 
 
 class _DatedSnapshotDataset(Dataset[dict[str, Any]]):
@@ -30,13 +102,11 @@ class _DatedSnapshotDataset(Dataset[dict[str, Any]]):
         data_frame = getattr(self.dataset._inner, "data_df", None)
         if data_frame is None:
             raise TypeError("PASTIS loader does not expose acquisition metadata.")
-        rows = data_frame.read(index)
-        dates = rows.loc[rows["tortilla:id"] == "s2", "dates"].iloc[0]
-        if not len(dates):
+        dates = _acquisition_dates(data_frame.read(index), "s2")
+        if not dates:
             raise ValueError("PASTIS snapshot has no aligned Sentinel-2 acquisition date.")
         # _load_image selects index 0 for num_time_steps=1, not the documented last frame.
-        date = datetime.strptime(str(int(dates[0])), "%Y%m%d")
-        return torch.tensor(date.timetuple().tm_yday, dtype=torch.long)
+        return torch.tensor(dates[0].timetuple().tm_yday, dtype=torch.long)
 
 
 class PASTIS(_V2Dataset):
@@ -47,6 +117,7 @@ class PASTIS(_V2Dataset):
 
     band_order_strategy = "by_sensor"
     multi_temporal = True
+    supports_series = True
 
     name = "pastis"
     task = "segmentation"
@@ -75,6 +146,29 @@ class PASTIS(_V2Dataset):
         if not isinstance(dataset, GeoBenchv2):
             raise TypeError("PASTIS snapshot metadata requires the GeoBench V2 adapter.")
         return _DatedSnapshotDataset(dataset)
+
+    def get_series_dataset(
+        self,
+        split: str,
+        *,
+        bands: tuple[str, ...] | None = None,
+        partition: str = "default",
+    ) -> Dataset:
+        """Return every acquisition of each patch as a :class:`TemporalSeries`.
+
+        The schedule follows Sentinel-2 when any S2 band is selected, otherwise the first
+        selected sensor. Other sensors are aligned to it by nearest acquisition date and appended
+        as channels in the order of ``bands``. All frames are valid and ``pixel_valid`` is
+        ``None``.
+        """
+        sensors = [spec.sensor for spec in self.select_band_specs(bands)]
+        if not sensors:
+            raise ValueError("PASTIS series need at least one band.")
+        primary = "s2" if "s2" in sensors else sensors[0]
+        dataset = super().get_dataset(split, partition=partition, bands=bands)
+        if not isinstance(dataset, GeoBenchv2):
+            raise TypeError("PASTIS series require the GeoBench V2 adapter.")
+        return _SeriesDataset(dataset, primary)
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
