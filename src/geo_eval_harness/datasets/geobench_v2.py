@@ -1,6 +1,6 @@
 """GeoBench V2 adapters with raw sensor values and shared wrapper defaults."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sized
 from pathlib import Path
 from typing import Any, ClassVar, Literal, NamedTuple, cast
 
@@ -144,7 +144,7 @@ class GeoBenchv2(Dataset):
         self._chained = transforms if isinstance(transforms, _ChainedTransform) else None
 
     def __len__(self) -> int:
-        return len(self._inner)  # type: ignore[arg-type]
+        return len(cast(Sized, self._inner))
 
     def __getitem__(self, index: int) -> dict:
         sample = self._inner[index]

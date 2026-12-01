@@ -280,6 +280,10 @@ def test_output_scale_multiplies_the_patch_grid(monkeypatch: pytest.MonkeyPatch)
     assert seen["output_grid"] == 16
     with pytest.raises(ValueError, match="output_scale"):
         UniverSatBenchModel(_AERIAL, output_scale=4, output_px=2, normalization="identity")
+    with pytest.raises(ValueError, match="output_scale"):
+        UniverSatBenchModel(_AERIAL, output_scale=4, output_px=0, normalization="identity")
+    with pytest.raises(ValueError, match="output_scale"):
+        UniverSatBenchModel(_AERIAL, output_scale=4, output_grid=0, normalization="identity")
 
 
 @pytest.mark.parametrize(

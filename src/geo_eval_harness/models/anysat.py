@@ -456,7 +456,7 @@ class AnySatBenchModel(BenchModel):
         normalization: NormalizationStrategy | str = NormalizationStrategy.BANDSPEC_ZSCORE,
         **_kwargs: object,
     ) -> None:
-        if refuse:
+        if refuse is not None and refuse:
             raise ValueError(f"AnySat is not run on this dataset: {refuse}")
         super().__init__(bands=bands, normalization=normalization, **_kwargs)
         if pooling not in ("cls", "mean"):
@@ -544,7 +544,10 @@ class AnySatBenchModel(BenchModel):
             if g["ratio"] is None:
                 continue
             mod = g["modality"]
-            stats = ratio_stats.get(mod) if isinstance(ratio_stats, dict) else ratio_stats
+            if isinstance(ratio_stats, dict):
+                stats = cast(Sequence[float] | None, ratio_stats.get(mod))
+            else:
+                stats = ratio_stats
             if stats is None or len(stats) != 2 or not stats[1] > 0:
                 raise ValueError(
                     f"AnySat {mod} needs ratio_stats=(mean, std) of its polarization ratio over "

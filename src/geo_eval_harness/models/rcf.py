@@ -86,7 +86,7 @@ class RCF(nn.Module):
         num_patches = features // 2
         self.stats_mode = stats_mode
         generator = torch.Generator()
-        if seed:
+        if seed is not None:
             generator = generator.manual_seed(seed)
 
         # Buffers move with the model but stay outside its trainable parameters.

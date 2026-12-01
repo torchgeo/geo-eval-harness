@@ -8,7 +8,10 @@ from .base import BandSpec
 from .geobench_v2 import _V2Dataset
 
 # Statistics of the single grayscale (SAR amplitude) channel, shared by its RGB copies.
-_GRAY_STATS = {"mean": 68.4868, "std": 82.7774, "min": 0, "max": 255}
+_GRAY_MEAN = 68.4868
+_GRAY_STD = 82.7774
+_GRAY_MIN = 0
+_GRAY_MAX = 255
 
 
 class CaFFe(_V2Dataset):
@@ -28,7 +31,16 @@ class CaFFe(_V2Dataset):
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 
     bands: ClassVar[list[BandSpec]] = [
-        BandSpec("aerial", name, "gray", **_GRAY_STATS) for name in ("red", "green", "blue")
+        BandSpec(
+            "aerial",
+            name,
+            "gray",
+            mean=_GRAY_MEAN,
+            std=_GRAY_STD,
+            min=_GRAY_MIN,
+            max=_GRAY_MAX,
+        )
+        for name in ("red", "green", "blue")
     ]
 
     _copies: int = 3

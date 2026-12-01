@@ -30,9 +30,12 @@ class _LoRAWeightDelta(nn.Module):
     def __init__(self, weight: torch.Tensor, rank: int, alpha: float) -> None:
         super().__init__()
         out_features, in_features = weight.shape
-        options = {"device": weight.device, "dtype": weight.dtype}
-        self.lora_A = nn.Parameter(torch.empty(rank, in_features, **options))
-        self.lora_B = nn.Parameter(torch.zeros(out_features, rank, **options))
+        self.lora_A = nn.Parameter(
+            torch.empty(rank, in_features, device=weight.device, dtype=weight.dtype)
+        )
+        self.lora_B = nn.Parameter(
+            torch.zeros(out_features, rank, device=weight.device, dtype=weight.dtype)
+        )
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
         self.scaling = alpha / rank
 
@@ -131,7 +134,7 @@ def apply_lora(
 
         exact_names = "|".join(re.escape(name) for name in peft_names)
         # PEFT annotates lora_alpha as int but computes the float scaling lora_alpha / r.
-        config = LoraConfig(r=rank, lora_alpha=alpha, target_modules=exact_names)  # type: ignore[arg-type]
+        config = LoraConfig(r=rank, lora_alpha=alpha, target_modules=exact_names)  # ty: ignore[invalid-argument-type]
         inject_adapter_in_model(config, root)
     for name in attention_names:
         module = linear[name]

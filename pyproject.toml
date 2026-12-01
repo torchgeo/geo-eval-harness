@@ -78,12 +78,11 @@ optional-dependencies.dev = [
   "mdformat>=0.7.22",
   "pre-commit>=4.3",
   "pyproject-fmt>=2.21",
-  "pyrefly==1.4.1",
   "pytest>=8.2",
   "pytest-cov>=7",
   "pytest-xdist>=3.6",
   "ruff==0.15.10",
-  "ty>=0.0.21",
+  "ty>=1,<2",
   "types-pyyaml>=6",
   "vulture>=2.16",
 ]
@@ -132,6 +131,7 @@ exclude = [
 ]
 lint.select = [
   "A",       # builtin shadowing
+  "ANN",     # flake8-annotations
   "ARG",     # flake8-unused-arguments
   "B",       # flake8-bugbear
   "BLE001",  # blind exception catches
@@ -149,6 +149,7 @@ lint.select = [
   "LOG",     # logging API usage
   "NPY",     # NumPy API usage
   "PERF",    # unnecessary work
+  "PGH003",  # blanket type ignore
   "PGH004",  # blanket noqa
   "PIE",     # unnecessary code
   "PLR0911", # too many returns
@@ -172,6 +173,7 @@ lint.select = [
   "W505",    # long comments and docstrings
 ]
 lint.ignore = [
+  "ANN401", # allow explicit Any at dynamic boundaries
   "B008",   # do not perform function calls in argument defaults
   "D104",   # missing docstring in public package
   "D105",   # missing docstring in magic method
@@ -185,7 +187,7 @@ lint.per-file-ignores."experiments/cleanlab/**/*.py" = [ "D" ]
 lint.per-file-ignores."scripts/check_dead_code.py" = [ "T201" ]  # gate output goes to stdout
 lint.per-file-ignores."src/geo_eval_harness/cli.py" = [ "T201" ]  # CLI payloads go to stdout
 lint.per-file-ignores."src/geo_eval_harness/commands/**/*.py" = [ "T201" ]
-lint.per-file-ignores."tests/**/*.py" = [ "ARG", "D" ]
+lint.per-file-ignores."tests/**/*.py" = [ "ANN", "ARG", "D" ]
 lint.flake8-tidy-imports.banned-api."__future__.annotations".msg = """\
   Use ordinary annotations or quoted forward references.\
   """
@@ -251,17 +253,30 @@ ignore_names = [
 ignore_decorators = [ "@field_validator", "@model_validator" ]  # called by Pydantic, not by name
 min_confidence = 60
 
-[tool.pyrefly]
-python-version = "3.12"
-project-includes = [ "src/geo_eval_harness/**/*.py" ]
-search-path = [ "src" ]
-# Optional extras are checked when installed.
-ignore-missing-imports = [
+[tool.ty]
+src.include = [ "src/geo_eval_harness" ]
+environment.python-version = "3.12"
+rules.blanket-ignore-comment = "error"
+rules.disjoint-cast = "error"
+rules.dynamic-function-decorator-return = "error"
+rules.mismatched-enum-name = "error"
+rules.mismatched-namedtuple-name = "error"
+rules.mismatched-sentinel-name = "error"
+rules.possibly-missing-attribute = "error"
+rules.possibly-unresolved-reference = "error"
+rules.truthiness-test-of-none-union = "error"
+rules.unsupported-dynamic-base = "error"
+# Optional extras and Cython/legacy-attrs third-party modules without stubs.
+analysis.allowed-unresolved-imports = [
   "olmoearth_pretrain_minimal",
-  "olmoearth_pretrain_minimal.*",
-  "terratorch.*",
+  "olmoearth_pretrain_minimal.**",
+  "rasterio.crs",
+  "terratorch.**",
 ]
-preset = "default"
+# rasterio.windows.Window uses legacy unannotated attr.ib() fields.
+analysis.replace-imports-with-any = [ "rasterio.windows" ]
+analysis.respect-type-ignore-comments = false
+analysis.strict-generic-narrowing = true
 
 [tool.pytest]
 ini_options.testpaths = [ "tests" ]

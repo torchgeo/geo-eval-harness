@@ -49,13 +49,15 @@ class LinearHead(nn.Module):
 
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Upsample and sum per-layer logits."""
-        total_logits: torch.Tensor | int = 0
+        total_logits: torch.Tensor | None = None
         for idx, (feat, head) in enumerate(zip(features, self.heads, strict=True)):
             logits = _resize_bilinear(head(feat), (input_h, input_w))
             if len(self.heads) == 1:
                 return logits
-            total_logits = total_logits + logits * self.scale_weights[idx]
-        return total_logits  # type: ignore[return-value]
+            weighted = logits * self.scale_weights[idx]
+            total_logits = weighted if total_logits is None else total_logits + weighted
+        assert total_logits is not None
+        return total_logits
 
 
 def _square_patch_size(

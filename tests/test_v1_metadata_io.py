@@ -151,6 +151,8 @@ def test_v1_wrapper_rejects_unknown_band_without_data(
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match="unknown band"):
         MEurosat().get_dataset("train", bands=("nonexistent_band",))
+    with pytest.raises(ValueError, match="Unknown split"):
+        MEurosat().get_dataset("invalid")
 
 
 @pytest.mark.parametrize("label", [2, [1, 0, 1]])

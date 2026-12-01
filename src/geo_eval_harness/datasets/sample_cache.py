@@ -24,9 +24,9 @@ import shutil
 import socket
 import sys
 import time
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Sized
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import numpy as np
 import torch
@@ -92,7 +92,7 @@ def cache_key(dataset: Dataset, identity: dict[str, object]) -> str:
     The sample digests catch changed data files under an unchanged configuration.
     """
     probe = hashlib.sha256()
-    n = len(dataset)  # type: ignore[arg-type]
+    n = len(cast(Sized, dataset))
     with _worker_threads():
         for index in sorted({0, n - 1}) if n else []:
             sample = dataset[index]
@@ -163,7 +163,7 @@ def _build_disk(dataset: Dataset, directory: Path, num_workers: int) -> None:
     tmp = directory.with_name(f"{directory.name}.tmp-{os.getpid()}")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
-    n = len(dataset)  # type: ignore[arg-type]
+    n = len(cast(Sized, dataset))
     images_mm = masks_mm = None
     offset = 0
     mask_chunks, date_chunks = [], []
@@ -268,7 +268,11 @@ def _open_disk(
         (lock / "owner").write_text(f"{socket.gethostname()} {os.getpid()}\n")
         try:
             if not (directory / "complete").exists():
-                logger.info("Building sample cache %s (%d samples)", directory, len(dataset))  # type: ignore[arg-type]
+                logger.info(
+                    "Building sample cache %s (%d samples)",
+                    directory,
+                    len(cast(Sized, dataset)),
+                )
                 _build_disk(dataset, directory, num_workers)
         finally:
             shutil.rmtree(lock, ignore_errors=True)
@@ -373,6 +377,9 @@ class DeviceBatchLoader:
             yield sample
 
 
+type BatchLoader = DataLoader | DeviceBatchLoader
+
+
 def cache_loader(  # noqa: PLR0913 - one entry point for every mode
     loader: DataLoader,
     *,
@@ -381,7 +388,7 @@ def cache_loader(  # noqa: PLR0913 - one entry point for every mode
     cache_dir: Path,
     device: torch.device,
     num_workers: int,
-) -> DataLoader | DeviceBatchLoader:
+) -> BatchLoader:
     """Return a loader that serves the same batches as ``loader`` from a sample cache.
 
     Args:

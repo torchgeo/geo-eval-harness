@@ -26,6 +26,12 @@ def test_empirical_requires_dataset() -> None:
         RCF(in_channels=3, features=16, mode="empirical", dataset=None)
 
 
+def test_seed_zero_is_deterministic() -> None:
+    first = RCF(in_channels=3, features=16, seed=0)
+    second = RCF(in_channels=3, features=16, seed=0)
+    torch.testing.assert_close(first.weights, second.weights, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("channels", [3, 6])
 @pytest.mark.parametrize("normalization", ["identity", "bandspec_zscore"])
 def test_rcf_bench_normalizes_before_encoding(channels: int, normalization: str) -> None:

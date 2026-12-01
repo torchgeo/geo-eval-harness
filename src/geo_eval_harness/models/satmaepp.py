@@ -2,6 +2,7 @@
 
 import argparse
 from pathlib import Path
+from typing import TypedDict
 
 import torch
 from timm.layers import PatchEmbed, resample_abs_pos_embed
@@ -20,7 +21,14 @@ from ._normalization import NormalizationStrategy
 from ._pooling import VALID_MODES, pool_tokens
 from .interface import BenchModel
 
-_VIT_L = {"embed_dim": 1024, "depth": 24, "num_heads": 16}
+
+class _ViTConfig(TypedDict):
+    embed_dim: int
+    depth: int
+    num_heads: int
+
+
+_VIT_L: _ViTConfig = {"embed_dim": 1024, "depth": 24, "num_heads": 16}
 _PRETRAINING_PREFIXES = ("decoder_", "mask_token", "proj_up_", "up_block", "head.", "fc_norm.")
 
 # fMoW-Sentinel groups 10 m BGR + NIR, 20 m red-edge + narrow NIR, and 20 m SWIR.
@@ -76,7 +84,12 @@ class SatMAEPPBench(BenchModel):
             if self.handles_own_normalization
             else None
         )
-        if self._unit is not None and self.native_units and self._unit not in self.native_units:
+        if (
+            self._unit is not None
+            and self.native_units is not None
+            and self.native_units
+            and self._unit not in self.native_units
+        ):
             expected = ", ".join(self.native_units)
             raise UnsupportedNormalizationError(
                 f"{type(self).__name__} model normalization expects {expected}, got {self._unit}. "

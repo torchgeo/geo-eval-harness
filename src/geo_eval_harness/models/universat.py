@@ -276,7 +276,11 @@ def _build_sensor_groups(
     groups: list[dict] = []
     seen: set[str] = set()
     for sensor in order:
-        mod = modality if (modality and single_sensor) else _SENSOR_TO_MODALITY.get(sensor)
+        mod = (
+            modality
+            if (modality is not None and modality and single_sensor)
+            else _SENSOR_TO_MODALITY.get(sensor)
+        )
         if mod is None:
             raise ValueError(
                 f"No UniverSat modality mapping for sensor {sensor!r}. "
@@ -429,7 +433,9 @@ class UniverSatBenchModel(BenchModel):
         )
 
         self.patch_px = patch_px
-        self.patch_size = patch_px * self._groups[0]["input_res"] if patch_px else patch_size
+        self.patch_size = (
+            patch_px * self._groups[0]["input_res"] if patch_px is not None else patch_size
+        )
         overrides = subpatch if isinstance(subpatch, dict) else {}
         unknown = set(overrides) - {g["modality"] for g in self._groups}
         if unknown:
@@ -438,11 +444,13 @@ class UniverSatBenchModel(BenchModel):
             g["patch_pixels"] = _patch_pixels(self.patch_size, g["input_res"])
             override = overrides.get(g["modality"]) if isinstance(subpatch, dict) else subpatch
             g["subpatch"] = _resolve_subpatch(g["modality"], g["patch_pixels"], override)
-        if patch_px and self._groups[0]["patch_pixels"] != patch_px:
+        if patch_px is not None and self._groups[0]["patch_pixels"] != patch_px:
             raise ValueError(
                 f"patch_px={patch_px} resolves to {self._groups[0]['patch_pixels']} px in UniverSat."
             )
-        if output_scale is not None and (output_scale < 1 or output_px or output_grid):
+        if output_scale is not None and (
+            output_scale < 1 or output_px is not None or output_grid is not None
+        ):
             raise ValueError(
                 "UniverSat output_scale must be >= 1 and excludes output_px and output_grid."
             )
@@ -454,7 +462,11 @@ class UniverSatBenchModel(BenchModel):
         check_hub_namespace("UniverSat")
         source, hub_kwargs = hub_source(repo, repo_ref)
         # The hub entrypoint forwards ``revision`` to ``PyTorchModelHubMixin.from_pretrained``.
-        revision = {"revision": weights_revision} if weights_revision else {}
+        revision = (
+            {"revision": weights_revision}
+            if weights_revision is not None and weights_revision
+            else {}
+        )
         # Single-pass extraction does not amortize torch.compile's max-autotune warmup.
         # Varying dataset shapes can also exhaust its recompile limit.
         self.model = cast(
@@ -494,11 +506,11 @@ class UniverSatBenchModel(BenchModel):
             input_res[mod] = g["input_res"]
             subpatches[mod] = g["subpatch"]
         output_grid = self.output_grid
-        if self.output_px:
+        if self.output_px is not None:
             output_grid = images.shape[-1] // self.output_px
-        elif self.output_scale:
+        elif self.output_scale is not None:
             output_grid = images.shape[-1] // self._groups[0]["patch_pixels"] * self.output_scale
-        elif output_grid is None and self.patch_px:
+        elif output_grid is None and self.patch_px is not None:
             output_grid = images.shape[-1] // self.patch_px
         if not self._warned_remainder:
             for g in self._groups:
