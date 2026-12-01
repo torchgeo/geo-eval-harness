@@ -404,13 +404,13 @@ class SegmentationProbe(nn.Module):
         try:
             for batch in train:
                 images = (batch["image"] if isinstance(batch, dict) else batch[0]).to(device)
-                yield self._backbone_features(
+                yield self.backbone_features(
                     images, batch.get("doy") if isinstance(batch, dict) else None
                 )
         finally:
             self.backbone.train(was_training)
 
-    def _backbone_features(
+    def backbone_features(
         self, x: torch.Tensor, doy: torch.Tensor | None = None
     ) -> list[torch.Tensor]:
         """Run the backbone on images or a time series and return the hooked feature maps."""

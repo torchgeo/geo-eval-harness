@@ -448,7 +448,8 @@ class TemporalConfig(StrictModel):
     ``encoder_mode`` either encodes each frame as an image (``per_frame``) or passes the series to
     a backbone that reads it natively (``native``). ``aggregator`` and ``decoder`` name entries of
     the temporal registries. ``label_ratio`` keeps that fraction of training samples, drawn with
-    the run seed.
+    the run seed. ``embedding_dir`` is the root of the on-disk embedding stores; it selects an
+    output location only.
     """
 
     input_config: InputConfiguration = "monthly"
@@ -462,6 +463,7 @@ class TemporalConfig(StrictModel):
         default_factory=lambda: [128, 256, 512], min_length=1
     )
     label_ratio: StrictFloat = Field(default=1.0, gt=0, le=1)
+    embedding_dir: StrictStr = "outputs/temporal_embeddings"
 
     @model_validator(mode="after")
     def validate_steps(self) -> "TemporalConfig":
