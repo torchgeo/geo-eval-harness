@@ -1,7 +1,7 @@
 Time-series segmentation
 ========================
 
-A run with a ``temporal`` section evaluates a frozen encoder on time-series segmentation datasets, currently PASTIS. Each acquisition series is reduced to an input configuration, encoded once, and stored on disk. A temporal aggregator and an embedding decoder are then trained on the stored embeddings, so runs that differ only in the head reuse the same embeddings without loading the model.
+A run with a ``temporal`` section evaluates a frozen encoder on time-series segmentation datasets. Each acquisition series is reduced to an input configuration, encoded once, and stored on disk. A temporal aggregator and an embedding decoder are then trained on the stored embeddings, so runs that differ only in the head reuse the same embeddings without loading the model.
 
 .. code-block:: console
 
@@ -9,6 +9,18 @@ A run with a ``temporal`` section evaluates a frozen encoder on time-series segm
    $ geo-eval-harness run --config docs/examples/temporal-run.yaml --resume
 
 Download the :download:`example configuration </examples/temporal-run.yaml>`.
+
+Datasets
+--------
+
+``pastis``
+   Every Sentinel-2 acquisition of each patch (September 2018 to November 2019) with its date. Sentinel-1 bands are aligned to the Sentinel-2 dates by nearest acquisition, or set the schedule when no Sentinel-2 band is selected. Class 19 (unannotated parcels) is void. The only dataset with cloud masks.
+``planteur`` and the ``planteur_loio_*`` folds
+   The twelve 2019 monthly mosaics, all valid. The mosaics carry no acquisition dates, so each frame is dated to the middle of its month. Void label 255 is outside the class range and is dropped by ``segmentation.ignore_index``.
+``kuro_siwo``
+   The two pre-event and the post-event SAR acquisitions, with the DEM repeated on every frame when selected. The release dates only the flood event, so the frames carry day of year 1, 2, and 3 and the event's year; calendar input configurations fold all three into January. Class 0 (no data) is void.
+
+``even`` with ``steps`` equal to ``input.time_steps`` selects the frames of image runs with ``time_steps`` on PASTIS (Sentinel-2 channels) and PLANTEUR. On Kuro Siwo the last frame equals the image runs' post-event sample.
 
 Axes
 ----
