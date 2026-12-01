@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 import rasterio
 import shapely
+from matplotlib.axes import Axes
 from matplotlib.patches import Patch, Rectangle
 from rasterio.enums import Resampling
 from rasterio.features import rasterize
@@ -156,7 +157,16 @@ def footprints(data_dir: Path, scenes: list[tuple[str, str]]) -> gpd.GeoDataFram
     return gpd.GeoDataFrame(rows, crs=4326)
 
 
-def draw_city(ax, city, index, dropped, thumbs, fps, *, big=False):  # noqa: PLR0913
+def draw_city(  # noqa: PLR0913
+    ax: Axes,
+    city: str,
+    index: pd.DataFrame,
+    dropped: pd.Series,
+    thumbs: dict[tuple[str, str], tuple[np.ndarray, tuple[float, float, float, float]]],
+    fps: gpd.GeoDataFrame,
+    *,
+    big: bool = False,
+) -> None:
     """Draw one city's blocks colored by split over its imagery thumbnails."""
     for (c, _), (img, ext) in thumbs.items():
         if c == city:

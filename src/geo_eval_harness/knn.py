@@ -7,7 +7,7 @@ the training features, followed by ``topk``. The same code runs on CPU, CUDA, an
 """
 
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import Self
 
 import numpy as np
@@ -20,7 +20,7 @@ _MAX_SCORE_ENTRIES = 2**28
 
 
 @contextlib.contextmanager
-def _full_precision_matmul() -> Iterator[None]:
+def _full_precision_matmul() -> Generator[None, None, None]:
     """Disable TF32 and reduced-precision matmul so neighbor ranking stays exact."""
     previous = torch.get_float32_matmul_precision()
     torch.set_float32_matmul_precision("highest")

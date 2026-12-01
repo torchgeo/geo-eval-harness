@@ -490,7 +490,7 @@ class OlmoEarthBenchModel(BenchModel):
             logging.getLogger(logger_name).setLevel(logging.WARNING)
 
         bands_for_routing = self.bands
-        if sensor_remap:
+        if sensor_remap is not None and sensor_remap:
             from dataclasses import replace as dc_replace
 
             bands_for_routing = [

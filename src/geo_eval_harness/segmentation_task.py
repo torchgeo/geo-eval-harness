@@ -6,10 +6,10 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
 from torchmetrics import Metric
 from torchmetrics.classification import (
     MulticlassF1Score,
@@ -32,6 +32,9 @@ from .segmentation_probe import (
     SegmentationProbe,
     check_finite_features,
 )
+
+if TYPE_CHECKING:
+    from .datasets.sample_cache import BatchLoader
 
 logger = logging.getLogger(__name__)
 
@@ -196,14 +199,25 @@ class SegmentationSolver:
             else nn.CrossEntropyLoss(ignore_index=self.ignore_index)
         )
 
-        metric_args = {"num_classes": num_classes, "ignore_index": ignore_index}
-        self._boundary_iou = MulticlassBoundaryIoU(**metric_args)
+        self._boundary_iou = MulticlassBoundaryIoU(
+            num_classes=num_classes, ignore_index=ignore_index
+        )
         self._metrics: dict[str, Metric] = {
-            "mIoU": MulticlassJaccardIndex(average="macro", **metric_args),
-            "fw_IoU": MulticlassJaccardIndex(average="weighted", **metric_args),
-            "precision": MulticlassPrecision(average="macro", **metric_args),
-            "recall": MulticlassRecall(average="macro", **metric_args),
-            "f1": MulticlassF1Score(average="macro", **metric_args),
+            "mIoU": MulticlassJaccardIndex(
+                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+            ),
+            "fw_IoU": MulticlassJaccardIndex(
+                num_classes=num_classes, ignore_index=ignore_index, average="weighted"
+            ),
+            "precision": MulticlassPrecision(
+                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+            ),
+            "recall": MulticlassRecall(
+                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+            ),
+            "f1": MulticlassF1Score(
+                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+            ),
             "boundary_IoU": self._boundary_iou,
         }
 
@@ -425,8 +439,8 @@ class SegmentationSolver:
 
     def fit(
         self,
-        train_loader: DataLoader,
-        val_loader: DataLoader | None = None,
+        train_loader: "BatchLoader",
+        val_loader: "BatchLoader | None" = None,
         epochs: int = 10,
         *,
         verbose: bool = True,
@@ -485,7 +499,7 @@ class SegmentationSolver:
 
     def evaluate(
         self,
-        dataloader: DataLoader,
+        dataloader: "BatchLoader",
         *,
         collect_confusions: bool = False,
     ) -> SegMetrics | tuple[SegMetrics, torch.Tensor]:
@@ -657,7 +671,7 @@ class SegmentationSolver:
         return metrics
 
     def _evaluation_batches(
-        self, data: DataLoader | GPUTensorCache, batch_size: int
+        self, data: "BatchLoader | GPUTensorCache", batch_size: int
     ) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
         """Yield logits and masks in input order using the appropriate forward path.
 
@@ -688,7 +702,7 @@ class SegmentationSolver:
             )
 
     def _raw_evaluation_batches(
-        self, data: DataLoader | GPUTensorCache, batch_size: int
+        self, data: "BatchLoader | GPUTensorCache", batch_size: int
     ) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
         if isinstance(data, GPUTensorCache):
             input_hw = (data.masks.shape[-2], data.masks.shape[-1])
@@ -721,7 +735,7 @@ class SegmentationSolver:
     @torch.no_grad()
     def _evaluate(
         self,
-        data: DataLoader | GPUTensorCache,
+        data: "BatchLoader | GPUTensorCache",
         batch_size: int = 64,
         *,
         collect_confusions: bool = False,
@@ -906,7 +920,7 @@ class SweepSegmentationSolver(SegmentationSolver):
     @torch.no_grad()
     def _evaluate(
         self,
-        data: DataLoader | GPUTensorCache,
+        data: "BatchLoader | GPUTensorCache",
         batch_size: int = 64,
         *,
         collect_confusions: bool = False,

@@ -79,6 +79,7 @@ from geo_eval_harness.utils import (
 )
 
 if TYPE_CHECKING:
+    from geo_eval_harness.datasets.sample_cache import BatchLoader
     from geo_eval_harness.segmentation_task import EpochRecord, SegMetrics
 
 logger = logging.getLogger(__name__)
@@ -114,13 +115,13 @@ class ResultMetadata(TypedDict):
     n_test: NotRequired[int]
 
 
-@dataclass
-class LoaderSplits:
+@dataclass(frozen=True)
+class LoaderSplits[L]:
     """Data loaders for training, validation, and testing."""
 
-    train: DataLoader
-    val: DataLoader
-    test: DataLoader
+    train: L
+    val: L
+    test: L
 
 
 class SegmentationOutcome(NamedTuple):
@@ -584,7 +585,7 @@ def evaluate_profile(
 
 def evaluate_segmentation(
     model: torch.nn.Module,
-    loaders: LoaderSplits,
+    loaders: "LoaderSplits[BatchLoader]",
     cfg: RunConfig,
     num_classes: int,
     *,
@@ -684,7 +685,7 @@ def evaluate_segmentation(
 def run_segmentation(
     cfg: RunConfig,
     model: BenchModel,
-    loaders: LoaderSplits,
+    loaders: "LoaderSplits[BatchLoader]",
     common_meta: ResultMetadata,
 ) -> Iterator[list[dict]]:
     """Yield the completed segmentation probe measurement."""
@@ -1005,7 +1006,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     cfg: RunConfig,
     plan: DatasetRunPlan,
     model: BenchModel,
-    loaders: LoaderSplits,
+    loaders: LoaderSplits[DataLoader],
     common_meta: ResultMetadata,
     *,
     strict: bool = False,
@@ -1175,17 +1176,17 @@ def dataset_metadata(
 
 
 def _cache_segmentation_loaders(
-    cfg: RunConfig, ds_name: str, loaders: LoaderSplits
-) -> LoaderSplits:
+    cfg: RunConfig, ds_name: str, loaders: LoaderSplits[DataLoader]
+) -> "LoaderSplits[BatchLoader]":
     """Serve segmentation splits from ``runtime.sample_cache``; ``none`` keeps the loaders."""
     mode = cfg.runtime.sample_cache
     if mode == "none":
-        return loaders
+        return LoaderSplits(loaders.train, loaders.val, loaders.test)
     from geo_eval_harness.datasets.sample_cache import cache_loader
 
     num_classes = get_bench_dataset_class(ds_name).num_classes
 
-    def cached(loader: DataLoader, split: str) -> DataLoader:
+    def cached(loader: DataLoader, split: str) -> "BatchLoader":
         identity: dict[str, object] = {
             "dataset": ds_name,
             "num_classes": num_classes,
@@ -1196,7 +1197,7 @@ def _cache_segmentation_loaders(
             "interpolation": cfg.input.interpolation,
             "time_steps": cfg.input.time_steps,
         }
-        return cache_loader(  # type: ignore[return-value] - same iteration contract
+        return cache_loader(
             loader,
             mode=mode,
             identity=identity,
@@ -1251,8 +1252,8 @@ def run_dataset(
     common_meta["normalization"] = model.effective_normalization
     loaders = LoaderSplits(train_loader, val_loader, test_loader)
     if ds_cls.task == "segmentation":
-        loaders = _cache_segmentation_loaders(cfg, ds_name, loaders)
-        for rows in run_segmentation(cfg, model, loaders, common_meta):
+        seg_loaders = _cache_segmentation_loaders(cfg, ds_name, loaders)
+        for rows in run_segmentation(cfg, model, seg_loaders, common_meta):
             yield "models", rows
         return
     if plan.only_few_shot:

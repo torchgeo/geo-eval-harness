@@ -245,12 +245,17 @@ class _TorchGeoBackboneBench(BenchModel):
         **kwargs: Any,
     ) -> None:
         weights = _resolve_torchgeo_weights(weights_class, weights_member)
-        order = checkpoint_band_order(weights.meta) if self.input_conv_path else ()
+        order = checkpoint_band_order(weights.meta) if self.input_conv_path is not None else ()
         native = kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE
         self.handles_own_normalization = bool(order) and native
-        if self.expected_input_unit is None and self.weights_input_unit:
+        if self.expected_input_unit is None and self.weights_input_unit is not None:
             self.expected_input_unit = _UNIT_EXPECTED_SOURCE.get(self.weights_input_unit)
-        if self.input_conv_path and native and not order and self.expected_input_unit is None:
+        if (
+            self.input_conv_path is not None
+            and native
+            and not order
+            and self.expected_input_unit is None
+        ):
             raise UnsupportedNormalizationError(
                 f"{weights_member} has no supported model-native input unit. Use --normalization dataset."
             )
@@ -285,7 +290,7 @@ class _TorchGeoBackboneBench(BenchModel):
             if native and self._weights_target_unit is not None and not order
             else None
         )
-        if self.input_conv_path and not order:
+        if self.input_conv_path is not None and not order:
             if weights.meta.get("dataset") == "SatlasPretrain" and weights.meta["in_chans"] != 3:
                 raise ValueError(
                     f"{weights_member} is unsupported: only RGB and Sentinel-2 multispectral "
@@ -295,7 +300,7 @@ class _TorchGeoBackboneBench(BenchModel):
 
     def _resize(self, images: torch.Tensor) -> torch.Tensor:
         """Bilinearly resize to ``target_size`` when ``auto_resize`` is enabled."""
-        if self.auto_resize and self.target_size:
+        if self.auto_resize and self.target_size is not None:
             return resize_to_square(images, self.target_size)
         return images
 

@@ -16,8 +16,10 @@ import csv
 import json
 import logging
 import re
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -144,7 +146,7 @@ NUMERIC = {
 BOOL = {"merge_val", "efficiency_reference"}
 
 
-def _iter_compute_cost_rows():
+def _iter_compute_cost_rows() -> Iterator[dict[str, Any]]:
     """Melt ``results/compute_cost.csv`` into long ``method="profile"`` rows.
 
     Preserve every measured image size and head in the table. Mark the comparable
@@ -185,7 +187,7 @@ def _iter_compute_cost_rows():
                 }
 
 
-def _iter_result_rows():
+def _iter_result_rows() -> Iterator[dict[str, Any]]:
     """Yield rows from every per-model results CSV, plus melted compute costs."""
     for directory in (RESULTS_DIR, PROFILE_RESULTS_DIR, INTRINSIC_DIM_RESULTS_DIR):
         frame = load_results(directory)

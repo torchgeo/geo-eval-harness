@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
@@ -12,6 +13,9 @@ from geo_eval_harness.config.presets import ModelPreset
 from geo_eval_harness.config.run import FeatureProfileConfig, RunConfig
 from geo_eval_harness.config.schema import Adaptation, ClassificationConfig, SegmentationConfig
 from geo_eval_harness.intrinsic_dim import FEATURE_SPECTRUM_METRICS
+
+if TYPE_CHECKING:
+    from geo_eval_harness.datasets.base import BenchDataset
 
 logger = logging.getLogger(__name__)
 
@@ -287,7 +291,7 @@ class DatasetRunPlan:
 
 def plan_dataset_run(
     cfg: RunConfig,
-    ds_cls: type,
+    ds_cls: "type[BenchDataset]",
     common_meta: Mapping[str, object],
     completed: ResumeState,
     *,
@@ -372,7 +376,7 @@ def plan_dataset_run(
 
 def _missing_few_shot_episodes(
     cfg: RunConfig,
-    ds_cls: type,
+    ds_cls: "type[BenchDataset]",
     common_meta: Mapping[str, object],
     completed_few_shot: set[tuple[str, ...]],
 ) -> frozenset[tuple[int, int]]:

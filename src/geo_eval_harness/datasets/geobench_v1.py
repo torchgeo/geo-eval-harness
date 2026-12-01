@@ -88,10 +88,7 @@ class GeoBenchv1(Dataset):
         label = self._load_sample_metadata(sample_id)["label"]
         with h5py.File(sample_path, "r") as f:
             available = list(f.keys())
-            bands = [
-                f[band_key(name, available, sample_path)][:]  # type: ignore[index]
-                for name in self.band_names
-            ]
+            bands = [f[band_key(name, available, sample_path)][:] for name in self.band_names]
         return build_sample(bands, label, sample_id, self.transform)
 
 
@@ -127,7 +124,13 @@ class _V1Dataset(BenchDataset):
 
         Missing data must be downloaded with ``geo-eval-harness download`` first.
         """
-        v1_split: Literal["train", "valid", "test"] = "valid" if split == "val" else split  # type: ignore[assignment]
+        v1_split: Literal["train", "valid", "test"]
+        if split == "val":
+            v1_split = "valid"
+        elif split in ("train", "valid", "test"):
+            v1_split = split
+        else:
+            raise ValueError(f"Unknown split {split!r}. Expected train, val, valid, or test.")
         source_bands = tuple(spec.source_name for spec in self.select_band_specs(bands))
 
         sharded_dir = V1_SHARDED_ROOT / self.name

@@ -27,7 +27,10 @@ def hub_source(repo: str, ref: str | None) -> tuple[str, dict[str, Any]]:
     path = Path(repo).expanduser()
     if path.is_dir():
         return str(path), {"source": "local"}
-    return (f"{repo}:{ref}" if ref else repo), {"trust_repo": True, "skip_validation": True}
+    return (f"{repo}:{ref}" if ref is not None and ref else repo), {
+        "trust_repo": True,
+        "skip_validation": True,
+    }
 
 
 def _hub_repo_paths(module: object) -> list[str]:

@@ -143,7 +143,7 @@ Only optional real-data tests skip for missing datasets. V1 slow tests use the J
 ruff check .           # Check for lint errors
 ruff check . --fix     # Auto-fix lint errors
 ruff format .          # Format code
-uv run pyrefly check   # Type check
+uv run ty check        # Type check
 pre-commit run -a      # Everything CI runs (what `make lint` invokes)
 ```
 
@@ -352,10 +352,10 @@ Implement `_forward_patch_features`, not the public `forward_patch_features`: th
 
 - **Line length:** 100 characters. `E501` is ignored because `ruff format` handles wrapping, and `W505` caps docstring and comment length at 100.
 - **Target:** Python 3.12
-- **Enabled rules:** `A, ARG, B, BLE001, C4, C901, D, E, ERA, F, FBT001, FBT002, FURB, G, I, LOG, NPY, PERF, PGH004, PIE, PLR0911, PLR0912, PLR0913, PLR0915, PLR5501, PT, RET505, RET506, RET507, RET508, RUF, S110, SIM, T201, TID251, TRY, UP, W, W505`
-- **Ignored:** `B008, D104, D105, D107, E501, SIM108, SIM116, TRY003`
+- **Enabled rules:** `A, ANN, ARG, B, BLE001, C4, C901, D, E, ERA, F, FBT001, FBT002, FURB, G, I, LOG, NPY, PERF, PGH003, PGH004, PIE, PLR0911, PLR0912, PLR0913, PLR0915, PLR5501, PT, RET505, RET506, RET507, RET508, RUF, S110, SIM, T201, TID251, TRY, UP, W, W505`
+- **Ignored:** `ANN401, B008, D104, D105, D107, E501, SIM108, SIM116, TRY003`
 - **Docstrings:** `D` (pydocstyle) is enabled with `convention = "google"`, so the docstring style below is enforced, not merely encouraged.
-- **Per-file ignores:** `tests/**` drops `ARG` and `D`; `experiments/cleanlab/**` drops `D`; `cli.py`, `commands/**`, and `scripts/check_dead_code.py` drop `T201` because CLI and gate payloads go to stdout.
+- **Per-file ignores:** `tests/**` drops `ANN`, `ARG`, and `D`; `experiments/cleanlab/**` drops `D`; `cli.py`, `commands/**`, and `scripts/check_dead_code.py` drop `T201` because CLI and gate payloads go to stdout.
 - **Banned imports (`TID251`):** `from __future__ import annotations` and `contextlib.suppress`.
 - **Complexity caps:** max-complexity 10, max-args 5, max-branches 12, max-returns 6, max-statements 50.
 

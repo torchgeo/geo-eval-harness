@@ -4,7 +4,7 @@ import logging
 import math
 import re
 from collections.abc import Callable, Iterator
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.nn as nn
@@ -29,6 +29,9 @@ from geo_eval_harness.models.segmentation_heads import (
     ViTNeck,
     feature_moments,
 )
+
+if TYPE_CHECKING:
+    from geo_eval_harness.datasets.sample_cache import BatchLoader
 
 logger = logging.getLogger(__name__)
 
@@ -334,7 +337,7 @@ class SegmentationProbe(nn.Module):
     @torch.no_grad()
     def fit_standardizer(
         self,
-        train: "CachedFeaturesDataset | torch.utils.data.DataLoader",
+        train: "CachedFeaturesDataset | BatchLoader",
         chunk_size: int = 256,
     ) -> None:
         """Fit the feature standardizer on every position of the training split.
@@ -386,7 +389,7 @@ class SegmentationProbe(nn.Module):
         logger.info("Feature standardization fit on %d training positions.", counts[0])
 
     def _standardizer_features(
-        self, train: "CachedFeaturesDataset | torch.utils.data.DataLoader", chunk_size: int
+        self, train: "CachedFeaturesDataset | BatchLoader", chunk_size: int
     ) -> Iterator[list[torch.Tensor]]:
         """Yield per-layer training features from the cache in chunks, or from the backbone."""
         device = self._backbone_device()
@@ -616,7 +619,7 @@ class SegmentationProbe(nn.Module):
         n_prefix = _resolve_num_prefix_tokens(self.backbone)
 
         # Try the declared prefix count before the 0/1-token fallbacks.
-        for drop in dict.fromkeys(([n_prefix] if n_prefix else []) + [0, 1]):
+        for drop in dict.fromkeys(([n_prefix] if n_prefix is not None else []) + [0, 1]):
             if drop >= d1:
                 continue
             side = math.isqrt(d1 - drop)
@@ -642,7 +645,7 @@ class SegmentationProbe(nn.Module):
     @torch.no_grad()
     def extract_segmentation_features(
         self,
-        dataloader: "torch.utils.data.DataLoader",
+        dataloader: "BatchLoader",
         cache_dtype: torch.dtype = torch.float16,
     ) -> "CachedFeaturesDataset":
         """Run the frozen backbone once over *dataloader* and cache features.

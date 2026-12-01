@@ -162,7 +162,7 @@ def build_model(
     resize transform records it on each sample. Constructors declaring ``wants_gsd_scale`` receive
     ``gsd_scale``, that size over ``input.image_size`` (1.0 for unresized tiles).
     """
-    options = {**preset.kwargs, **runtime_options}
+    options: dict[str, Any] = {**preset.kwargs, **runtime_options}
     preset.validate_normalization(options.get("normalization", NORMALIZATIONS["dataset"]))
     constructor = model_constructor(preset)
     if getattr(constructor, "wants_resolved_image_size", False):

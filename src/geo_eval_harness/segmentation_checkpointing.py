@@ -57,7 +57,7 @@ def checkpoint_blocks(blocks: nn.Module) -> int:
         )
     for block in blocks:
         if not getattr(block, _MARK, False):
-            block.forward = _checkpointed(block.forward)  # type: ignore[method-assign]
+            block.forward = _checkpointed(block.forward)
             setattr(block, _MARK, True)
     return len(blocks)
 
