@@ -113,6 +113,24 @@ NO_AGGREGATOR = "none"
 _SPLITS = ("train", "val", "test")
 
 
+def _validate_series_dataset(temporal: TemporalConfig, dataset: type[BenchDataset]) -> None:
+    """Reject a dataset that cannot supply the series, masks, or dates a temporal run asks for."""
+    if dataset.task not in ("segmentation", "regression"):
+        raise ValueError(
+            f"Temporal runs evaluate segmentation datasets and dense regression datasets; "
+            f"{dataset.name!r} is a {dataset.task} dataset."
+        )
+    if not dataset.supports_series:
+        raise ValueError(f"Dataset {dataset.name!r} provides no acquisition series.")
+    if temporal.cloud_mask and not dataset.supports_cloud_mask:
+        raise ValueError(f"Dataset {dataset.name!r} has no cloud masks; set cloud_mask: false.")
+    if temporal.positional_encoding == "sinusoidal_doy" and not dataset.has_dates:
+        raise ValueError(
+            f"Dataset {dataset.name!r} has no acquisition dates; use positional_encoding "
+            "seq_index or none."
+        )
+
+
 def validate_temporal_setup(
     cfg: RunConfig,
     preset: ModelPreset,
@@ -137,15 +155,7 @@ def validate_temporal_setup(
     temporal = cfg.temporal
     if temporal is None:
         raise ValueError("A temporal run needs a temporal section.")
-    if dataset.task not in ("segmentation", "regression"):
-        raise ValueError(
-            f"Temporal runs evaluate segmentation datasets and dense regression datasets; "
-            f"{dataset.name!r} is a {dataset.task} dataset."
-        )
-    if not dataset.supports_series:
-        raise ValueError(f"Dataset {dataset.name!r} provides no acquisition series.")
-    if temporal.cloud_mask and not dataset.supports_cloud_mask:
-        raise ValueError(f"Dataset {dataset.name!r} has no cloud masks; set cloud_mask: false.")
+    _validate_series_dataset(temporal, dataset)
     _validate_head_names(temporal)
     if temporal.warmup_epochs >= cfg.segmentation.epochs:
         raise ValueError("temporal.warmup_epochs must be smaller than segmentation.epochs")

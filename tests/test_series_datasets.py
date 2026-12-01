@@ -109,3 +109,25 @@ def test_dry_run_accepts_series_datasets(
     path = tmp_path / "run.yaml"
     path.write_text(yaml.safe_dump(config))
     main(["run", "--config", str(path), "--dry-run"])
+
+
+def test_date_encoding_is_rejected_for_series_without_dates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = {
+        "model": {"name": "raw_bands"},
+        "datasets": ["kuro_siwo"],
+        "input": {"bands": "all"},
+        "temporal": {
+            "input_config": "every_acquisition",
+            "encoder_mode": "native",
+            "aggregator": "ltae",
+            "positional_encoding": "sinusoidal_doy",
+        },
+    }
+    path = tmp_path / "run.yaml"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(SystemExit):
+        main(["run", "--config", str(path), "--dry-run"])
+    assert "has no acquisition dates" in capsys.readouterr().err

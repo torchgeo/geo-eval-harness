@@ -63,6 +63,8 @@ class BenchDataset(ABC):
             (``cloud_mask=True``).
         void_class: Label of unannotated pixels that is neither trained on nor scored, or
             ``None`` when every label is a scored class.
+        has_dates: Whether series frames carry calendar dates; ``False`` means ``doy`` holds the
+            frame position, so date encodings are rejected.
     """
 
     name: str
@@ -78,6 +80,7 @@ class BenchDataset(ABC):
     supports_series: ClassVar[bool] = False
     supports_cloud_mask: ClassVar[bool] = False
     void_class: ClassVar[int | None] = None
+    has_dates: ClassVar[bool] = True
 
     @property
     def rgb_indices(self) -> list[int]:

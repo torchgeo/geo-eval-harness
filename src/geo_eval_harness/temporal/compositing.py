@@ -39,7 +39,7 @@ def _month(doy: int, year: int) -> int:
     return (start + timedelta(days=doy - 1)).month
 
 
-def _mid_period_doy(period: int, months: int) -> int:
+def mid_period_doy(period: int, months: int) -> int:
     """Return the middle day of year of the ``period``-th span of ``months`` months."""
     first = date(_REFERENCE_YEAR, period * months + 1, 1)
     next_month = (period + 1) * months + 1
@@ -122,7 +122,7 @@ class CalendarCompositor:
         return TemporalSeries(
             frames=torch.stack(frames),
             doy=torch.tensor(
-                [_mid_period_doy(p, self.months) for p in range(self.periods)], dtype=torch.long
+                [mid_period_doy(p, self.months) for p in range(self.periods)], dtype=torch.long
             ),
             year=torch.tensor(years, dtype=torch.long),
             frame_valid=pixel_valid.flatten(1).any(1),

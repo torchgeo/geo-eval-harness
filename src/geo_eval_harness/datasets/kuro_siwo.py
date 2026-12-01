@@ -70,7 +70,7 @@ class KuroSiwo(_V2Dataset):
     supports_series = True
     void_class = 0
     #: The release records only the flood event date, not the date of each SAR acquisition.
-    has_dates: ClassVar[bool] = False
+    has_dates = False
 
     name = "kuro_siwo"
     task = "segmentation"

@@ -12,7 +12,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from ..temporal.compositing import _mid_period_doy
+from ..temporal.compositing import mid_period_doy
 from ..temporal.series import TemporalSeries
 from .base import BandSpec, BenchDataset
 
@@ -134,7 +134,7 @@ class _SeriesDataset(Dataset):
     def __init__(self, months: "PLANTEUR") -> None:
         self.months = months
         self.doy = torch.tensor(
-            [_mid_period_doy(month, 1) for month in range(NUM_MONTHS)], dtype=torch.long
+            [mid_period_doy(month, 1) for month in range(NUM_MONTHS)], dtype=torch.long
         )
 
     def __len__(self) -> int:
@@ -182,9 +182,8 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
     num_classes = 8
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1896, "val": 411, "test": 443}
-    supports_series = True
     #: Series dates are the middle day of each mosaic's month, not acquisition dates.
-    has_dates: ClassVar[bool] = True
+    supports_series = True
     # Ordered as stored: the S2 mosaic channels, then S1. Statistics over all months of the
     # default train split, which every leave-one-island-out fold shares.
     # fmt: off
