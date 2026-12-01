@@ -85,7 +85,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Per-model output directory of each kind of result row.
-type OutputKind = Literal["models", "profiles", "intrinsic_dim", "few_shot"]
+type OutputKind = Literal["models", "profiles", "intrinsic_dim", "few_shot", "temporal"]
 
 
 class ResultMetadata(TypedDict):
@@ -1297,6 +1297,15 @@ def main(cfg: RunConfig, *, strict: bool = False) -> None:
 
     # An explicit output.file takes every kind of row; otherwise each kind has its own directory.
     name = load_model_preset(cfg.model, seed=cfg.runtime.seed).name
+    if cfg.temporal is not None:
+        from geo_eval_harness.temporal.runner import run_temporal
+
+        temporal_path = resolve_output_path(
+            cfg.output.directory, cfg.output.file, model_results_path("temporal", name)
+        )
+        run_temporal(cfg, dataset_names, Path(temporal_path))
+        logger.info("Benchmark complete. Results appended to %s", temporal_path)
+        return
     output_paths: dict[OutputKind, str] = {
         kind: resolve_output_path(
             cfg.output.directory, cfg.output.file, model_results_path(kind, name)

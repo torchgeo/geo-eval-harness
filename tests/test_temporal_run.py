@@ -1,0 +1,287 @@
+"""Run the time-series segmentation protocol end to end through the CLI on a toy series dataset."""
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+import yaml
+from pydantic import ValidationError
+
+from geo_eval_harness.cli import main
+from geo_eval_harness.config.presets import resolve_run_config
+from geo_eval_harness.config.run import validate_run_config
+from geo_eval_harness.config.schema import TemporalConfig
+from geo_eval_harness.results import load_temporal_sidecar
+from geo_eval_harness.resume import temporal_config_hash
+from geo_eval_harness.temporal.metrics import pooled_miou
+from geo_eval_harness.temporal.runner import head_recipe
+from tests.support.numerical import isolated_torch_rng as isolated_torch_rng
+from tests.support.temporal import (
+    TOY_SERIES,
+    TOY_SIZES,
+    TOY_VOID,
+    ToyConvModel,
+    ToyFusedModel,
+    reset_counters,
+)
+from tests.support.temporal import toy_series_dataset as toy_series_dataset
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.usefixtures("toy_series_dataset", "isolated_torch_rng"),
+]
+
+_CONV = {"name": "toy-conv", "target": "tests.support.temporal.ToyConvModel"}
+_FUSED = {"name": "toy-fused", "target": "tests.support.temporal.ToyFusedModel"}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_counters() -> None:
+    reset_counters()
+
+
+@pytest.fixture
+def cli_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[list[str]], None]:
+    """Return the CLI entry point with ``tmp_path`` as its offline working directory."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    return main
+
+
+def _config(tmp_path: Path, model: dict[str, Any], **temporal: Any) -> dict[str, Any]:
+    return {
+        "model": model,
+        "datasets": [TOY_SERIES],
+        "input": {"bands": "all", "image_size": None},
+        "runtime": {"device": "cpu", "batch_size": 4, "workers": 0, "seed": 7},
+        "classification": {"bootstrap_samples": 5},
+        "segmentation": {
+            "layers": ["conv"],
+            "epochs": 3,
+            "learning_rate": 0.01,
+            "scheduler": "none",
+            "batch_size": 4,
+            "cache_dtype": "float32",
+        },
+        "temporal": {
+            "input_config": "monthly",
+            "decoder": "unet",
+            "decoder_widths": [8, 16],
+            "embedding_dir": str(tmp_path / "stores"),
+            **temporal,
+        },
+        "output": {"directory": str(tmp_path / "results")},
+    }
+
+
+def _run(cli: Callable[[list[str]], None], tmp_path: Path, config: dict, *flags: str) -> None:
+    path = tmp_path / "run.yaml"
+    path.write_text(yaml.safe_dump(config))
+    cli(["run", "--config", str(path), *flags])
+
+
+def _rows(tmp_path: Path, model: str) -> pd.DataFrame:
+    return pd.read_csv(tmp_path / "results" / "temporal" / f"{model}.csv")
+
+
+def test_per_frame_mean_unet_writes_row_and_sidecar_without_void(
+    tmp_path: Path, cli_main: Callable[[list[str]], None]
+) -> None:
+    _run(cli_main, tmp_path, _config(tmp_path, _CONV, aggregator="mean", label_ratio=0.5))
+    csv = tmp_path / "results" / "temporal" / "toy-conv.csv"
+    (row,) = pd.read_csv(csv).to_dict("records")
+    assert (row["method"], row["metric_name"], row["dataset"]) == (
+        "seg-temporal",
+        "mIoU",
+        TOY_SERIES,
+    )
+    assert (row["encoder_mode"], row["aggregator"], row["decoder"]) == ("per_frame", "mean", "unet")
+    assert (row["input_config"], row["label_ratio"], row["decoder_widths"]) == (
+        "monthly",
+        0.5,
+        "8-16",
+    )
+    assert (row["n_train"], row["n_val"], row["n_test"]) == (4, TOY_SIZES["val"], TOY_SIZES["test"])
+    assert row["feature_dim"] == 4
+    assert row["ci_lower"] <= row["metric_value"] <= row["ci_upper"]
+
+    subset = tmp_path / "results" / "temporal" / "label_subsets" / f"{TOY_SERIES}_r0.5_s7.txt"
+    assert len(subset.read_text().splitlines()) == 4
+
+    sidecar = load_temporal_sidecar(csv, row)
+    assert sidecar.sample_miou.shape == (TOY_SIZES["test"],)
+    # Void pixels are neither labels in the confusion nor part of the class average.
+    assert sidecar.confusion[TOY_VOID].sum() == 0
+    assert row["metric_value"] == pytest.approx(
+        pooled_miou(torch.from_numpy(sidecar.confusion)[None], exclude_labels=(TOY_VOID,))
+    )
+
+
+def test_void_class_replaces_the_ignore_index_of_the_loss(tmp_path: Path) -> None:
+    cfg = validate_run_config(_config(tmp_path, _CONV))
+    recipe = head_recipe(cfg, TOY_VOID)
+    assert (recipe.ignore_index, recipe.exclude_labels) == (TOY_VOID, (TOY_VOID,))
+    plain = head_recipe(cfg, None)
+    assert (plain.ignore_index, plain.exclude_labels) == (255, ())
+
+
+def test_resume_skips_stored_row_and_reuses_store_across_aggregators(
+    tmp_path: Path, cli_main: Callable[[list[str]], None]
+) -> None:
+    config = _config(tmp_path, _CONV, aggregator="mean")
+    _run(cli_main, tmp_path, config)
+    assert ToyConvModel.constructed == 1
+    assert ToyConvModel.calls > 0
+    csv = tmp_path / "results" / "temporal" / "toy-conv.csv"
+    before = csv.read_bytes()
+
+    _run(cli_main, tmp_path, config, "--resume")
+    assert csv.read_bytes() == before
+    assert ToyConvModel.constructed == 1
+
+    config["temporal"]["aggregator"] = "max"
+    _run(cli_main, tmp_path, config, "--resume")
+    rows = _rows(tmp_path, "toy-conv")
+    assert rows["aggregator"].tolist() == ["mean", "max"]
+    assert rows["config_hash"].nunique() == 2
+    # The stored embeddings serve the second aggregator; the backbone is never built again.
+    assert ToyConvModel.constructed == 1
+    assert len(list((tmp_path / "stores").iterdir())) == 2  # one store and its lock
+
+
+def test_native_fused_encoder_trains_decoder_without_aggregator(
+    tmp_path: Path, cli_main: Callable[[list[str]], None]
+) -> None:
+    _run(
+        cli_main,
+        tmp_path,
+        _config(tmp_path, _FUSED, encoder_mode="native", aggregator="none", decoder="linear"),
+    )
+    (row,) = _rows(tmp_path, "toy-fused").to_dict("records")
+    assert (row["encoder_mode"], row["aggregator"], row["decoder"]) == ("native", "none", "linear")
+    assert ToyFusedModel.calls > 0
+    assert np.isfinite(row["metric_value"])
+
+
+def test_raw_bands_stack_baseline(tmp_path: Path, cli_main: Callable[[list[str]], None]) -> None:
+    config = _config(tmp_path, {"name": "raw_bands"}, encoder_mode="native", aggregator="stack")
+    _run(cli_main, tmp_path, config)
+    (row,) = _rows(tmp_path, "raw_bands").to_dict("records")
+    assert (row["encoder_mode"], row["aggregator"]) == ("native", "stack")
+    assert row["feature_dim"] == 3  # two bands plus validity
+    assert row["normalization"] == "identity"
+
+
+@pytest.mark.parametrize(
+    ("model", "temporal", "message"),
+    [
+        (_FUSED, {"encoder_mode": "native", "aggregator": "mean"}, "fuses time"),
+        (
+            {"name": "raw_bands"},
+            {"encoder_mode": "native", "aggregator": "none"},
+            "one map per frame",
+        ),
+    ],
+    ids=["fused-with-aggregator", "per-frame-without-aggregator"],
+)
+def test_aggregator_must_match_the_stored_time_axis(
+    tmp_path: Path,
+    cli_main: Callable[[list[str]], None],
+    model: dict[str, Any],
+    temporal: dict[str, Any],
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _run(cli_main, tmp_path, _config(tmp_path, model, **temporal))
+
+
+def test_temporal_hash_covers_axes_but_not_the_store_location(tmp_path: Path) -> None:
+    def hashed(**temporal: Any) -> str:
+        cfg, preset = resolve_run_config(
+            validate_run_config(_config(tmp_path, _CONV, **temporal)), TOY_SERIES
+        )
+        return temporal_config_hash(cfg, preset)
+
+    base = hashed()
+    assert hashed(embedding_dir=str(tmp_path / "elsewhere")) == base
+    assert hashed(aggregator="max") != base
+    assert hashed(label_ratio=0.5) != base
+
+
+@pytest.mark.parametrize(
+    "temporal",
+    [
+        {"aggregator": "none"},
+        {"encoder_mode": "native", "aggregator": "none", "positional_encoding": "seq_index"},
+    ],
+    ids=["per-frame", "positional-encoding"],
+)
+def test_schema_limits_aggregator_none(temporal: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="aggregator 'none'"):
+        TemporalConfig(**temporal)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"datasets": ["toy-series-classification"]}, "segmentation datasets"),
+        ({"datasets": ["burn_scars"]}, "no acquisition series"),
+        ({"temporal": {"cloud_mask": True}}, "no cloud masks"),
+        ({"temporal": {"aggregator": "median"}}, "Unknown temporal aggregator"),
+        ({"temporal": {"decoder": "fpn"}}, "Unknown embedding decoder"),
+        ({"temporal": {"warmup_epochs": 3}}, "warmup_epochs"),
+        ({"temporal": {"encoder_mode": "native"}}, "does not encode series natively"),
+        ({"segmentation": {"layers": []}}, "sets no segmentation.layers"),
+    ],
+)
+def test_config_rejects_unusable_temporal_runs(
+    tmp_path: Path,
+    cli_main: Callable[[list[str]], None],
+    capsys: pytest.CaptureFixture[str],
+    overrides: dict[str, Any],
+    message: str,
+) -> None:
+    config = _config(tmp_path, _CONV)
+    for section, values in overrides.items():
+        if isinstance(values, dict):
+            config[section] = {**config[section], **values}
+        else:
+            config[section] = values
+    with pytest.raises(SystemExit) as error:
+        _run(cli_main, tmp_path, config, "--dry-run")
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_pastis_cloud_masks_attach_pixel_validity(
+    geobench_v2_root: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from geo_eval_harness.datasets import pastis
+    from geo_eval_harness.datasets.pastis_clouds import PatchSidecar, write_sidecar
+
+    monkeypatch.setattr(pastis, "CLOUD_MASK_ROOT", tmp_path)
+    bench = pastis.PASTIS()
+    with pytest.raises(FileNotFoundError, match="pastis_cloud_masks"):
+        bench.get_series_dataset("val", bands=("b04",), cloud_mask=True)
+    with pytest.raises(ValueError, match="S2 bands"):
+        bench.get_series_dataset("val", bands=("vv_asc",), cloud_mask=True)
+
+    plain = bench.get_series_dataset("val", bands=("b04",))
+    rows = plain.dataset._inner.data_df.read(0)
+    dates = [int(d) for d in rows.loc[rows["tortilla:id"] == "s2", "dates"].iloc[0]]
+    valid = np.ones((len(dates), 128, 128), dtype=bool)
+    valid[1] = False
+    empty = np.array([""] * len(dates))
+    write_sidecar(
+        tmp_path / f"{plain.patch_ids()[0]}.npz",
+        PatchSidecar(valid=valid, dates=np.array(dates), scl_item=empty, reason=empty),
+    )
+    sample = pastis._SeriesDataset(plain.dataset, "s2", tmp_path)[0]
+    assert sample.pixel_valid is not None
+    assert sample.pixel_valid.shape == (len(dates), 128, 128)
+    assert sample.pixel_valid[0].all()
+    assert not sample.pixel_valid[1].any()

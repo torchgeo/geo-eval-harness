@@ -1,0 +1,630 @@
+"""Run the time-series segmentation protocol of a run with a ``temporal`` section.
+
+For each dataset, the runner:
+
+1. loads the train, validation, and test acquisition series (with cloud masks if requested),
+   composites them into the configured input configuration, and resizes them to
+   ``input.image_size`` when set;
+2. encodes every split once into the embedding store under ``temporal.embedding_dir``, either
+   frame by frame with the deepest ``segmentation.layers`` entry or natively with a series
+   encoder; a complete store is reused without building the model;
+3. keeps the ``temporal.label_ratio`` subset of training samples drawn with ``runtime.seed`` and
+   records it under ``<results dir>/label_subsets/``;
+4. trains the aggregator and decoder on the stored embeddings and restores the best
+   validation epoch;
+5. scores the test split with pooled mIoU (the headline) and per-sample mIoU, leaving the
+   dataset's void class out of the loss and the metrics, and appends a
+   :class:`~geo_eval_harness.results.TemporalResult` row with its sidecar.
+"""
+
+import dataclasses
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch.utils.data import Dataset
+
+from geo_eval_harness.config.presets import (
+    NORMALIZATIONS,
+    ModelPreset,
+    build_model,
+    model_constructor,
+    resolve_run_config,
+)
+from geo_eval_harness.config.run import RunConfig
+from geo_eval_harness.config.schema import TemporalConfig
+from geo_eval_harness.datasets import BenchDataset, get_bench_dataset_class
+from geo_eval_harness.datasets.label_subset import (
+    label_subset_indices,
+    read_label_subset,
+    write_label_subset,
+)
+from geo_eval_harness.datasets.loading import _ResizeTransform
+from geo_eval_harness.epoch_metrics import EpochMetricsWriter
+from geo_eval_harness.results import (
+    TemporalResult,
+    format_setup_value,
+    sanitize_name,
+    segmentation_setup_columns,
+    temporal_setup_columns,
+    write_temporal_result,
+)
+from geo_eval_harness.resume import (
+    completed_temporal_keys,
+    temporal_config_hash,
+    temporal_row_key,
+)
+from geo_eval_harness.temporal.embedding_store import (
+    BatchEncoder,
+    NativeEncoder,
+    PerFrameEncoder,
+    StoreKey,
+    TimeAxis,
+    ensure_store,
+    load_split,
+)
+from geo_eval_harness.temporal.head_training import (
+    HeadRecipe,
+    HeadTrainingResult,
+    TemporalHead,
+    sample_confusions,
+    train_head,
+)
+from geo_eval_harness.temporal.metrics import pooled_miou, sample_mious
+from geo_eval_harness.temporal.registry import AGGREGATORS, COMPOSITORS, DECODERS, Compositor
+from geo_eval_harness.temporal.series import TemporalBatch, TemporalSeries
+
+logger = logging.getLogger(__name__)
+
+#: ``method`` of temporal result rows; the setup and temporal columns describe the protocol.
+METHOD = "seg-temporal"
+#: ``temporal.aggregator`` value that trains the decoder on fused (already aggregated) embeddings.
+NO_AGGREGATOR = "none"
+_SPLITS = ("train", "val", "test")
+_CI = 95.0
+
+
+def validate_temporal_setup(
+    cfg: RunConfig, preset: ModelPreset, dataset: type[BenchDataset]
+) -> None:
+    """Reject a resolved temporal run that cannot evaluate ``dataset``, without loading data.
+
+    Args:
+        cfg: Run configuration resolved for ``dataset`` (see ``resolve_run_config``).
+        preset: The resolved model preset.
+        dataset: The dataset class.
+
+    Raises:
+        ValueError: If the dataset is not a series segmentation dataset, lacks a requested cloud
+            mask, the aggregator or decoder is unknown, the warm-up leaves no epoch, or the model
+            cannot encode in the requested mode.
+    """
+    temporal = cfg.temporal
+    if temporal is None:
+        raise ValueError("A temporal run needs a temporal section.")
+    if dataset.task != "segmentation":
+        raise ValueError(
+            f"Temporal runs evaluate segmentation datasets; {dataset.name!r} is a "
+            f"{dataset.task} dataset."
+        )
+    if not dataset.supports_series:
+        raise ValueError(f"Dataset {dataset.name!r} provides no acquisition series.")
+    if temporal.cloud_mask and not dataset.supports_cloud_mask:
+        raise ValueError(f"Dataset {dataset.name!r} has no cloud masks; set cloud_mask: false.")
+    _validate_head_names(temporal)
+    if temporal.warmup_epochs >= cfg.segmentation.epochs:
+        raise ValueError("temporal.warmup_epochs must be smaller than segmentation.epochs")
+    if preset.kwargs.get("mode") == "empirical":
+        raise ValueError(
+            "Empirical RCF fits its filters to images; temporal runs do not support it."
+        )
+    if temporal.encoder_mode == "native":
+        native_time_axis(preset)
+    elif not cfg.segmentation.layers:
+        raise ValueError(
+            f"per_frame encoding hooks the deepest segmentation layer; {preset.name!r} sets no "
+            "segmentation.layers."
+        )
+
+
+def _validate_head_names(temporal: TemporalConfig) -> None:
+    """Reject an aggregator or decoder name that the temporal registries do not hold."""
+    if temporal.aggregator != NO_AGGREGATOR and temporal.aggregator not in AGGREGATORS:
+        raise ValueError(
+            f"Unknown temporal aggregator {temporal.aggregator!r}; choose from "
+            f"{[NO_AGGREGATOR, *AGGREGATORS.names()]}"
+        )
+    if temporal.decoder not in DECODERS:
+        raise ValueError(
+            f"Unknown embedding decoder {temporal.decoder!r}; choose from {list(DECODERS.names())}"
+        )
+
+
+def native_time_axis(preset: ModelPreset) -> TimeAxis:
+    """Return the time axis a native series encoder declares, without building it.
+
+    Raises:
+        ValueError: If the model does not encode series natively or does not declare whether it
+            fuses time.
+    """
+    constructor = model_constructor(preset)
+    if not getattr(constructor, "supports_series", False):
+        raise ValueError(
+            f"Model {preset.name!r} does not encode series natively; use encoder_mode 'per_frame'."
+        )
+    fuses_time = getattr(constructor, "fuses_time", None)
+    if not isinstance(fuses_time, bool):
+        raise ValueError(f"Model {preset.name!r} does not declare whether it fuses time.")  # noqa: TRY004 - a CLI configuration error
+    return "fused" if fuses_time else "per_frame"
+
+
+class CompositedSeries(Dataset):
+    """Composite each raw series and optionally resize it with its masks.
+
+    Frames are resized with ``interpolation``; the label map and ``pixel_valid`` use
+    ``nearest-exact``, as image runs resize their masks.
+
+    Args:
+        series: Raw :class:`TemporalSeries` items.
+        compositor: The input configuration.
+        resize: Resize transform of ``input.image_size``, or ``None`` to keep the size.
+    """
+
+    def __init__(
+        self, series: Dataset, compositor: Compositor, resize: _ResizeTransform | None
+    ) -> None:
+        self.series = series
+        self.compositor = compositor
+        self.resize = resize
+
+    def __len__(self) -> int:
+        return len(self.series)  # type: ignore[arg-type]
+
+    def __getitem__(self, index: int) -> TemporalSeries:
+        sample = self.compositor(self.series[index])
+        if self.resize is None or sample.frames.shape[-2:] == (self.resize.image_size,) * 2:
+            return sample
+        resized = self.resize({"image": sample.frames, "mask": sample.mask})
+        pixel_valid = sample.pixel_valid
+        if pixel_valid is not None:
+            size = (self.resize.image_size,) * 2
+            pixel_valid = F.interpolate(pixel_valid[None].float(), size, mode="nearest-exact")
+            pixel_valid = pixel_valid[0].bool()
+        return dataclasses.replace(
+            sample, frames=resized["image"], mask=resized["mask"], pixel_valid=pixel_valid
+        )
+
+
+def _series_splits(cfg: RunConfig, bench: BenchDataset) -> dict[str, CompositedSeries]:
+    """Return the composited series of every split."""
+    temporal = cfg.temporal
+    assert temporal is not None
+    bands = tuple(spec.name for spec in bench.resolve_band_specs(cfg.input.bands))
+    image_size = cfg.input.image_size
+    resize = None if image_size is None else _ResizeTransform(image_size, cfg.input.interpolation)
+    compositor = COMPOSITORS.build(temporal.input_config, steps=temporal.steps)
+    return {
+        split: CompositedSeries(
+            bench.get_series_dataset(
+                split,
+                bands=bands,
+                partition=cfg.input.partition if split == "train" else "default",
+                cloud_mask=temporal.cloud_mask,
+            ),
+            compositor,
+            resize,
+        )
+        for split in _SPLITS
+    }
+
+
+class LazyEncoder:
+    """A :class:`~geo_eval_harness.temporal.embedding_store.BatchEncoder` built on first use.
+
+    A complete store never calls its encoder, so the model is only built (and its weights only
+    loaded) when a split still needs encoding.
+
+    Args:
+        build: Returns the encoder; its mode, layer, and time axis must match the declared ones.
+        mode: Encoder mode of the store key.
+        layer: Hooked layer of the store key.
+        time_axis: Time axis the encoder declares.
+    """
+
+    def __init__(
+        self,
+        build: Callable[[], BatchEncoder],
+        *,
+        mode: Literal["per_frame", "native"],
+        layer: str | None,
+        time_axis: TimeAxis,
+    ) -> None:
+        self._build = build
+        self._encoder: BatchEncoder | None = None
+        self.mode = mode
+        self.layer = layer
+        self.time_axis = time_axis
+
+    def __call__(self, batch: TemporalBatch) -> torch.Tensor:
+        """Encode one batch, building the encoder first if needed."""
+        if self._encoder is None:
+            encoder = self._build()
+            if (encoder.mode, encoder.layer, encoder.time_axis) != (
+                self.mode,
+                self.layer,
+                self.time_axis,
+            ):
+                raise ValueError(
+                    f"The built encoder ({encoder.mode}, {encoder.layer!r}, {encoder.time_axis}) "
+                    f"does not match the declared ({self.mode}, {self.layer!r}, {self.time_axis})."
+                )
+            self._encoder = encoder
+        return self._encoder(batch)
+
+
+def _build_encoder(
+    cfg: RunConfig,
+    preset: ModelPreset,
+    bench: BenchDataset,
+    splits: dict[str, CompositedSeries],
+) -> BatchEncoder:
+    """Build the model on ``runtime.device`` and wrap it for the configured encoder mode."""
+    temporal = cfg.temporal
+    assert temporal is not None
+    device = torch.device(cfg.runtime.device)
+    raw = splits["train"].series[0].frames
+    image_size = cfg.input.image_size or raw.shape[-1]
+    torch.manual_seed(cfg.runtime.seed)
+    model = build_model(
+        preset,
+        native_image_size=image_size,
+        resized_from=(raw.shape[-2], raw.shape[-1]),
+        bands=bench.resolve_band_specs(cfg.input.bands),
+        normalization=NORMALIZATIONS[cfg.input.normalization],
+    )
+    model.to(device).eval()
+    if temporal.encoder_mode == "native":
+        return NativeEncoder(model, device=device)
+    return PerFrameEncoder(
+        model, cfg.segmentation.layers[0], device=device, frame_batch_size=cfg.runtime.batch_size
+    )
+
+
+def encode_dataset(cfg: RunConfig, preset: ModelPreset, ds_name: str, normalization: str) -> Path:
+    """Store the embeddings of every split of ``ds_name`` and return the store directory.
+
+    Args:
+        cfg: Run configuration resolved for the dataset.
+        preset: The resolved model preset.
+        ds_name: Dataset name.
+        normalization: Normalization recorded in result rows and the store key.
+
+    Returns:
+        The store directory holding every split.
+    """
+    temporal = cfg.temporal
+    assert temporal is not None
+    bench = get_bench_dataset_class(ds_name)()
+    bands = tuple(spec.name for spec in bench.resolve_band_specs(cfg.input.bands))
+    per_frame = temporal.encoder_mode == "per_frame"
+    layer = cfg.segmentation.layers[0] if per_frame else None
+    key = StoreKey(
+        model=preset.name,
+        target=preset.target,
+        kwargs=preset.kwargs,
+        normalization=normalization,
+        bands=bands,
+        image_size=cfg.input.image_size,
+        dataset=ds_name,
+        input_config=temporal.input_config,
+        steps=temporal.steps,
+        cloud_mask=temporal.cloud_mask,
+        encoder_mode=temporal.encoder_mode,
+        cache_dtype=cfg.segmentation.cache_dtype,
+        layer=layer,
+    )
+    splits = _series_splits(cfg, bench)
+    encoder = LazyEncoder(
+        lambda: _build_encoder(cfg, preset, bench, splits),
+        mode=temporal.encoder_mode,
+        layer=layer,
+        time_axis="per_frame" if per_frame else native_time_axis(preset),
+    )
+    return ensure_store(
+        Path(temporal.embedding_dir),
+        key,
+        splits,
+        encoder,
+        batch_size=cfg.runtime.batch_size,
+        num_workers=cfg.runtime.workers,
+    )
+
+
+def label_subset(
+    directory: Path, ds_name: str, n_train: int, ratio: float, seed: int
+) -> np.ndarray:
+    """Return the training subset of ``ratio`` and ``seed``, recorded once in ``directory``.
+
+    The file ``<dataset>_r<ratio>_s<seed>.txt`` is written on first use and checked afterwards.
+
+    Raises:
+        ValueError: If a recorded subset differs, which means the training split changed.
+    """
+    indices = label_subset_indices(n_train, ratio, seed)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{sanitize_name(ds_name)}_r{format_setup_value(ratio)}_s{seed}.txt"
+    if not path.exists():
+        write_label_subset(path, indices)
+    elif not np.array_equal(read_label_subset(path), indices):
+        raise ValueError(f"{path} records another subset; the training split has changed.")
+    return indices
+
+
+def _head_factory(
+    cfg: RunConfig, *, fused: bool, channels: int, steps: int, num_classes: int
+) -> Callable[[], TemporalHead]:
+    """Return a builder of the configured aggregator and decoder for stored embeddings.
+
+    Raises:
+        ValueError: If the aggregator setting disagrees with the stored time axis.
+    """
+    temporal = cfg.temporal
+    assert temporal is not None
+    if fused and temporal.aggregator != NO_AGGREGATOR:
+        raise ValueError(
+            "The encoder fuses time, so its embeddings take no temporal aggregator; set "
+            f"temporal.aggregator: {NO_AGGREGATOR}."
+        )
+    if not fused and temporal.aggregator == NO_AGGREGATOR:
+        raise ValueError(
+            f"The stored embeddings keep one map per frame; temporal.aggregator "
+            f"{NO_AGGREGATOR!r} needs an encoder that fuses time."
+        )
+
+    def build() -> TemporalHead:
+        aggregator = None
+        if not fused:
+            aggregator = AGGREGATORS.build(
+                temporal.aggregator,
+                channels=channels,
+                steps=steps,
+                positional_encoding=temporal.positional_encoding,
+            )
+        decoder = DECODERS.build(
+            temporal.decoder,
+            in_channels=channels if aggregator is None else aggregator.out_channels,
+            num_outputs=num_classes,
+            widths=temporal.decoder_widths,
+        )
+        return TemporalHead(aggregator, decoder)
+
+    return build
+
+
+def head_recipe(cfg: RunConfig, void_class: int | None) -> HeadRecipe:
+    """Return the head recipe of the ``segmentation`` and ``temporal`` sections.
+
+    A dataset's void class replaces ``segmentation.ignore_index`` in the loss and is left out of
+    the mIoU average.
+    """
+    temporal = cfg.temporal
+    assert temporal is not None
+    return dataclasses.replace(
+        HeadRecipe.from_segmentation(cfg.segmentation),
+        ignore_index=cfg.segmentation.ignore_index if void_class is None else void_class,
+        exclude_labels=() if void_class is None else (void_class,),
+        warmup_epochs=temporal.warmup_epochs,
+        grad_clip_norm=temporal.grad_clip_norm,
+        augment_dihedral=temporal.augment_dihedral,
+    )
+
+
+@dataclass(frozen=True)
+class TemporalOutcome:
+    """A trained head's test scores.
+
+    Attributes:
+        training: The trained head with its per-epoch curves.
+        confusions: Per-sample test confusion matrices (N, K, K).
+        miou: Pooled test mIoU, the headline.
+        sample_miou: Each test sample's mIoU (N,).
+        ci: Bootstrap interval of the pooled mIoU over test samples.
+        feature_dim: Channels of the stored embeddings.
+        n_train: Training samples after label subsampling.
+        n_val: Validation samples.
+        n_test: Test samples.
+    """
+
+    training: HeadTrainingResult
+    confusions: torch.Tensor
+    miou: float
+    sample_miou: torch.Tensor
+    ci: tuple[float, float]
+    feature_dim: int
+    n_train: int
+    n_val: int
+    n_test: int
+
+
+def bootstrap_pooled_miou(
+    confusions: torch.Tensor, exclude_labels: Sequence[int], n_boot: int, seed: int
+) -> tuple[float, float]:
+    """Return the central :data:`_CI` % bootstrap interval of the pooled mIoU over samples.
+
+    Like :func:`~geo_eval_harness.results.bootstrap_miou`, but leaves ``exclude_labels`` out of
+    each resample's class average.
+    """
+    generator = torch.Generator().manual_seed(seed)
+    count = len(confusions)
+    scores = torch.tensor(
+        [
+            pooled_miou(
+                confusions[torch.randint(count, (count,), generator=generator)],
+                exclude_labels=exclude_labels,
+            )
+            for _ in range(n_boot)
+        ],
+        dtype=torch.float64,
+    )
+    tail = (100.0 - _CI) / 200.0
+    return float(torch.nanquantile(scores, tail)), float(torch.nanquantile(scores, 1 - tail))
+
+
+def fit_and_score(
+    cfg: RunConfig, directory: Path, subset: np.ndarray, dataset: type[BenchDataset]
+) -> TemporalOutcome:
+    """Train the head on the stored embeddings of the training subset and score the test split."""
+    device = torch.device(cfg.runtime.device)
+    recipe = head_recipe(cfg, dataset.void_class)
+    train = load_split(directory, "train", indices=subset)
+    val, test = load_split(directory, "val"), load_split(directory, "test")
+    features = [split.arrays["features"] for split in (train, val, test)]
+    build = _head_factory(
+        cfg,
+        fused=train.fused,
+        channels=features[0].shape[2],
+        steps=max(array.shape[1] for array in features),
+        num_classes=dataset.num_classes,
+    )
+    training = train_head(build, train, val, recipe=recipe, seed=cfg.runtime.seed, device=device)
+    with torch.autocast(
+        device.type, dtype=torch.float16, enabled=recipe.amp and device.type == "cuda"
+    ):
+        confusions = sample_confusions(
+            training.head,
+            test,
+            batch_size=recipe.batch_size,
+            ignore_index=recipe.ignore_index,
+            device=device,
+        )
+    return TemporalOutcome(
+        training=training,
+        confusions=confusions,
+        miou=pooled_miou(confusions, exclude_labels=recipe.exclude_labels),
+        sample_miou=sample_mious(confusions, exclude_labels=recipe.exclude_labels),
+        ci=bootstrap_pooled_miou(
+            confusions,
+            recipe.exclude_labels,
+            cfg.classification.bootstrap_samples,
+            cfg.runtime.seed,
+        ),
+        feature_dim=features[0].shape[2],
+        n_train=len(train),
+        n_val=len(val),
+        n_test=len(test),
+    )
+
+
+def _record_curves(cfg: RunConfig, meta: dict[str, object], training: HeadTrainingResult) -> None:
+    """Append the per-epoch curves to ``output.epoch_metrics`` when it is set."""
+    if cfg.output.epoch_metrics is None:
+        return
+    identity_keys = ("dataset", "name", "bands", "partition", "image_size", "seed", "config_hash")
+    identity = {key: meta[key] for key in identity_keys} | {"method": METHOD}
+    writer = EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
+    for epoch, (loss, miou) in enumerate(
+        zip(training.train_loss, training.val_miou, strict=True), start=1
+    ):
+        # EpochMetricsWriter.epoch takes probe records; head training reports these two curves.
+        writer._write("epoch", {"epoch": epoch, "train_loss": loss, "val_miou": miou})
+    writer.selected(
+        training.best_epoch,
+        training.val_miou[training.best_epoch - 1],
+        lr=cfg.segmentation.learning_rate,
+        weight_decay=cfg.segmentation.weight_decay,
+    )
+
+
+def temporal_result(
+    cfg: RunConfig, meta: dict[str, object], outcome: TemporalOutcome
+) -> TemporalResult:
+    """Return the result row of a scored temporal run."""
+    temporal = cfg.temporal
+    assert temporal is not None
+    training = outcome.training
+    setup = segmentation_setup_columns(cfg.segmentation) | {"decoder": temporal.decoder}
+    return TemporalResult(
+        **meta,  # type: ignore[arg-type]
+        **setup,
+        **temporal_setup_columns(temporal),
+        method=METHOD,
+        metric_name="mIoU",
+        metric_value=outcome.miou,
+        ci_lower=outcome.ci[0],
+        ci_upper=outcome.ci[1],
+        feature_dim=outcome.feature_dim,
+        best_lr=cfg.segmentation.learning_rate,
+        best_batch_size=cfg.segmentation.batch_size,
+        n_train=outcome.n_train,
+        n_val=outcome.n_val,
+        n_test=outcome.n_test,
+        best_val_epoch=format_setup_value(training.best_epoch),
+        best_val_miou=format_setup_value(training.val_miou[training.best_epoch - 1]),
+    )
+
+
+def run_temporal_dataset(
+    cfg: RunConfig, ds_name: str, csv_path: Path, completed: set[tuple[str, ...]]
+) -> None:
+    """Evaluate one dataset with the temporal protocol unless resume finds its row.
+
+    Args:
+        cfg: The run configuration, before dataset resolution.
+        ds_name: Dataset name.
+        csv_path: Temporal results CSV; sidecars and label subsets are stored beside it.
+        completed: Resume keys of stored rows; empty unless ``output.resume`` is set.
+    """
+    from geo_eval_harness.main import dataset_metadata
+
+    dataset = get_bench_dataset_class(ds_name)
+    cfg, preset = resolve_run_config(cfg, ds_name)
+    validate_temporal_setup(cfg, preset, dataset)
+    temporal = cfg.temporal
+    assert temporal is not None
+    meta: dict[str, object] = {
+        **dataset_metadata(cfg, ds_name, dataset, preset, temporal_config_hash(cfg, preset)),
+        "merge_val": False,
+    }
+    if temporal_row_key(meta | {"method": METHOD}) in completed:
+        logger.info("[%s] Resume: the temporal row is already stored", ds_name)
+        return
+    directory = encode_dataset(cfg, preset, ds_name, str(meta["normalization"]))
+    n_train = len(load_split(directory, "train"))
+    subset = label_subset(
+        csv_path.parent / "label_subsets", ds_name, n_train, temporal.label_ratio, cfg.runtime.seed
+    )
+    outcome = fit_and_score(cfg, directory, subset, dataset)
+    _record_curves(cfg, meta, outcome.training)
+    result = temporal_result(cfg, meta, outcome)
+    write_temporal_result(
+        csv_path,
+        result,
+        confusion=outcome.confusions.sum(dim=0),
+        sample_miou=outcome.sample_miou,
+    )
+    logger.info(
+        "[%s] Temporal test mIoU %.4f (per-sample %.4f, %d/%d training samples)",
+        ds_name,
+        outcome.miou,
+        float(outcome.sample_miou.nanmean()),
+        outcome.n_train,
+        n_train,
+    )
+
+
+def run_temporal(cfg: RunConfig, dataset_names: Sequence[str], csv_path: Path) -> None:
+    """Evaluate every dataset of a run with a ``temporal`` section.
+
+    Args:
+        cfg: The run configuration with a resolved ``runtime.device``.
+        dataset_names: Datasets to evaluate, in order.
+        csv_path: Temporal results CSV, normally ``<output root>/temporal/<model name>.csv``.
+    """
+    completed = completed_temporal_keys(csv_path) if cfg.output.resume else set()
+    for ds_name in dataset_names:
+        run_temporal_dataset(cfg, ds_name, csv_path, completed)

@@ -69,6 +69,10 @@ def load_config(args: argparse.Namespace) -> RunConfig:
                 raise ValueError("input.bands must be rgb, all, or a YAML list of band names")
         else:
             get_bench_dataset_class(dataset).resolve_band_specs(effective.input.bands)
+        if effective.temporal is not None:
+            from ..temporal.runner import validate_temporal_setup
+
+            validate_temporal_setup(effective, preset, get_bench_dataset_class(dataset))
     return config
 
 
