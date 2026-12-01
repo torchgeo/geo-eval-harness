@@ -939,7 +939,6 @@ name = "geo-eval-harness"
 version = "0.5.0"
 source = { editable = "." }
 dependencies = [
-    { name = "cartopy" },
     { name = "einops" },
     { name = "filelock" },
     { name = "geobenchv2" },
@@ -952,7 +951,6 @@ dependencies = [
     { name = "pillow" },
     { name = "pyarrow" },
     { name = "pydantic" },
-    { name = "pyproj" },
     { name = "pyyaml" },
     { name = "rasterio" },
     { name = "safetensors" },
@@ -1023,7 +1021,6 @@ olmoearth = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cartopy", specifier = ">=0.25" },
     { name = "einops", specifier = ">=0.8" },
     { name = "evaluma", marker = "extra == 'dev'", specifier = ">=0.3" },
     { name = "filelock", specifier = ">=3.12" },
@@ -1049,7 +1046,6 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=14" },
     { name = "pydantic", specifier = ">=2.10" },
     { name = "pydata-sphinx-theme", marker = "extra == 'docs'", specifier = ">=0.15" },
-    { name = "pyproj", specifier = ">=3.6.1" },
     { name = "pyproject-fmt", marker = "extra == 'dev'", specifier = ">=2.21" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.2" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7" },

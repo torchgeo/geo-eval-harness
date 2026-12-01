@@ -20,11 +20,13 @@ from geo_eval_harness.geography import (
     NO_GEO,
     STORE_DIR,
     GeoRecord,
+    _natural_earth_countries,
     _v1_origin,
     build_index,
     extract_geography,
     list_geography,
     missing_datasets,
+    reproject_origins,
     write_record,
 )
 
@@ -61,6 +63,52 @@ def test_openearthmap_sar_geography_skips_missing_tags_and_reprojects(
     lon, lat = record.points[0]
     assert -76 < lon < -74
     assert 39 < lat < 41
+
+
+def test_reproject_origins_handles_prefixed_bare_and_wgs84_epsg() -> None:
+    lon, lat = reproject_origins(
+        [
+            (500000.0, 4400000.0, "32618"),
+            (500000.0, 4400000.0, "EPSG:32618"),
+            (10.0, 20.0, "EPSG:4326"),
+        ]
+    )
+    assert lon.shape == (3,)
+    assert lat.shape == (3,)
+    assert np.isclose(lon[0], lon[1])
+    assert np.isclose(lat[0], lat[1])
+    assert -76 < lon[0] < -74
+    assert 39 < lat[0] < 41
+    assert lon[2] == 10.0
+    assert lat[2] == 20.0
+
+
+def test_natural_earth_countries_caches_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self) -> bytes:
+            return b"PK\x05\x06" + b"\x00" * 18
+
+    def fake_urlopen(url: str, *, timeout: int = 60) -> FakeResponse:
+        calls.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr(geography.urllib.request, "urlopen", fake_urlopen)
+    first = _natural_earth_countries(cache_dir=tmp_path)
+    second = _natural_earth_countries(cache_dir=tmp_path)
+
+    assert first == second == tmp_path / "ne_110m_admin_0_countries.zip"
+    assert first.is_file()
+    assert len(calls) == 1
 
 
 @pytest.fixture(scope="module")
