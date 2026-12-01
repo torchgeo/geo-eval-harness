@@ -18,7 +18,7 @@ The ``temporal`` section holds the evaluation axes. Head training reuses ``learn
 ``input_config``
    How each raw series is reduced before encoding: ``every_acquisition``; ``monthly``, ``quarterly``, or ``annual`` per-pixel means of the valid observations in each calendar period, with all years folded onto one calendar year; ``single_date``, the date with the most valid pixels; or ``even`` with ``steps`` evenly spaced dates, which matches the frames of ``input.time_steps`` for the Sentinel-2 schedule.
 ``cloud_mask``
-   Mask cloudy pixels before compositing. PASTIS reads per-patch Sentinel-2 scene-classification masks from ``data/pastis_scl``, which ``scripts/pastis_cloud_masks.py`` creates; the run fails if a patch has none. The mask applies to every channel of a frame and needs Sentinel-2 bands.
+   Mask cloudy pixels before compositing. PASTIS reads per-patch Sentinel-2 scene-classification masks from ``data/pastis_scl``, which ``scripts/pastis_cloud_masks.py`` creates; the run fails if a patch has none. The mask needs Sentinel-2 bands and invalidates every channel of a masked pixel in that frame, Sentinel-1 channels included, although radar is unaffected by clouds. Calendar composites therefore average every channel of a pixel over its unmasked frames only. Native encoders also receive the mask, and TESSERA applies it to its optical branch only.
 ``encoder_mode``
    ``per_frame`` encodes every valid frame as an image and hooks the first (deepest) entry of ``segmentation.layers``, so any image backbone works. ``native`` passes the whole series to a model that declares series support (TESSERA, OlmoEarth with a ``patch_tokens`` preset, ``raw_bands``).
 ``aggregator`` and ``positional_encoding``
@@ -35,7 +35,7 @@ The ``temporal`` section holds the evaluation axes. Head training reuses ``learn
 Protocol
 --------
 
-For each dataset the run loads the train, validation, and test series, composites them, and resizes frames and labels to ``input.image_size`` when it is set. It then encodes all three splits into a store keyed by the model, its kwargs and normalization, the bands, the image size, the dataset, the input configuration, the cloud mask, the encoder mode, the hooked layer, and ``segmentation.cache_dtype``. A store that already holds every split is reused without building the model.
+For each dataset the run loads the train, validation, and test series, composites them, and resizes frames and labels to ``input.image_size`` when it is set. It then encodes all three splits into a store keyed by the model, its kwargs and normalization, the bands, the image size and interpolation, the dataset and training partition, the input configuration, the cloud mask, the encoder mode, the hooked layer, and ``segmentation.cache_dtype``. A store that already holds every split is reused without building the model.
 
 The training subset of ``label_ratio`` is recorded as ``label_subsets/<dataset>_r<ratio>_s<seed>.txt`` beside the results CSV. The head trains with AdamW and cross-entropy, is validated after every epoch with the pooled mIoU of the whole validation split, and is restored to its best validation epoch.
 
