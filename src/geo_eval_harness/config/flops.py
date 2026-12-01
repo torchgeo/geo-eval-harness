@@ -157,6 +157,7 @@ class FlopsConfig(StrictModel):
         explicit_input = self.input.model_dump(exclude_unset=True)
         source = explicit_input.get("band_source", source)
         preset = preset.for_dataset(source)
+        preset.require_encoder()
         # Explicit constructor options also take precedence over dataset overrides.
         preset = preset.model_copy(update={"kwargs": {**preset.kwargs, **self.model.kwargs}})
         inputs = preset.input.model_dump(exclude_unset=True)
