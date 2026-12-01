@@ -2,15 +2,15 @@ import pytest
 import torch
 
 from geo_eval_harness.config.schema import SegmentationConfig
-from geo_eval_harness.segmentation_task import _macro_miou
 from geo_eval_harness.temporal import DECODERS, TemporalAggregator, head_training
 from geo_eval_harness.temporal.head_training import (
     EmbeddingSample,
     HeadRecipe,
     TemporalHead,
-    pooled_confusion,
+    sample_confusions,
     train_head,
 )
+from geo_eval_harness.temporal.metrics import pooled_miou
 
 CPU = torch.device("cpu")
 CLASSES = 3
@@ -99,8 +99,9 @@ def test_head_overfits_a_small_training_set(decoder: str) -> None:
         device=CPU,
     )
 
-    confusion = pooled_confusion(result.head, train, batch_size=4, ignore_index=255, device=CPU)
-    assert _macro_miou(confusion) > 0.9
+    confusions = sample_confusions(result.head, train, batch_size=4, ignore_index=255, device=CPU)
+    assert confusions.shape[0] == len(train)
+    assert pooled_miou(confusions) > 0.9
     assert result.val_miou[result.best_epoch - 1] == max(result.val_miou)
     assert result.train_loss[-1] < result.train_loss[0]
 
@@ -108,14 +109,14 @@ def test_head_overfits_a_small_training_set(decoder: str) -> None:
 def test_best_validation_epoch_is_restored(monkeypatch: pytest.MonkeyPatch) -> None:
     scripted = iter([0.2, 0.5, 0.9, 0.4, 0.9])
     snapshots: list[dict[str, torch.Tensor]] = []
-    real_confusion = head_training.pooled_confusion
+    real_confusion = head_training.sample_confusions
 
     def recording_confusion(head: TemporalHead, *args: object, **kwargs: object) -> torch.Tensor:
         snapshots.append({k: v.clone() for k, v in head.state_dict().items()})
         return real_confusion(head, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(head_training, "pooled_confusion", recording_confusion)
-    monkeypatch.setattr(head_training, "_macro_miou", lambda confusion: next(scripted))
+    monkeypatch.setattr(head_training, "sample_confusions", recording_confusion)
+    monkeypatch.setattr(head_training, "pooled_miou", lambda confusions, **_: next(scripted))
 
     result = train_head(
         _builder, _samples(4, 0), _samples(2, 1), recipe=_recipe(epochs=5), seed=0, device=CPU
@@ -187,3 +188,22 @@ def test_sample_rejects_frame_metadata_of_the_wrong_length() -> None:
             torch.ones(3, dtype=torch.bool),
             torch.zeros(8, 8, dtype=torch.long),
         )
+
+
+def test_validation_miou_leaves_out_excluded_labels(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[int, ...]] = []
+
+    def recording_miou(confusions: torch.Tensor, *, exclude_labels: tuple[int, ...]) -> float:
+        seen.append(exclude_labels)
+        return pooled_miou(confusions, exclude_labels=exclude_labels)
+
+    monkeypatch.setattr(head_training, "pooled_miou", recording_miou)
+    train_head(
+        _builder,
+        _samples(2, 0),
+        _samples(2, 1),
+        recipe=_recipe(epochs=2, exclude_labels=(1,)),
+        seed=0,
+        device=CPU,
+    )
+    assert seen == [(1,), (1,)]

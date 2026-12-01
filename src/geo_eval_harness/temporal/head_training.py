@@ -14,7 +14,7 @@ import torch
 from torch import nn
 
 from geo_eval_harness.config.schema import SegmentationConfig
-from geo_eval_harness.segmentation_task import _macro_miou
+from geo_eval_harness.temporal.metrics import confusion_matrix, pooled_miou
 from geo_eval_harness.temporal.registry import EmbeddingDecoder, TemporalAggregator
 
 
@@ -74,6 +74,7 @@ class HeadRecipe:
         batch_size: Samples per optimizer step and per validation batch.
         scheduler: ``"cosine"`` anneals the learning rate per epoch to 1e-6; ``"none"`` keeps it.
         ignore_index: Label excluded from the loss and the confusion.
+        exclude_labels: Classes left out of the validation mIoU average (e.g. a void class).
         amp: Train and validate under float16 autocast on CUDA; ignored on other devices.
     """
 
@@ -83,6 +84,7 @@ class HeadRecipe:
     batch_size: int
     scheduler: Literal["cosine", "none"]
     ignore_index: int
+    exclude_labels: tuple[int, ...] = ()
     amp: bool = False
 
     @classmethod
@@ -197,7 +199,7 @@ def _check_samples(head: TemporalHead, samples: Sequence[EmbeddingSample], split
 
 
 @torch.no_grad()
-def pooled_confusion(
+def sample_confusions(
     head: TemporalHead,
     samples: Sequence[EmbeddingSample],
     *,
@@ -205,7 +207,7 @@ def pooled_confusion(
     ignore_index: int,
     device: torch.device,
 ) -> torch.Tensor:
-    """Return one ``(K, K)`` confusion (label rows, prediction columns) over all ``samples``.
+    """Return one ``(K, K)`` confusion per sample (label rows, prediction columns).
 
     Pixels labeled ``ignore_index`` are excluded. The head is evaluated in eval mode and left in
     eval mode.
@@ -213,19 +215,13 @@ def pooled_confusion(
     if not samples:
         raise ValueError("Cannot score an empty split.")
     head.eval()
-    counts: list[torch.Tensor] = []
-    classes = 0
+    confusions: list[torch.Tensor] = []
     for batch in _batches(samples, batch_size, device):
         logits = batch.logits(head)
-        classes = logits.shape[1]
-        valid = batch.mask != ignore_index
-        predictions = logits.argmax(dim=1)
-        counts.append(
-            torch.bincount(
-                batch.mask[valid] * classes + predictions[valid], minlength=classes * classes
-            )
+        confusions.append(
+            confusion_matrix(logits.argmax(dim=1), batch.mask, logits.shape[1], ignore_index).cpu()
         )
-    return torch.stack(counts).sum(dim=0).reshape(classes, classes).cpu()
+    return torch.cat(confusions)
 
 
 @dataclass(frozen=True)
@@ -337,14 +333,14 @@ def _fit(  # noqa: PLR0913 -- private continuation of train_head with the same i
             scheduler.step()
         train_loss.append(float(loss_sum) / len(train))
         with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
-            confusion = pooled_confusion(
+            confusions = sample_confusions(
                 head,
                 val,
                 batch_size=recipe.batch_size,
                 ignore_index=recipe.ignore_index,
                 device=device,
             )
-        miou = _macro_miou(confusion)
+        miou = pooled_miou(confusions, exclude_labels=recipe.exclude_labels)
         if math.isnan(miou):
             raise ValueError("The validation split has no labeled pixels.")
         val_miou.append(miou)
