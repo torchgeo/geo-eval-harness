@@ -28,7 +28,7 @@ import logging
 from collections.abc import Callable, Sequence, Sized
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, cast, overload, override
+from typing import Any, Literal, cast, override
 
 import numpy as np
 import torch
@@ -205,26 +205,11 @@ def native_time_axis(preset: ModelPreset) -> TimeAxis:
     return "fused" if fuses_time else "per_frame"
 
 
-def encode_target(target: torch.Tensor) -> torch.Tensor:
-    """Return a float regression target as the int64 bit pattern of its float64 values.
-
-    The embedding store keeps ``(H, W)`` long label maps, so regression targets travel through it
-    losslessly in this form, NaN nodata included; :func:`decode_target` inverts it.
-    """
-    return target.double().contiguous().view(torch.int64)
-
-
-def decode_target(stored: torch.Tensor) -> torch.Tensor:
-    """Return the float32 regression target that :func:`encode_target` stored."""
-    return stored.contiguous().view(torch.float64).float()
-
-
 class CompositedSeries(Dataset[TemporalSeries]):
     """Composite each raw series and optionally resize it with its masks.
 
     Frames are resized with ``interpolation``; the label map, a float regression target, and
-    ``pixel_valid`` use ``nearest-exact``, as image runs resize their masks. A float regression
-    target is returned through :func:`encode_target` for the embedding store.
+    ``pixel_valid`` use ``nearest-exact``, as image runs resize their masks.
 
     Args:
         series: Raw :class:`TemporalSeries` items.
@@ -258,7 +243,7 @@ class CompositedSeries(Dataset[TemporalSeries]):
         if target.shape != sample.mask.shape:
             size = (sample.mask.shape[0], sample.mask.shape[1])
             target = F.interpolate(target[None, None], size, mode="nearest-exact")[0, 0]
-        return dataclasses.replace(sample, mask=encode_target(target))
+        return dataclasses.replace(sample, mask=target)
 
     def _resized(self, sample: TemporalSeries) -> TemporalSeries:
         if self.resize is None or sample.frames.shape[-2:] == (self.resize.image_size,) * 2:
@@ -510,28 +495,6 @@ def _task(dataset: type[BenchDataset]) -> Literal["segmentation", "regression"]:
     return "regression" if dataset.task == "regression" else "segmentation"
 
 
-class _DecodedTargets(Sequence[EmbeddingSample]):
-    """Serve stored samples with their regression targets decoded by :func:`decode_target`."""
-
-    def __init__(self, split: Sequence[EmbeddingSample]) -> None:
-        self.split = split
-
-    def __len__(self) -> int:
-        return len(self.split)
-
-    @overload
-    def __getitem__(self, index: int) -> EmbeddingSample: ...
-
-    @overload
-    def __getitem__(self, index: slice) -> "_DecodedTargets": ...
-
-    def __getitem__(self, index: int | slice) -> "EmbeddingSample | _DecodedTargets":
-        if isinstance(index, slice):
-            return _DecodedTargets(self.split[index])
-        sample = self.split[index]
-        return dataclasses.replace(sample, mask=decode_target(sample.mask))
-
-
 @dataclass(frozen=True)
 class _FittedHead:
     training: HeadTrainingResult
@@ -556,18 +519,15 @@ def _fit_head(
         steps=max(array.shape[1] for array in features),
         num_classes=dataset.num_classes,
     )
-    splits: list[Sequence[EmbeddingSample]] = [train, val, test]
-    if recipe.task == "regression":
-        splits = [_DecodedTargets(split) for split in splits]
     training = train_head(
         build,
-        splits[0],
-        splits[1],
+        train,
+        val,
         recipe=recipe,
         seed=cfg.runtime.seed,
         device=torch.device(cfg.runtime.device),
     )
-    return _FittedHead(training, splits[2], features[0].shape[2], len(train), len(val))
+    return _FittedHead(training, test, features[0].shape[2], len(train), len(val))
 
 
 @dataclass(frozen=True)

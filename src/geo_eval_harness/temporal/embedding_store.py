@@ -3,11 +3,13 @@
 A store is one directory per :class:`StoreKey` under the configured root::
 
     <root>/<sha256 of the key>/
-        manifest.json          key fields, storage dtype, time axis, per-split shapes, commit, time
+        manifest.json          key fields, storage dtype, time axis, per-split shapes, mask dtype,
+                               commit, time
         <split>/features.npy   (N, T_out, D, h, w) embeddings in the storage dtype
         <split>/doy.npy        (N, T) long day of year of each input frame; 0 for padding
         <split>/frame_valid.npy  (N, T) bool input frame validity
-        <split>/mask.npy       (N, H, W) long label maps
+        <split>/mask.npy       (N, H, W) int64 label maps, or float32 regression targets with NaN
+                               for no data
         <split>/sample_ids.npy (N,) long positions of the samples in the encoded dataset
 
 Each split is encoded into ``<split>.partial`` and renamed when complete, then listed in the
@@ -42,11 +44,13 @@ from geo_eval_harness.temporal.series import TemporalBatch, TemporalSeries, coll
 logger = logging.getLogger(__name__)
 
 #: Version of the on-disk layout; part of every key digest.
-STORE_FORMAT = 2
+STORE_FORMAT = 3
 
 _MANIFEST = "manifest.json"
 _STORAGE_DTYPES = {"float16": np.float16, "float32": np.float32}
 _ARRAYS = ("features", "doy", "frame_valid", "mask")
+#: Stored dtype of label maps and of regression targets.
+_MASK_DTYPES = {False: np.int64, True: np.float32}
 
 type TimeAxis = Literal["per_frame", "fused"]
 
@@ -326,6 +330,8 @@ def _encode_split(  # noqa: PLR0913 -- private worker of ensure_store with the s
 ) -> dict[str, list[int]]:
     """Encode ``dataset`` into ``target`` and return the array shapes.
 
+    Masks keep the dataset's kind: int64 label maps or float32 regression targets.
+
     Batches are written as chunk files first because ``T`` may differ between batches; the
     chunks are then copied into one end-padded memory-mapped array per field.
     """
@@ -345,8 +351,13 @@ def _encode_split(  # noqa: PLR0913 -- private worker of ensure_store with the s
             "features": features.numpy().astype(storage_dtype),
             "doy": batch.doy.numpy().astype(np.int64),
             "frame_valid": batch.frame_valid.numpy(),
-            "mask": batch.mask.numpy().astype(np.int64),
+            "mask": batch.mask.numpy().astype(_MASK_DTYPES[batch.mask.is_floating_point()]),
         }
+        if (
+            index
+            and arrays["mask"].dtype != np.load(chunks / "000000_mask.npy", mmap_mode="r").dtype
+        ):
+            raise ValueError("A split mixes label maps and regression targets.")
         for name, array in arrays.items():
             np.save(chunks / f"{index:06d}_{name}.npy", array)
         count += len(batch.mask)
@@ -450,10 +461,17 @@ def ensure_store(  # noqa: PLR0913 -- location, key, data, encoder, and loader s
                 batch_size=batch_size,
                 num_workers=num_workers,
             )
+            mask_dtype = np.load(staged / "mask.npy", mmap_mode="r").dtype.name
+            stored = {entry["mask_dtype"] for entry in manifest["splits"].values()}
+            if stored - {mask_dtype}:
+                raise ValueError(
+                    f"{directory} holds {stored.pop()} masks; the {split} split has {mask_dtype}"
+                )
             os.replace(staged, directory / split)
             manifest["splits"][split] = {
                 "samples": shapes["sample_ids"][0],
                 "shapes": shapes,
+                "mask_dtype": mask_dtype,
                 "git_commit": _git_commit(),
                 "created": datetime.now(UTC).isoformat(),
             }

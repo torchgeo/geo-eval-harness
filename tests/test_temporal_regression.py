@@ -21,7 +21,7 @@ from geo_eval_harness.temporal.metrics import (
     squared_errors,
 )
 from geo_eval_harness.temporal.registry import AGGREGATORS, COMPOSITORS, DECODERS
-from geo_eval_harness.temporal.runner import CompositedSeries, decode_target
+from geo_eval_harness.temporal.runner import CompositedSeries
 from geo_eval_harness.temporal.series import TemporalSeries
 
 
@@ -116,7 +116,7 @@ def test_regression_needs_float_targets() -> None:
         )
 
 
-def test_composited_series_resizes_float_targets_and_stores_them_losslessly() -> None:
+def test_composited_series_resizes_float_targets_without_casting() -> None:
     target = torch.arange(16.0).reshape(4, 4) + 0.1
     target[1, 1] = float("nan")
     raw = TemporalSeries(
@@ -127,12 +127,11 @@ def test_composited_series_resizes_float_targets_and_stores_them_losslessly() ->
         mask=target,
     )
     kept = CompositedSeries([raw], COMPOSITORS.build("every_acquisition"), None)[0]
-    assert kept.mask.dtype == torch.long
-    torch.testing.assert_close(decode_target(kept.mask), target, equal_nan=True)
+    assert kept.mask is target
 
     resized = CompositedSeries(
         [raw], COMPOSITORS.build("every_acquisition"), _ResizeTransform(2, "bilinear")
     )[0]
     assert resized.frames.shape == (1, 2, 2, 2)
     expected = torch.tensor([[float("nan"), 7.1], [13.1, 15.1]])
-    torch.testing.assert_close(decode_target(resized.mask), expected, equal_nan=True)
+    torch.testing.assert_close(resized.mask, expected, equal_nan=True)
