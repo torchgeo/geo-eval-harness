@@ -224,7 +224,7 @@ def test_offline_run_writes_rmse_rows_and_sidecars(
     for row in rows:
         assert (row["dataset"], row["method"], row["num_classes"]) == (
             "biomassters",
-            "seg-temporal",
+            "reg-temporal",
             1,
         )
         assert (row["n_train"], row["n_val"], row["n_test"]) == (2, 1, 2)

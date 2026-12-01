@@ -56,7 +56,7 @@ The headline is the pooled test mIoU: per-sample confusion matrices are summed b
 Results and resume
 ------------------
 
-Rows go to ``<output root>/temporal/<model name>.csv`` with method ``seg-temporal``. Besides the segmentation setup columns, each row records ``input_config``, ``temporal_steps``, ``cloud_mask``, ``encoder_mode``, ``aggregator``, ``positional_encoding``, ``decoder_widths``, and ``label_ratio``; ``decoder`` holds the temporal decoder. Each row has an ``.npz`` sidecar in ``<output root>/temporal/<model name>/`` with the pooled test confusion matrix and every test sample's mIoU, whose mean is the per-sample mIoU. With ``output.epoch_metrics`` set, the training loss and validation mIoU of every epoch are appended there.
+Rows go to ``<output root>/temporal/<model name>.csv`` with method ``seg-temporal`` (``reg-temporal`` for regression, see :ref:`temporal-regression`). Besides the segmentation setup columns, each row records ``input_config``, ``temporal_steps``, ``cloud_mask``, ``encoder_mode``, ``aggregator``, ``positional_encoding``, ``decoder_widths``, and ``label_ratio``; ``decoder`` holds the temporal decoder. Each row has an ``.npz`` sidecar in ``<output root>/temporal/<model name>/`` with the pooled test confusion matrix and every test sample's mIoU, whose mean is the per-sample mIoU. With ``output.epoch_metrics`` set, the training loss and validation mIoU of every epoch are appended there.
 
 The row's ``config_hash`` covers the segmentation hash and every ``temporal`` setting except ``embedding_dir``. ``--resume`` skips a dataset whose row (``mIoU``, or ``RMSE`` for regression) with the same hash is stored, and recomputes it when any axis or the seed changes.
 

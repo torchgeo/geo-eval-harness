@@ -20,7 +20,8 @@ Regression datasets (``task == "regression"``, one float target per pixel with N
 follow the same steps with a one-channel decoder trained on the masked mean squared error and
 selected on the lowest validation RMSE. The test split is scored with RMSE per chip averaged
 over chips (the ``RMSE`` row, the headline) and pooled over all valid pixels (the
-``RMSE_pooled`` row); both rows share a sidecar with the per-chip RMSEs.
+``RMSE_pooled`` row). Both rows have method ``reg-temporal`` and share a sidecar with the
+per-chip RMSEs.
 """
 
 import dataclasses
@@ -738,7 +739,7 @@ def regression_results(
             **meta,  # type: ignore[arg-type]
             **setup,
             **temporal_setup_columns(temporal),
-            method=METHOD,
+            method=REGRESSION_METHOD,
             metric_name=metric_name,
             metric_value=value,
             ci_lower=ci[0],
@@ -777,7 +778,8 @@ def run_temporal_dataset(
         **dataset_metadata(cfg, ds_name, dataset, preset, temporal_config_hash(cfg, preset)),
         "merge_val": False,
     }
-    if temporal_row_key(meta | {"method": METHOD}) in completed:
+    method = REGRESSION_METHOD if dataset.task == "regression" else METHOD
+    if temporal_row_key(meta | {"method": method}) in completed:
         logger.info("[%s] Resume: the temporal row is already stored", ds_name)
         return
     directory = encode_dataset(cfg, preset, ds_name, str(meta["normalization"]))
