@@ -434,6 +434,43 @@ class SegmentationConfig(StrictModel):
         return f"seg-{self.head}{probe}"
 
 
+type InputConfiguration = Literal[
+    "every_acquisition", "monthly", "quarterly", "annual", "single_date", "even"
+]
+
+
+class TemporalConfig(StrictModel):
+    """Time-series evaluation axes; head training reuses the ``segmentation`` section.
+
+    ``input_config`` selects how each raw series is reduced before encoding: every acquisition,
+    valid-observation means per calendar month, quarter or year (series folded onto one calendar
+    year), the single most valid date, or ``steps`` evenly spaced raw dates (``even``).
+    ``encoder_mode`` either encodes each frame as an image (``per_frame``) or passes the series to
+    a backbone that reads it natively (``native``). ``aggregator`` and ``decoder`` name entries of
+    the temporal registries. ``label_ratio`` keeps that fraction of training samples, drawn with
+    the run seed.
+    """
+
+    input_config: InputConfiguration = "monthly"
+    steps: StrictInt | None = Field(default=None, gt=0)
+    cloud_mask: StrictBool = False
+    encoder_mode: Literal["per_frame", "native"] = "per_frame"
+    aggregator: StrictStr = "mean"
+    positional_encoding: Literal["none", "seq_index", "sinusoidal_doy"] = "none"
+    decoder: StrictStr = "unet"
+    decoder_widths: list[Annotated[StrictInt, Field(gt=0)]] = Field(
+        default_factory=lambda: [128, 256, 512], min_length=1
+    )
+    label_ratio: StrictFloat = Field(default=1.0, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def validate_steps(self) -> "TemporalConfig":
+        """Require ``steps`` exactly for the ``even`` input configuration."""
+        if (self.input_config == "even") != (self.steps is not None):
+            raise ValueError("temporal.steps is required for input_config 'even' and only there")
+        return self
+
+
 class RuntimeConfig(StrictModel):
     """Execution settings."""
 
