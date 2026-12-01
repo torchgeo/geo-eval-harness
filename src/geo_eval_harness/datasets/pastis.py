@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any, ClassVar, override
 
 import h5py
@@ -11,6 +12,7 @@ from torch.utils.data import Dataset
 from ..temporal.series import TemporalSeries
 from .base import BandSpec
 from .geobench_v2 import GeoBenchv2, _V2Dataset
+from .pastis_clouds import load_pixel_valid
 
 #: Tortilla row index and metadata id of each sensor's acquisition cube.
 _SENSOR_ROWS: dict[str, tuple[int, str]] = {
@@ -19,6 +21,9 @@ _SENSOR_ROWS: dict[str, tuple[int, str]] = {
     "s1_desc": (2, "s1d"),
 }
 _SEMANTIC_ROW = 3
+
+#: Directory of the per-patch Sentinel-2 cloud-mask sidecars (``scripts/pastis_cloud_masks.py``).
+CLOUD_MASK_ROOT = Path("data/pastis_scl")
 
 
 def _acquisition_dates(rows: Any, tortilla_id: str) -> list[date]:
@@ -43,12 +48,18 @@ class _SeriesDataset(Dataset[TemporalSeries]):
     """Yield each PASTIS patch as a :class:`TemporalSeries` of every primary acquisition.
 
     Secondary sensors contribute, at each primary date, their nearest acquisition in time as
-    extra channels, so all selected bands share the primary schedule.
+    extra channels, so all selected bands share the primary schedule. With ``cloud_root``, each
+    series carries the clear-pixel masks of its Sentinel-2 dates read from that directory.
     """
 
-    def __init__(self, dataset: GeoBenchv2, primary: str) -> None:
+    def __init__(self, dataset: GeoBenchv2, primary: str, cloud_root: Path | None = None) -> None:
         self.dataset = dataset
         self.primary = primary
+        self.cloud_root = cloud_root
+
+    def patch_ids(self) -> list[int]:
+        """Return the PASTIS patch id of every sample, in dataset order."""
+        return [int(value) for value in self.dataset._inner.data_df["patch_id"]]
 
     def __len__(self) -> int:
         return len(self.dataset)
@@ -75,12 +86,20 @@ class _SeriesDataset(Dataset[TemporalSeries]):
                 cube = cube[_nearest_indices(dates, sensor_dates)]
             cubes[sensor] = cube
         images = inner.rearrange_bands(cubes, inner.band_order)
+        pixel_valid = None
+        if self.cloud_root is not None:
+            pixel_valid = load_pixel_valid(
+                self.cloud_root,
+                int(inner.data_df["patch_id"].iloc[index]),
+                [d.year * 10000 + d.month * 100 + d.day for d in dates],
+            )
         return TemporalSeries(
             frames=torch.cat([images[f"image_{sensor}"] for sensor in inner.band_order], dim=1),
             doy=torch.tensor([d.timetuple().tm_yday for d in dates], dtype=torch.long),
             year=torch.tensor([d.year for d in dates], dtype=torch.long),
             frame_valid=torch.ones(len(dates), dtype=torch.bool),
             mask=inner._load_semantic_targets(rows.read(_SEMANTIC_ROW)),
+            pixel_valid=pixel_valid,
         )
 
 
@@ -113,12 +132,15 @@ class _DatedSnapshotDataset(Dataset[dict[str, Any]]):
 class PASTIS(_V2Dataset):
     """Sentinel-2 + SAR crop type segmentation (20 classes).
 
-    Includes ascending and descending SAR orbit passes (``s1_asc``, ``s1_desc``).
+    Includes ascending and descending SAR orbit passes (``s1_asc``, ``s1_desc``). Class 19 is
+    void (unannotated parcels); class 0 is background and is scored.
     """
 
     band_order_strategy = "by_sensor"
     multi_temporal = True
     supports_series = True
+    supports_cloud_mask = True
+    void_class = 19
 
     name = "pastis"
     task = "segmentation"
@@ -155,24 +177,43 @@ class PASTIS(_V2Dataset):
         *,
         bands: tuple[str, ...] | None = None,
         partition: str = "default",
+        cloud_mask: bool = False,
     ) -> Dataset[TemporalSeries]:
         """Return every acquisition of each patch as a :class:`TemporalSeries`.
 
         The schedule follows Sentinel-2 when any S2 band is selected, otherwise the first
         selected sensor. Other sensors are aligned to it by nearest acquisition date and appended
-        as channels in the order of ``bands``. All frames are valid and ``pixel_valid`` is
-        ``None``. The ``even`` compositor reproduces :meth:`get_dataset` with ``time_steps`` for
-        the schedule sensor only; ``time_steps`` subsamples S1 on its own dates instead of
-        aligning it by nearest date.
+        as channels in the order of ``bands``. All frames are valid. ``pixel_valid`` is ``None``
+        unless ``cloud_mask`` attaches the Sentinel-2 clear-pixel masks of
+        :data:`CLOUD_MASK_ROOT`, which applies to every channel of a frame. The ``even``
+        compositor reproduces :meth:`get_dataset` with ``time_steps`` for the schedule sensor
+        only; ``time_steps`` subsamples S1 on its own dates instead of aligning it by nearest date.
+
+        Raises:
+            ValueError: If no band is selected, or ``cloud_mask`` is set without an S2 band.
+            FileNotFoundError: If ``cloud_mask`` is set and a patch of the split has no sidecar.
         """
         sensors = [spec.sensor for spec in self.select_band_specs(bands)]
         if not sensors:
             raise ValueError("PASTIS series need at least one band.")
         primary = "s2" if "s2" in sensors else sensors[0]
+        if cloud_mask and primary != "s2":
+            raise ValueError("PASTIS cloud masks follow the Sentinel-2 schedule; select S2 bands.")
         dataset = super().get_dataset(split, partition=partition, bands=bands)
         if not isinstance(dataset, GeoBenchv2):
             raise TypeError("PASTIS series require the GeoBench V2 adapter.")
-        return _SeriesDataset(dataset, primary)
+        series = _SeriesDataset(dataset, primary, CLOUD_MASK_ROOT if cloud_mask else None)
+        if cloud_mask:
+            missing = [
+                i for i in series.patch_ids() if not (CLOUD_MASK_ROOT / f"{i}.npz").is_file()
+            ]
+            if missing:
+                raise FileNotFoundError(
+                    f"{len(missing)} of {len(series)} PASTIS {split} patches have no cloud-mask "
+                    f"sidecar in {CLOUD_MASK_ROOT} (first: {missing[:5]}); create them with "
+                    "scripts/pastis_cloud_masks.py."
+                )
+        return series
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
