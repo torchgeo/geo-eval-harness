@@ -4,6 +4,7 @@ A temporal run encodes each sample once with a frozen backbone, stores the per-f
 embeddings, then trains an aggregator and a decoder on the stored embeddings.
 """
 
+from geo_eval_harness.temporal.encoding import SeriesEncoder
 from geo_eval_harness.temporal.registry import (
     AGGREGATORS,
     COMPOSITORS,
@@ -22,6 +23,7 @@ __all__ = [
     "Compositor",
     "EmbeddingDecoder",
     "Registry",
+    "SeriesEncoder",
     "TemporalAggregator",
     "TemporalBatch",
     "TemporalSeries",
