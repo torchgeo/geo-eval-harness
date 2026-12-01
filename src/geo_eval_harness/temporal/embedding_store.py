@@ -42,7 +42,7 @@ from geo_eval_harness.temporal.series import TemporalBatch, TemporalSeries, coll
 logger = logging.getLogger(__name__)
 
 #: Version of the on-disk layout; part of every key digest.
-STORE_FORMAT = 1
+STORE_FORMAT = 2
 
 _MANIFEST = "manifest.json"
 _STORAGE_DTYPES = {"float16": np.float16, "float32": np.float32}
@@ -62,6 +62,8 @@ class StoreKey:
         normalization: Effective input normalization of the model.
         bands: Canonical input band names, in order.
         image_size: Input resize side, or ``None`` when images keep their size.
+        interpolation: Resize interpolation of the frames (``InputConfig.interpolation``).
+        partition: Training partition of the dataset.
         dataset: Dataset name.
         input_config: Temporal input configuration (``TemporalConfig.input_config``).
         steps: Steps of the ``even`` input configuration, else ``None``.
@@ -77,6 +79,8 @@ class StoreKey:
     normalization: str
     bands: tuple[str, ...]
     image_size: int | None
+    interpolation: str
+    partition: str
     dataset: str
     input_config: str
     steps: int | None

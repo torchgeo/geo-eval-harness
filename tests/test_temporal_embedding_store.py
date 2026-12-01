@@ -96,6 +96,8 @@ def _key(**overrides: object) -> StoreKey:
         "normalization": "bandspec_zscore",
         "bands": ("b0",),
         "image_size": None,
+        "interpolation": "bilinear",
+        "partition": "default",
         "dataset": "pastis",
         "input_config": "every_acquisition",
         "steps": None,
@@ -265,6 +267,8 @@ def test_key_digest_tracks_the_input_configuration() -> None:
 
     assert base.digest() == _key().digest()
     assert base.digest() != _key(input_config="monthly").digest()
+    assert base.digest() != _key(interpolation="bicubic").digest()
+    assert base.digest() != _key(partition="0.1x_train").digest()
     assert base.digest() != _key(input_config="even", steps=6).digest()
     assert (
         _key(input_config="even", steps=6).digest() != _key(input_config="even", steps=12).digest()

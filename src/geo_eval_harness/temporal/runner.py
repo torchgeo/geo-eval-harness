@@ -321,6 +321,8 @@ def encode_dataset(cfg: RunConfig, preset: ModelPreset, ds_name: str, normalizat
         normalization=normalization,
         bands=bands,
         image_size=cfg.input.image_size,
+        interpolation=cfg.input.interpolation,
+        partition=cfg.input.partition,
         dataset=ds_name,
         input_config=temporal.input_config,
         steps=temporal.steps,
