@@ -45,7 +45,8 @@ def test_patch_linear_projects_each_token_to_a_pixel_block() -> None:
 
     logits = decoder(embedding, (16, 16))
     changed = embedding.clone()
-    changed[:, :, 0, 0] += 1.0
+    # A single channel, since the head layer-normalizes each token over its channels.
+    changed[:, 0, 0, 0] += 1.0
     delta = (decoder(changed, (16, 16)) - logits).abs().sum(dim=(0, 1))
 
     assert logits.shape == (2, 3, 16, 16)
