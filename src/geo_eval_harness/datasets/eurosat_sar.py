@@ -2,8 +2,9 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, cast
 
+import numpy as np
 import rasterio
 import torch
 from torch.utils.data import Dataset
@@ -81,6 +82,11 @@ class EuroSATSAR(BenchDataset):
                 raise FileNotFoundError(f"Missing {path}")
             samples.append((path, self.class_names.index(class_name)))
         return _EuroSATSARSplit(samples, band_indices, transform)
+
+    def split_labels(self, dataset: Dataset) -> np.ndarray:
+        """Return the class index of every scene in the split file's order."""
+        samples = cast(_EuroSATSARSplit, dataset).samples
+        return np.array([label for _, label in samples], dtype=np.int64)
 
 
 class EuroSATSARSpatial(EuroSATSAR):

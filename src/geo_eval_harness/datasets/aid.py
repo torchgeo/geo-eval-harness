@@ -5,9 +5,12 @@ from os import PathLike
 from pathlib import Path
 from typing import ClassVar
 
+import numpy as np
+from torch.utils.data import Dataset
 from torchgeo.datasets import NonGeoClassificationDataset
 from torchgeo.datasets.utils import Sample
 
+from ._labels import image_folder_labels
 from ._transforms import select_bands
 from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
@@ -91,3 +94,7 @@ class AID(BenchDataset):
         return NonGeoClassificationDataset(
             root=str(root / self.directory), transforms=transform, is_valid_file=is_valid_file
         )
+
+    def split_labels(self, dataset: Dataset) -> np.ndarray:
+        """Return the class index of every sample in the split's folder listing."""
+        return image_folder_labels(dataset)

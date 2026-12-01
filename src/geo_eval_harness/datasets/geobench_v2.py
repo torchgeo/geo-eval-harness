@@ -2,8 +2,9 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, Literal, NamedTuple
+from typing import Any, ClassVar, Literal, NamedTuple, cast
 
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
@@ -140,6 +141,12 @@ class GeoBenchv2(Dataset):
     def __getitem__(self, index: int) -> dict:
         return self._inner[index]
 
+    def labels(self) -> np.ndarray:
+        """Return every sample's class index from the upstream metadata table, reading no images."""
+        classes = list(self._inner.classes)  # type: ignore[attr-defined]
+        names = self._inner.data_df["labels"]  # type: ignore[attr-defined]
+        return np.array([classes.index(name) for name in names], dtype=np.int64)
+
 
 class _TimeFirstDataset(Dataset):
     """Return upstream ``(C, T, H, W)`` time series as ``(T, C, H, W)``."""
@@ -240,6 +247,12 @@ class _V2Dataset(BenchDataset):
             **kwargs,
         )
         return dataset if time_steps in (None, 1) else _TimeFirstDataset(dataset)
+
+    def split_labels(self, dataset: Dataset) -> np.ndarray | None:
+        """Return each sample's class index for single-label classification, else ``None``."""
+        if self.task != "classification" or self.multilabel:
+            return None
+        return cast(GeoBenchv2, dataset).labels()
 
 
 class _OffsetMaskV2Dataset(_V2Dataset):

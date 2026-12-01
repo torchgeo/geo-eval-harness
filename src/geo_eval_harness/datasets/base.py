@@ -16,6 +16,7 @@ from geo_eval_harness.bands import BandSpec
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    import numpy as np
     from torch.utils.data import Dataset
 
 __all__ = ["BandSpec", "BenchDataset", "aerial_rgb_bands"]
@@ -158,3 +159,18 @@ class BenchDataset(ABC):
             bands: Tuple of canonical band names to load. ``None`` loads all.
             transform: Optional sample transform callable.
         """
+
+    def split_labels(self, dataset: "Dataset") -> "np.ndarray | None":
+        """Return the label of every sample of a :meth:`get_dataset` split without reading images.
+
+        Few-shot runs use these labels to embed only the training samples their episodes draw.
+        The default ``None`` means the dataset cannot list its labels this way.
+
+        Args:
+            dataset: A split returned by this object's :meth:`get_dataset`.
+
+        Returns:
+            Integer class indices in dataset order, shape ``(len(dataset),)``, or ``None``.
+        """
+        del dataset
+        return None

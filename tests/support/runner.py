@@ -8,7 +8,7 @@ from unittest import mock
 import numpy as np
 import pytest
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Subset
 
 from geo_eval_harness.config.presets import merge_settings, resolve_run_config
 from geo_eval_harness.config.run import RunConfig
@@ -27,6 +27,10 @@ class _DictTensorDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         return {"image": self._images[index], "label": self._labels[index]}
+
+    def labels(self) -> np.ndarray:
+        """List labels like the GeoBench V1 readers that m-eurosat's ``split_labels`` reads."""
+        return self._labels.numpy()
 
 
 def _compose_cfg(output_path: Path, overrides: dict | None = None) -> RunConfig:
@@ -111,8 +115,15 @@ class RunnerMocks(NamedTuple):
     knn: mock.Mock
 
 
-def _embed_split(*_args: object, split: str, **_kwargs: object) -> tuple[np.ndarray, np.ndarray]:
-    return dict(zip(("train", "val", "test"), _synthetic_embeddings(), strict=True))[split]
+def _embed_split(
+    _model: object, loader: DataLoader, *_args: object, split: str, **_kwargs: object
+) -> tuple[np.ndarray, np.ndarray]:
+    features, labels = dict(zip(("train", "val", "test"), _synthetic_embeddings(), strict=True))[
+        split
+    ]
+    if isinstance(loader.dataset, Subset):
+        return features[loader.dataset.indices], labels[loader.dataset.indices]
+    return features, labels
 
 
 @pytest.fixture

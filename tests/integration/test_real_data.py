@@ -120,3 +120,36 @@ def test_real_segmentation_program(tmp_path: Path, *, cached: bool) -> None:
     resumed = run_cli(*arguments, "--resume", cwd=Path.cwd(), timeout=120)
     assert resumed.returncode == 0, cli_output(resumed)
     assert output.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        "m-eurosat",
+        "m-forestnet",
+        "m-so2sat",
+        "m-pv4ger",
+        "m-brick-kiln",
+        "so2sat",
+        "forestnet",
+        "eurosat",
+        "eurosat-spatial",
+        "eurosat-sar",
+        "eurosat-sar-spatial",
+        "resisc45",
+        "ucmerced",
+        "aid",
+        "infrabench-cls",
+        "eurosat-l",
+        "eurosat-l-spatial",
+    ],
+)
+def test_split_labels_match_the_loaded_training_samples(dataset: str) -> None:
+    require_dataset_data(dataset)
+    bench = get_bench_dataset_class(dataset)()
+    train = bench.get_dataset("train", bands=tuple(bench.rgb_bands))
+    labels = bench.split_labels(train)
+    assert labels is not None
+    assert labels.shape == (len(train),)
+    checked = np.random.default_rng(0).choice(len(train), size=min(len(train), 32), replace=False)
+    assert [int(train[i]["label"]) for i in checked] == labels[checked].tolist()

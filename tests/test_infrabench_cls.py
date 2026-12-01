@@ -67,6 +67,7 @@ def test_splits_follow_asset_ids_across_cells(root: Path) -> None:
     train, val, test = (bench.get_dataset(split) for split in ("train", "val", "test"))
     assert (len(train), len(val), len(test)) == (2, 2, 1)
     labels = [int(train[i]["label"]) for i in range(len(train))]
+    assert bench.split_labels(train).tolist() == labels
     assert labels == [
         CLASS_NAMES.index("energy.distribution.other"),
         CLASS_NAMES.index("energy.generation.solar_farm"),

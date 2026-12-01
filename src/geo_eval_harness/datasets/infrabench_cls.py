@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, cast
 
 import numpy as np
 import pandas as pd
@@ -138,3 +138,7 @@ class InfraBenchCLS(BenchDataset):
 
         indices = self.band_indices(bands)
         return InfraBenchSplit(paths, labels, select_bands(indices, len(self.bands), transform))
+
+    def split_labels(self, dataset: Dataset) -> np.ndarray:
+        """Return the asset-type label of every tile in the split."""
+        return np.array(cast(InfraBenchSplit, dataset).labels, dtype=np.int64)

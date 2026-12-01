@@ -63,6 +63,7 @@ def test_eurosat_l_loads_standard_and_spatial_splits(
 
     spatial = EuroSATLSpatial().get_dataset("train")
     assert len(spatial) == 1
+    assert EuroSATLSpatial().split_labels(spatial).tolist() == [9]
     assert int(spatial[0]["label"]) == 9
 
 
@@ -101,7 +102,9 @@ def test_multilabel_landsat_loads_labels_and_extracts_geography(
         root / "index.parquet",
     )
 
-    sample = bench_cls().get_dataset("train", bands=("nir", "red"))[0]
+    split = bench_cls().get_dataset("train", bands=("nir", "red"))
+    assert bench_cls().split_labels(split) is None
+    sample = split[0]
     expected_img = TF.resize(torch.from_numpy(raw[[4, 3]].astype(np.float32)), [tile_size] * 2)
     torch.testing.assert_close(sample["image"], expected_img)
     assert sample["label"].shape == (n_classes,)

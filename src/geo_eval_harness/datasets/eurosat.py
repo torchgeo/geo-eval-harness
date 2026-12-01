@@ -3,10 +3,12 @@
 from collections.abc import Callable
 from typing import ClassVar
 
+import numpy as np
 from torch.utils.data import Dataset
 from torchgeo.datasets import EuroSAT as TGEuroSAT
 from torchgeo.datasets import EuroSATSpatial as TGEuroSATSpatial
 
+from ._labels import image_folder_labels
 from .base import BandSpec, BenchDataset
 
 
@@ -77,6 +79,10 @@ class EuroSAT(BenchDataset):
             bands=band_codes,
             transforms=transform,
         )
+
+    def split_labels(self, dataset: Dataset) -> np.ndarray:
+        """Return the class index of every sample in the split's folder listing."""
+        return image_folder_labels(dataset)
 
 
 class EuroSATSpatial(EuroSAT):
