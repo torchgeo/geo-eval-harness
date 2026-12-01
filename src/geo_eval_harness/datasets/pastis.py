@@ -159,7 +159,9 @@ class PASTIS(_V2Dataset):
         The schedule follows Sentinel-2 when any S2 band is selected, otherwise the first
         selected sensor. Other sensors are aligned to it by nearest acquisition date and appended
         as channels in the order of ``bands``. All frames are valid and ``pixel_valid`` is
-        ``None``.
+        ``None``. The ``even`` compositor reproduces :meth:`get_dataset` with ``time_steps`` for
+        the schedule sensor only; ``time_steps`` subsamples S1 on its own dates instead of
+        aligning it by nearest date.
         """
         sensors = [spec.sensor for spec in self.select_band_specs(bands)]
         if not sensors:

@@ -31,6 +31,9 @@ def test_train_sample_holds_every_s2_acquisition(geobench_v2_root):
     assert sample.frames.isfinite().all()
     assert sample.mask.dtype == torch.long
 
-    legacy = bench.get_dataset("train", bands=bands[:3], time_steps=12)[0]["image"]
+    legacy = bench.get_dataset("train", bands=bands, time_steps=12)[0]["image"]
     even = COMPOSITORS.build("even", steps=12)(sample)
-    assert torch.equal(even.frames[:, :3], legacy)
+    assert even.frames.shape == legacy.shape
+    # Only the S2 schedule channels match; time_steps subsamples S1 on its own dates, while the
+    # series aligns S1 to the S2 dates by nearest acquisition, so vv_asc is not compared.
+    assert torch.equal(even.frames[:, :3], legacy[:, :3])

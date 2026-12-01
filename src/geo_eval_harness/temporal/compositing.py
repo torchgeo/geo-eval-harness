@@ -155,7 +155,10 @@ class EvenCompositor:
     """Keep ``steps`` evenly spaced frames among the frames holding a valid observation.
 
     The selection matches GeoBench V2's ``num_time_steps`` sampling (indices ``int(i * n / steps)``
-    of ``n`` frames), so the ``time_steps`` path and this compositor agree on fully valid series.
+    of ``n`` frames), so on fully valid series this compositor and the ``time_steps`` path select
+    the same frames of the schedule sensor. Channels of other sensors can differ: series datasets
+    align them to the schedule by nearest date, whereas GeoBench V2 subsamples each sensor on its
+    own schedule.
     Series with fewer than ``steps`` valid frames are padded at the front with invalid zero
     frames, as GeoBench V2 pads them.
 
