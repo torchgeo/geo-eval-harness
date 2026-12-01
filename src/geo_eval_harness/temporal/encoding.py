@@ -16,6 +16,9 @@ class SeriesEncoder(Protocol):
 
     #: Channels ``D`` of each output map.
     embed_dim: int
+    #: ``True`` if the encoder fuses time and always returns ``T_out == 1``; ``False`` if it keeps
+    #: one map per input frame and returns ``T_out == T``.
+    fuses_time: bool
 
     def encode_series(
         self,
@@ -29,7 +32,6 @@ class SeriesEncoder(Protocol):
         """Encode ``(B, T, C, H, W)`` frames with ``(B, T)`` dates and validity.
 
         Returns:
-            ``(B, T_out, D, h, w)`` embeddings. ``T_out`` is 1 for encoders that fuse time and
-            ``T`` for encoders that keep one map per input frame.
+            ``(B, T_out, D, h, w)`` embeddings with ``T_out`` set by :attr:`fuses_time`.
         """
         ...

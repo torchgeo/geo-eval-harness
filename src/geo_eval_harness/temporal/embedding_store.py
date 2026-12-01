@@ -107,13 +107,18 @@ class StoreKey:
 class BatchEncoder(Protocol):
     """Map a collated series batch to ``(B, T_out, D, h, w)`` float32 embeddings on the CPU.
 
-    ``T_out`` is either the batch's ``T`` (one map per input frame, zeros on invalid frames) or 1
-    (time fused by the encoder).
+    ``T_out`` is the batch's ``T`` (one map per input frame, zeros on invalid frames) for a
+    ``per_frame`` time axis and 1 for a ``fused`` one.
     """
 
     @property
     def mode(self) -> Literal["per_frame", "native"]:
         """Return the encoder mode of the store key."""
+        ...
+
+    @property
+    def time_axis(self) -> TimeAxis:
+        """Return whether outputs keep one map per frame or fuse time."""
         ...
 
     @property
@@ -143,6 +148,7 @@ class PerFrameEncoder:
     """
 
     mode: Literal["per_frame"] = "per_frame"
+    time_axis: TimeAxis = "per_frame"
 
     def __init__(
         self,
@@ -214,12 +220,15 @@ class NativeEncoder:
     def __init__(self, encoder: SeriesEncoder, *, device: torch.device) -> None:
         if not isinstance(encoder, SeriesEncoder):
             raise TypeError(f"{type(encoder).__name__} does not implement SeriesEncoder")
+        if not isinstance(encoder.fuses_time, bool):
+            raise TypeError("SeriesEncoder.fuses_time must be a bool")
         self.encoder = encoder
         self.device = device
+        self.time_axis: TimeAxis = "fused" if encoder.fuses_time else "per_frame"
 
     @torch.no_grad()
     def __call__(self, batch: TemporalBatch) -> torch.Tensor:
-        """Return ``(B, T_out, D, h, w)`` embeddings, zeroed on invalid frames if ``T_out = T``."""
+        """Return ``(B, T_out, D, h, w)`` embeddings, per-frame ones zeroed on invalid frames."""
         if isinstance(self.encoder, nn.Module):
             self.encoder.eval()
         pixel_valid = batch.pixel_valid
@@ -231,15 +240,17 @@ class NativeEncoder:
             pixel_valid=None if pixel_valid is None else pixel_valid.to(self.device),
         )
         batch_size, steps = batch.frame_valid.shape
-        if out.ndim != 5 or out.shape[0] != batch_size or out.shape[1] not in (1, steps):
+        fused = self.time_axis == "fused"
+        expected = 1 if fused else steps
+        if out.ndim != 5 or out.shape[0] != batch_size or out.shape[1] != expected:
             raise ValueError(
-                f"encode_series must return (B, T_out, D, h, w) with B={batch_size} and T_out in "
-                f"(1, {steps}), got {tuple(out.shape)}"
+                f"encode_series with fuses_time={fused} must return (B, T_out, D, h, w) with "
+                f"B={batch_size} and T_out={expected}, got {tuple(out.shape)}"
             )
         if out.shape[2] != self.encoder.embed_dim:
             raise ValueError(f"expected {self.encoder.embed_dim} channels, got {out.shape[2]}")
         out = out.float().cpu()
-        if out.shape[1] == steps:
+        if not fused:
             out = out * batch.frame_valid[:, :, None, None, None]
         return out
 
@@ -300,12 +311,6 @@ def _pad_time(chunk: np.ndarray, steps: int) -> np.ndarray:
     return np.pad(chunk, pad)
 
 
-def _batch_time_axis(steps_in: int, steps_out: int) -> TimeAxis | None:
-    if steps_in == 1:
-        return None
-    return "per_frame" if steps_out == steps_in else "fused"
-
-
 def _encode_split(  # noqa: PLR0913 -- private worker of ensure_store with the same inputs
     target: Path,
     dataset: Dataset[TemporalSeries],
@@ -314,8 +319,8 @@ def _encode_split(  # noqa: PLR0913 -- private worker of ensure_store with the s
     storage_dtype: type[np.floating],
     batch_size: int,
     num_workers: int,
-) -> tuple[TimeAxis | None, dict[str, list[int]]]:
-    """Encode ``dataset`` into ``target`` and return the observed time axis and array shapes.
+) -> dict[str, list[int]]:
+    """Encode ``dataset`` into ``target`` and return the array shapes.
 
     Batches are written as chunk files first because ``T`` may differ between batches; the
     chunks are then copied into one end-padded memory-mapped array per field.
@@ -329,13 +334,9 @@ def _encode_split(  # noqa: PLR0913 -- private worker of ensure_store with the s
         num_workers=num_workers,
         collate_fn=collate_series,
     )
-    axes: set[TimeAxis] = set()
     count = 0
     for index, batch in enumerate(loader):
         features = encoder(batch)
-        axis = _batch_time_axis(batch.frame_valid.shape[1], features.shape[1])
-        if axis is not None:
-            axes.add(axis)
         arrays = {
             "features": features.numpy().astype(storage_dtype),
             "doy": batch.doy.numpy().astype(np.int64),
@@ -347,15 +348,11 @@ def _encode_split(  # noqa: PLR0913 -- private worker of ensure_store with the s
         count += len(batch.mask)
     if count == 0:
         raise ValueError("Cannot store an empty split.")
-    if len(axes) > 1:
-        raise ValueError(
-            "The encoder returned per-frame maps for some batches and fused maps for others"
-        )
     shapes = {name: _assemble(chunks, name) for name in _ARRAYS}
     shutil.rmtree(chunks)
     np.save(target / "sample_ids.npy", np.arange(count, dtype=np.int64))
     shapes["sample_ids"] = [count]
-    return (axes.pop() if axes else None), shapes
+    return shapes
 
 
 def _assemble(chunks: Path, name: str) -> list[int]:
@@ -408,7 +405,7 @@ def ensure_store(  # noqa: PLR0913 -- location, key, data, encoder, and loader s
 
     Raises:
         ValueError: If the encoder disagrees with ``key``, a stored manifest belongs to another
-            key, a split is empty, or splits disagree on whether time is fused.
+            key or another time axis, or a split is empty.
     """
     if (encoder.mode, encoder.layer) != (key.encoder_mode, key.layer):
         raise ValueError(
@@ -424,11 +421,16 @@ def ensure_store(  # noqa: PLR0913 -- location, key, data, encoder, and loader s
             "key": key.fields(),
             "digest": key.digest(),
             "storage_dtype": key.cache_dtype,
-            "time_axis": None,
+            "time_axis": encoder.time_axis,
             "splits": {},
         }
         if manifest["key"] != key.fields():
             raise ValueError(f"{directory} holds embeddings of another key")
+        if manifest["time_axis"] != encoder.time_axis:
+            raise ValueError(
+                f"{directory} holds {manifest['time_axis']} embeddings; the encoder is "
+                f"{encoder.time_axis}"
+            )
         _discard_leftovers(directory, list(manifest["splits"]))
         for split, dataset in splits.items():
             if split in manifest["splits"]:
@@ -436,7 +438,7 @@ def ensure_store(  # noqa: PLR0913 -- location, key, data, encoder, and loader s
                 continue
             logger.info("Encoding the %s split into %s", split, directory)
             staged = directory / f"{split}.partial"
-            axis, shapes = _encode_split(
+            shapes = _encode_split(
                 staged,
                 dataset,
                 encoder,
@@ -444,13 +446,7 @@ def ensure_store(  # noqa: PLR0913 -- location, key, data, encoder, and loader s
                 batch_size=batch_size,
                 num_workers=num_workers,
             )
-            stored_axis = manifest["time_axis"]
-            if axis is not None and stored_axis is not None and axis != stored_axis:
-                raise ValueError(
-                    f"split {split} has a {axis} time axis; the store is {stored_axis}"
-                )
             os.replace(staged, directory / split)
-            manifest["time_axis"] = stored_axis or axis
             manifest["splits"][split] = {
                 "samples": shapes["sample_ids"][0],
                 "shapes": shapes,

@@ -52,7 +52,7 @@ class FakeSeriesEncoder:
     embed_dim = 2
 
     def __init__(self, *, fused: bool) -> None:
-        self.fused = fused
+        self.fuses_time = fused
         self.calls = 0
 
     def encode_series(
@@ -66,7 +66,7 @@ class FakeSeriesEncoder:
     ) -> torch.Tensor:
         self.calls += 1
         maps = torch.cat([frames, frames + doy[:, :, None, None, None]], dim=2)
-        return maps.mean(dim=1, keepdim=True) if self.fused else maps
+        return maps.mean(dim=1, keepdim=True) if self.fuses_time else maps
 
 
 def _series(steps: int, invalid: tuple[int, ...] = (), seed: int = 0) -> TemporalSeries:
@@ -184,6 +184,25 @@ def test_native_encoder_output_is_served_per_frame_or_aggregated(tmp_path, *, fu
         torch.testing.assert_close(sample.features[:2, 0:1], series.frames)
         assert not sample.features[2:].any()
         assert sample.frame_valid.tolist() == [True, True, False]
+
+
+def test_fused_encoder_on_single_frame_series_is_served_aggregated(tmp_path) -> None:
+    dataset = SeriesList([_series(1, (0,), 0), _series(1, (), 1)])
+
+    directory = ensure_store(
+        tmp_path,
+        _native_key(),
+        {"train": dataset},
+        NativeEncoder(FakeSeriesEncoder(fused=True), device=CPU),
+        batch_size=2,
+    )
+
+    manifest = json.loads((directory / "manifest.json").read_text())
+    assert manifest["time_axis"] == "fused"
+    sample = load_split(directory, "train")[0]
+    assert sample.features.shape == (2, 4, 4)
+    assert sample.doy is None
+    torch.testing.assert_close(sample.features[1], torch.full((4, 4), 10.0))
 
 
 def test_stored_splits_are_reused_and_missing_ones_encoded(tmp_path) -> None:
