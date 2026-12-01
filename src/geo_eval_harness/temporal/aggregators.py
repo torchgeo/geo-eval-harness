@@ -475,3 +475,34 @@ class TemporalConv1dAggregator(_TokenAggregator):
         for block in self.blocks:
             state = block(state, valid)
         return _masked_mean(tokens, valid) + self.readout(_masked_mean(state, valid))
+
+
+@AGGREGATORS.register("stack")
+class StackAggregator(_MaskedAggregator):
+    """Parameter-free stacking of the ``steps`` frame slots along channels (``steps * C``).
+
+    Frame ``t`` fills channels ``t*C`` to ``(t+1)*C - 1``; invalid frames are zero. Shorter series
+    fill the leading slots and leave the rest zero; longer ones are rejected. Slot position is the
+    only temporal signal, so positional encodings other than ``none`` are rejected. With
+    ``steps=1`` this is a single image.
+    """
+
+    def __init__(
+        self, *, channels: int, steps: int, positional_encoding: PositionalEncoding
+    ) -> None:
+        if positional_encoding != "none":
+            raise ValueError(
+                f"StackAggregator encodes frame order by slot, so positional_encoding must be "
+                f"'none', got {positional_encoding!r}"
+            )
+        super().__init__(channels=channels, steps=steps, positional_encoding=positional_encoding)
+        self.out_channels = steps * channels
+
+    @override
+    def _aggregate(
+        self, features: torch.Tensor, doy: torch.Tensor, valid: torch.Tensor
+    ) -> torch.Tensor:
+        steps = features.shape[1]
+        if steps > self.steps:
+            raise ValueError(f"StackAggregator has {self.steps} slots but got {steps} frames")
+        return F.pad(features, (0, 0, 0, 0, 0, 0, 0, self.steps - steps)).flatten(1, 2)
