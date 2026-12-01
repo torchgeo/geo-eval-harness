@@ -46,6 +46,7 @@ from geo_eval_harness.datasets.label_subset import (
 )
 from geo_eval_harness.datasets.loading import _ResizeTransform
 from geo_eval_harness.epoch_metrics import EpochMetricsWriter
+from geo_eval_harness.models.interface import BenchModel
 from geo_eval_harness.results import (
     TemporalResult,
     bootstrap_miou,
@@ -154,7 +155,8 @@ def native_time_axis(preset: ModelPreset) -> TimeAxis:
             fuses time.
     """
     constructor = model_constructor(preset)
-    if not getattr(constructor, "supports_series", False):
+    is_model = isinstance(constructor, type) and issubclass(constructor, BenchModel)
+    if not (is_model and constructor.supports_series):
         raise ValueError(
             f"Model {preset.name!r} does not encode series natively; use encoder_mode 'per_frame'."
         )
