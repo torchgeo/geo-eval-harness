@@ -9,16 +9,22 @@ Metrics go to ``results/models/<model name>.csv``, so rerunning a model touches 
 Profiles go to ``results/profiles/<model name>.csv``.
 Intrinsic-dimension results go to ``results/intrinsic_dim/<model name>.csv``.
 Few-shot probe rows (:class:`FewShotResult`) go to ``results/few_shot/<model name>.csv``.
+Time-series segmentation rows (:class:`TemporalResult`) go to ``results/temporal/<model name>.csv``
+through :func:`write_temporal_result`, which also stores each row's pooled test confusion matrix and
+per-sample mIoUs in an ``.npz`` sidecar (:func:`temporal_sidecar_path`).
 Routine metric runs leave these files untouched.
 :func:`load_results` combines a directory into one DataFrame.
 """
 
+import hashlib
 import io
+import json
 import logging
 import math
 import os
 import re
 import stat
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -85,6 +91,24 @@ NUMERIC_SETUP_COLS = frozenset(
 SELECTION_METRIC = "val_miou"
 
 DEDUP_KEY_COLS = (*_BASE_DEDUP_KEY_COLS, *EPISODE_COLS, *SETUP_COLS)
+
+#: Temporal axes of :class:`TemporalResult`; they extend the dedup key of temporal rows.
+TEMPORAL_COLS = (
+    "input_config",
+    "temporal_steps",
+    "cloud_mask",
+    "encoder_mode",
+    "aggregator",
+    "positional_encoding",
+    "decoder_widths",
+    "label_ratio",
+)
+
+#: Dedup key of temporal rows. Rows without the temporal columns key them as empty.
+TEMPORAL_DEDUP_KEY_COLS = (*DEDUP_KEY_COLS, *TEMPORAL_COLS)
+
+_NUMERIC_KEY_COLS = NUMERIC_SETUP_COLS | {"temporal_steps", "label_ratio"}
+_OPTIONAL_KEY_COLS = (*EPISODE_COLS, *SETUP_COLS, *TEMPORAL_COLS)
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
@@ -226,22 +250,22 @@ def train_only_linear_rows(df: pd.DataFrame) -> pd.Series:
 
 
 def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
-    """Keep one row per measurement group in :data:`DEDUP_KEY_COLS`.
+    """Keep one row per measurement group in :data:`TEMPORAL_DEDUP_KEY_COLS`.
 
     A hashed row wins over an unhashed one; among hashed rows the last appended wins.
-    Files without the episode or setup columns key them as empty.
+    Files without the episode, setup, or temporal columns key them as empty.
     A train-only linear probe and one refit on train plus validation are separate groups.
     """
     missing = [c for c in _BASE_DEDUP_KEY_COLS if c not in df.columns]
     if missing or "config_hash" not in df.columns:
         return df
     has_hash = df["config_hash"].fillna("").astype(str).str.len() > 0
-    key_df = df.reindex(columns=list(DEDUP_KEY_COLS))
+    key_df = df.reindex(columns=list(TEMPORAL_DEDUP_KEY_COLS))
     cell_fns = [
-        _canonical_setup_cell if c in NUMERIC_SETUP_COLS else _canonical_key_cell
-        for c in DEDUP_KEY_COLS
+        _canonical_setup_cell if c in _NUMERIC_KEY_COLS else _canonical_key_cell
+        for c in TEMPORAL_DEDUP_KEY_COLS
     ]
-    optional = [*EPISODE_COLS, *SETUP_COLS]
+    optional = list(_OPTIONAL_KEY_COLS)
     key_df[optional] = key_df[optional].astype(object).fillna("")
     key = key_df.apply(
         lambda row: tuple(fn(v) for fn, v in zip(cell_fns, row, strict=True)), axis=1
@@ -458,19 +482,6 @@ class TemporalResult(EvaluationResult):
     label_ratio: str
 
 
-#: Temporal axes of :class:`TemporalResult`; they extend the dedup key of temporal rows.
-TEMPORAL_COLS = (
-    "input_config",
-    "temporal_steps",
-    "cloud_mask",
-    "encoder_mode",
-    "aggregator",
-    "positional_encoding",
-    "decoder_widths",
-    "label_ratio",
-)
-
-
 def temporal_setup_columns(temporal: TemporalConfig) -> dict[str, str | None]:
     """Map a temporal config to the :data:`TEMPORAL_COLS` cells of its result rows."""
     columns: dict[str, object] = {
@@ -568,3 +579,112 @@ def append_rows_atomic(path: str, rows: list[dict[str, Any]]) -> None:
                     return
             f.flush()
             os.fsync(f.fileno())
+
+
+@dataclass(frozen=True)
+class TemporalSidecar:
+    """Arrays stored beside a :class:`TemporalResult` row.
+
+    Attributes:
+        confusion: Pooled test confusion matrix (K, K), int64, true labels as rows.
+        sample_miou: Each test sample's mIoU (N,), float64; NaN for samples without a scored
+            class. Its NaN-skipping mean is the per-sample mIoU.
+    """
+
+    confusion: np.ndarray
+    sample_miou: np.ndarray
+
+
+def temporal_row_id(row: Mapping[str, object]) -> str:
+    """Return a short hash of a temporal row's :data:`TEMPORAL_DEDUP_KEY_COLS` cells.
+
+    Rows that :func:`load_results` treats as one measurement share an id, so a rerun replaces
+    the sidecar of the row it supersedes. Missing, ``None``, and NaN cells key as empty.
+    """
+    cells = []
+    for col in TEMPORAL_DEDUP_KEY_COLS:
+        value = row.get(col)
+        if value is None or (isinstance(value, float) and math.isnan(value)):
+            cells.append("")
+        elif col in _NUMERIC_KEY_COLS:
+            cells.append(_canonical_setup_cell(value))
+        else:
+            cells.append(_canonical_key_cell(value))
+    return hashlib.sha256(json.dumps(cells).encode()).hexdigest()[:16]
+
+
+def temporal_sidecar_path(csv_path: str | Path, row: Mapping[str, object]) -> Path:
+    """Return the sidecar of ``row`` stored with ``csv_path``: ``<csv dir>/<csv stem>/<id>.npz``.
+
+    Args:
+        csv_path: CSV holding the temporal rows, normally ``temporal/<model name>.csv``.
+        row: A temporal result row, as written or as read back from the CSV.
+    """
+    path = Path(csv_path)
+    return path.parent / path.stem / f"{temporal_row_id(row)}.npz"
+
+
+def _save_npz_atomic(path: Path, arrays: dict[str, np.ndarray]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged_path: Path | None = None
+    try:
+        with NamedTemporaryFile(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as staged:
+            staged_path = Path(staged.name)
+            np.savez(staged, **arrays)
+            staged.flush()
+            os.fsync(staged.fileno())
+        os.replace(staged_path, path)
+    finally:
+        if staged_path is not None:
+            staged_path.unlink(missing_ok=True)
+
+
+def write_temporal_result(
+    csv_path: str | Path,
+    result: TemporalResult,
+    *,
+    confusion: np.ndarray | torch.Tensor,
+    sample_miou: np.ndarray | torch.Tensor,
+) -> Path:
+    """Append a temporal row to ``csv_path`` and store its sidecar arrays.
+
+    The sidecar is written first, so a stored row always has one; an interrupted write leaves
+    at most a sidecar that the rerun overwrites.
+
+    Args:
+        csv_path: Temporal results CSV, normally ``<output root>/temporal/<model name>.csv``.
+        result: The row to append.
+        confusion: Pooled test confusion matrix (K, K), true labels as rows.
+        sample_miou: Per-sample test mIoUs (N,).
+
+    Returns:
+        The sidecar path.
+    """
+    confusion = torch.as_tensor(confusion).cpu().numpy().astype(np.int64)
+    sample_miou = torch.as_tensor(sample_miou).cpu().numpy().astype(np.float64)
+    if confusion.ndim != 2 or confusion.shape[0] != confusion.shape[1]:
+        raise ValueError(f"Expected a square (K, K) confusion matrix, got {confusion.shape}")
+    if sample_miou.ndim != 1:
+        raise ValueError(f"Expected per-sample mIoUs of shape (N,), got {sample_miou.shape}")
+    row = result.to_row()
+    sidecar = temporal_sidecar_path(csv_path, row)
+    _save_npz_atomic(sidecar, {"confusion": confusion, "sample_miou": sample_miou})
+    Path(csv_path).parent.mkdir(parents=True, exist_ok=True)
+    append_rows_atomic(str(csv_path), [row])
+    return sidecar
+
+
+def load_temporal_sidecar(csv_path: str | Path, row: Mapping[str, object]) -> TemporalSidecar:
+    """Load the sidecar arrays of a temporal row written by :func:`write_temporal_result`.
+
+    Args:
+        csv_path: CSV holding the row.
+        row: The row, for example one record of :func:`load_results` on the CSV's directory.
+
+    Returns:
+        The stored arrays.
+    """
+    with np.load(temporal_sidecar_path(csv_path, row)) as arrays:
+        return TemporalSidecar(confusion=arrays["confusion"], sample_miou=arrays["sample_miou"])
