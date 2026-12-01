@@ -244,7 +244,6 @@ def test_schema_limits_aggregator_none(temporal: dict[str, Any]) -> None:
         ({"temporal": {"aggregator": "median"}}, "Unknown temporal aggregator"),
         ({"temporal": {"decoder": "fpn"}}, "Unknown embedding decoder"),
         ({"temporal": {"warmup_epochs": 3}}, "warmup_epochs"),
-        ({"temporal": {"encoder_mode": "native"}}, "does not encode series natively"),
         ({"segmentation": {"layers": []}}, "sets no segmentation.layers"),
     ],
 )
@@ -265,6 +264,16 @@ def test_config_rejects_unusable_temporal_runs(
         _run(cli_main, tmp_path, config, "--dry-run")
     assert error.value.code == 2
     assert message in capsys.readouterr().err
+
+
+def test_native_model_capability_is_checked_at_run_time_not_in_dry_runs(
+    tmp_path: Path, cli_main: Callable[[list[str]], None]
+) -> None:
+    config = _config(tmp_path, _CONV)
+    config["temporal"] = {**config["temporal"], "encoder_mode": "native"}
+    _run(cli_main, tmp_path, config, "--dry-run")
+    with pytest.raises(ValueError, match="does not encode series natively"):
+        _run(cli_main, tmp_path, config)
 
 
 def test_pastis_cloud_masks_attach_pixel_validity(

@@ -92,7 +92,11 @@ _SPLITS = ("train", "val", "test")
 
 
 def validate_temporal_setup(
-    cfg: RunConfig, preset: ModelPreset, dataset: type[BenchDataset]
+    cfg: RunConfig,
+    preset: ModelPreset,
+    dataset: type[BenchDataset],
+    *,
+    check_model: bool = True,
 ) -> None:
     """Reject a resolved temporal run that cannot evaluate ``dataset``, without loading data.
 
@@ -100,6 +104,8 @@ def validate_temporal_setup(
         cfg: Run configuration resolved for ``dataset`` (see ``resolve_run_config``).
         preset: The resolved model preset.
         dataset: The dataset class.
+        check_model: Import the model class to check that it encodes series natively. Config
+            loading and dry runs pass ``False`` so optional model dependencies stay unimported.
 
     Raises:
         ValueError: If the dataset is not a series segmentation dataset, lacks a requested cloud
@@ -126,7 +132,8 @@ def validate_temporal_setup(
             "Empirical RCF fits its filters to images; temporal runs do not support it."
         )
     if temporal.encoder_mode == "native":
-        native_time_axis(preset)
+        if check_model:
+            native_time_axis(preset)
     elif not cfg.segmentation.layers:
         raise ValueError(
             f"per_frame encoding hooks the deepest segmentation layer; {preset.name!r} sets no "

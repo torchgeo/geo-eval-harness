@@ -72,7 +72,9 @@ def load_config(args: argparse.Namespace) -> RunConfig:
         if effective.temporal is not None:
             from ..temporal.runner import validate_temporal_setup
 
-            validate_temporal_setup(effective, preset, get_bench_dataset_class(dataset))
+            validate_temporal_setup(
+                effective, preset, get_bench_dataset_class(dataset), check_model=False
+            )
     return config
 
 
