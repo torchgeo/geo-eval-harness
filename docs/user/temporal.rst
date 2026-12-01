@@ -1,0 +1,68 @@
+Time-series segmentation
+========================
+
+A run with a ``temporal`` section evaluates a frozen encoder on time-series segmentation datasets, currently PASTIS. Each acquisition series is reduced to an input configuration, encoded once, and stored on disk. A temporal aggregator and an embedding decoder are then trained on the stored embeddings, so runs that differ only in the head reuse the same embeddings without loading the model.
+
+.. code-block:: console
+
+   $ geo-eval-harness run --config docs/examples/temporal-run.yaml --dry-run
+   $ geo-eval-harness run --config docs/examples/temporal-run.yaml --resume
+
+Download the :download:`example configuration </examples/temporal-run.yaml>`.
+
+Axes
+----
+
+The ``temporal`` section holds the evaluation axes. Head training reuses ``learning_rate``, ``weight_decay``, ``epochs``, ``batch_size``, ``scheduler``, ``ignore_index``, ``cache_dtype``, and ``amp`` from the ``segmentation`` section.
+
+``input_config``
+   How each raw series is reduced before encoding: ``every_acquisition``; ``monthly``, ``quarterly``, or ``annual`` per-pixel means of the valid observations in each calendar period, with all years folded onto one calendar year; ``single_date``, the date with the most valid pixels; or ``even`` with ``steps`` evenly spaced dates, which matches the frames of ``input.time_steps`` for the Sentinel-2 schedule.
+``cloud_mask``
+   Mask cloudy pixels before compositing. PASTIS reads per-patch Sentinel-2 scene-classification masks from ``data/pastis_scl``, which ``scripts/pastis_cloud_masks.py`` creates; the run fails if a patch has none. The mask applies to every channel of a frame and needs Sentinel-2 bands.
+``encoder_mode``
+   ``per_frame`` encodes every valid frame as an image and hooks the first (deepest) entry of ``segmentation.layers``, so any image backbone works. ``native`` passes the whole series to a model that declares series support (TESSERA, OlmoEarth with a ``patch_tokens`` preset, ``raw_bands``).
+``aggregator`` and ``positional_encoding``
+   Reduce per-frame embeddings to one map: ``mean``, ``max``, ``mean_max``, ``mean_std``, ``mean_mlp``, ``concat_linear``, ``concat_mlp``, ``attn_pool``, ``ltae``, ``temporal_transformer``, ``temporal_conv1d``, or the parameter-free ``stack``. Positional encodings are ``none``, ``seq_index``, or ``sinusoidal_doy``; order-free aggregators accept ``none`` only. Encoders that fuse time themselves (TESSERA) produce one map per series and need ``aggregator: none``; this is checked once the embeddings are stored.
+``decoder`` and ``decoder_widths``
+   ``unet`` (one level per width), ``linear``, or ``patch_linear``.
+``label_ratio``
+   Fraction of training samples kept, drawn with ``runtime.seed``. Smaller ratios select subsets of larger ones for the same seed.
+``warmup_epochs``, ``grad_clip_norm``, ``augment_dihedral``
+   Linear learning-rate warm-up epochs, global gradient-norm clipping, and a random flip and quarter rotation per training batch (features must lie on the label grid).
+``embedding_dir``
+   Root of the embedding stores. It selects a location only and is not part of the result identity.
+
+Protocol
+--------
+
+For each dataset the run loads the train, validation, and test series, composites them, and resizes frames and labels to ``input.image_size`` when it is set. It then encodes all three splits into a store keyed by the model, its kwargs and normalization, the bands, the image size, the dataset, the input configuration, the cloud mask, the encoder mode, the hooked layer, and ``segmentation.cache_dtype``. A store that already holds every split is reused without building the model.
+
+The training subset of ``label_ratio`` is recorded as ``label_subsets/<dataset>_r<ratio>_s<seed>.txt`` beside the results CSV. The head trains with AdamW and cross-entropy, is validated after every epoch with the pooled mIoU of the whole validation split, and is restored to its best validation epoch.
+
+The headline is the pooled test mIoU: per-sample confusion matrices are summed before computing IoU, and classes with an empty union are left out. A dataset's void class (PASTIS class 19, unannotated parcels) replaces ``segmentation.ignore_index`` in the loss and is left out of the class average, while background (PASTIS class 0) is scored. The confidence interval bootstraps test samples.
+
+Results and resume
+------------------
+
+Rows go to ``<output root>/temporal/<model name>.csv`` with method ``seg-temporal``. Besides the segmentation setup columns, each row records ``input_config``, ``temporal_steps``, ``cloud_mask``, ``encoder_mode``, ``aggregator``, ``positional_encoding``, ``decoder_widths``, and ``label_ratio``; ``decoder`` holds the temporal decoder. Each row has an ``.npz`` sidecar in ``<output root>/temporal/<model name>/`` with the pooled test confusion matrix and every test sample's mIoU, whose mean is the per-sample mIoU. With ``output.epoch_metrics`` set, the training loss and validation mIoU of every epoch are appended there.
+
+The row's ``config_hash`` covers the segmentation hash and every ``temporal`` setting except ``embedding_dir``. ``--resume`` skips a dataset whose row with the same hash is stored, and recomputes it when any axis or the seed changes.
+
+From-scratch baseline
+---------------------
+
+The ``raw_bands`` model encodes each frame as its bands, scaled by fixed per-band constants (Sentinel-2 digital numbers divided by 10000, SAR decibels mapped from -25 to 0 dB onto 0 to 1), plus one validity channel. Used with ``encoder_mode: native`` and ``aggregator: stack``, it trains the same decoder directly on the composited bands:
+
+.. code-block:: yaml
+
+   model:
+     name: raw_bands
+   datasets: [pastis]
+   input:
+     bands: [b02, b03, b04, b05, b06, b07, b08, b8a, b11, b12]
+   temporal:
+     input_config: monthly
+     encoder_mode: native
+     aggregator: stack
+
+``--dry-run`` checks that each dataset provides series, that the aggregator and decoder exist, and, for ``native`` mode, that the model declares series support. That last check imports the model class but loads no weights.

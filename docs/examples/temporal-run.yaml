@@ -4,6 +4,8 @@ schema_version: 1
 model:
   name: olmoearth_v1_3_base
 datasets: [pastis]
+input:
+  bands: [b02, b03, b04, b05, b06, b07, b08, b8a, b11, b12]  # Sentinel-2 only
 temporal:
   input_config: monthly           # valid-observation mean per calendar month
   cloud_mask: false
@@ -13,13 +15,14 @@ temporal:
   decoder: unet                   # bilinear resample to the label grid, then a U-Net
   decoder_widths: [128, 256, 512] # [64, 128, 256] for the small U-Net
   label_ratio: 1.0                # fraction of training samples kept, drawn with runtime.seed
+  embedding_dir: outputs/temporal_embeddings  # embeddings are stored once here and reused by later heads
 segmentation:
   learning_rate: 1.0e-3           # AdamW
   weight_decay: 1.0e-4
   scheduler: cosine
   batch_size: 64
   epochs: 60                      # provisional until the epoch-budget pilot
-  ignore_index: 255
+  ignore_index: 255               # PASTIS replaces it with its void class 19, left out of the loss and the mIoU
   feature_standardize: false      # cross-entropy is unweighted; features are not standardized
 runtime:
   device: cuda:0
