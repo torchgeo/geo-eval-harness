@@ -1,4 +1,4 @@
-"""Acquisition series of PLANTEUR on the temporal series contract."""
+"""Acquisition series of PLANTEUR and Kuro Siwo on the temporal series contract."""
 
 import csv
 import json
@@ -10,6 +10,7 @@ import torch
 import yaml
 
 from geo_eval_harness.cli import main
+from geo_eval_harness.datasets.kuro_siwo import KuroSiwo
 from geo_eval_harness.datasets.planteur import PLANTEUR, PLANTEURLOIOMayotte
 from geo_eval_harness.temporal import COMPOSITORS, TemporalSeries
 
@@ -68,7 +69,27 @@ def test_planteur_series_holds_twelve_mid_month_frames(bench_class: type[PLANTEU
         bench.get_series_dataset("train", cloud_mask=True)
 
 
-@pytest.mark.parametrize("dataset", ["planteur", "planteur_loio_reunion"])
+def test_kuro_siwo_series_numbers_pre_and_post_event_frames(geobench_v2_root: str) -> None:
+    bench = KuroSiwo()
+    series = bench.get_series_dataset("train")
+    sample = series[0]
+    assert isinstance(sample, TemporalSeries)
+    assert sample.frames.shape == (3, 3, 224, 224)
+    assert sample.doy.tolist() == [1, 2, 3]
+    flood_date = series.dataset._inner.data_df["flood_date"].iloc[0]
+    assert sample.year.tolist() == [flood_date.year] * 3
+    assert sample.frame_valid.all()
+    assert sample.pixel_valid is None
+    # The DEM is static, so every frame carries the same last channel.
+    assert torch.equal(sample.frames[0, -1], sample.frames[2, -1])
+    legacy = bench.get_dataset("train")[0]
+    assert torch.equal(sample.frames[-1], legacy["image"])
+    assert torch.equal(sample.mask, legacy["mask"])
+    with pytest.raises(ValueError, match="SAR band"):
+        bench.get_series_dataset("train", bands=("dem",))
+
+
+@pytest.mark.parametrize("dataset", ["planteur", "planteur_loio_reunion", "kuro_siwo"])
 def test_dry_run_accepts_series_datasets(
     dataset: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
