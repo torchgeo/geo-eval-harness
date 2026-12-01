@@ -8,10 +8,11 @@ Reference implementations (canonical first):
     https://github.com/isaaccorley/geopool/blob/main/scripts/embed_olmoearth.py
 """
 
+import datetime
 import logging
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Literal, cast, override
+from typing import Any, ClassVar, Literal, cast, override
 
 import numpy as np
 import torch
@@ -218,6 +219,9 @@ _ATTENTION_POOLER_VERSIONS: frozenset[str] = frozenset({"v1_3"})
 # Versions pretrained with band dropout, which presented dropped bands as 0 after
 # normalization. v1 was not, so its missing bands copy the nearest present band.
 _ZERO_MISSING_BANDS_VERSIONS: frozenset[str] = frozenset({"v1_1", "v1_2", "v1_3"})
+
+# OlmoEarth timestamps are [day, month - 1, year]; snapshots and invalid series frames use this one.
+_FALLBACK_TIMESTAMP = (15, 6, 2020)
 
 EmbeddingSource = Literal["patch_tokens", "location_tokens", "student"]
 MissingBands = Literal["impute", "zero"]
@@ -450,6 +454,7 @@ class OlmoEarthBenchModel(BenchModel):
 
     #: The runner supplies ``gsd_scale`` so a resize changes ``input_res`` with the pixels.
     wants_gsd_scale = True
+    supports_series: ClassVar[bool] = True
 
     def __init__(  # noqa: PLR0913 - public YAML options
         self,
@@ -580,6 +585,11 @@ class OlmoEarthBenchModel(BenchModel):
     handles_own_normalization = True
     fixed_normalization = NormalizationStrategy.MODEL_NATIVE
 
+    @property
+    def embed_dim(self) -> int:
+        """Channels of the encoder's patch tokens."""
+        return int(self.encoder_model.encoder.embedding_size)
+
     @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Identity — OlmoEarth's internal Normalizer handles raw values."""
@@ -692,6 +702,30 @@ class OlmoEarthBenchModel(BenchModel):
 
         return g_nhwtc
 
+    def _fit_to_patches(self, images: torch.Tensor, *, mask: bool = False) -> torch.Tensor:
+        """Upsample to ``min_image_size`` and end-pad ``(N, C, H, W)`` to whole patches.
+
+        With ``mask`` the input is a validity map: it is resized by nearest neighbor and padding
+        is valid, as padded pixels are encoded like the snapshot path encodes them.
+        """
+        values = images.float() if mask else images
+        height, width = values.shape[-2:]
+        if self.min_image_size is not None and (
+            self.min_image_size > height or self.min_image_size > width
+        ):
+            size = (max(height, self.min_image_size), max(width, self.min_image_size))
+            if mask:
+                values = F.interpolate(values, size=size, mode="nearest")
+            else:
+                values = F.interpolate(values, size=size, mode="bilinear", align_corners=False)
+            height, width = size
+        # v1.1's linear patch embedding requires H and W to be divisible by patch_size.
+        pad_h = (self.patch_size - height % self.patch_size) % self.patch_size
+        pad_w = (self.patch_size - width % self.patch_size) % self.patch_size
+        if pad_h > 0 or pad_w > 0:
+            values = F.pad(values, (0, pad_w, 0, pad_h), value=float(mask))
+        return values > 0.5 if mask else values
+
     @override
     def _forward_patch_features(
         self,
@@ -704,27 +738,11 @@ class OlmoEarthBenchModel(BenchModel):
         )
 
         device = images.device
+        images = self._fit_to_patches(images)
         B, _, H, W = images.shape
 
-        if self.min_image_size is not None and (self.min_image_size > H or self.min_image_size > W):
-            new_h = max(H, self.min_image_size)
-            new_w = max(W, self.min_image_size)
-            images = F.interpolate(
-                images, size=(new_h, new_w), mode="bilinear", align_corners=False
-            )
-            B, _, H, W = images.shape
-
-        # v1.1's linear patch embedding requires H and W to be divisible by patch_size.
-        pad_h = (self.patch_size - H % self.patch_size) % self.patch_size
-        pad_w = (self.patch_size - W % self.patch_size) % self.patch_size
-        if pad_h > 0 or pad_w > 0:
-            images = F.pad(images, (0, pad_w, 0, pad_h))
-            B, _, H, W = images.shape
-
-        timestamps = torch.zeros(B, self.time_steps, 3, dtype=torch.long, device=device)
-        timestamps[:, :, 0] = 15
-        timestamps[:, :, 1] = 6
-        timestamps[:, :, 2] = 2020
+        timestamps = torch.tensor(_FALLBACK_TIMESTAMP, dtype=torch.long, device=device)
+        timestamps = timestamps.expand(B, self.time_steps, 3).contiguous()
 
         sample_kwargs: dict[str, Any] = {}
         for group in self._sensor_groups:
@@ -759,3 +777,170 @@ class OlmoEarthBenchModel(BenchModel):
             embeddings = F.normalize(embeddings, p=2, dim=-1)
 
         return embeddings
+
+    def encode_series(
+        self,
+        frames: torch.Tensor,
+        *,
+        doy: torch.Tensor,
+        year: torch.Tensor,
+        frame_valid: torch.Tensor,
+        pixel_valid: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Encode the series in one forward with one timestamp per frame.
+
+        Each frame keeps its slot and its real date, given to the encoder as
+        ``[day, month - 1, year]``. Every sensor group is prepared per frame as the snapshot path
+        prepares it. Tokens of invalid frames are marked missing, and so are optical tokens whose
+        pixels ``pixel_valid`` (the optical cloud mask) rejects entirely; missing tokens are
+        dropped before attention. Rejected pixels inside kept tokens are set to 0 after
+        normalization, the value of dropped bands in pretraining. Samples sharing a token mask
+        run together; a batch without missing tokens takes the encoder's fast path.
+
+        The maps hold the last block's tokens (before the encoder's final norm, the layer the
+        per-frame segmentation path taps), averaged over band sets and sensor groups within each
+        timestamp, so ``T_out`` equals ``T`` with output step ``t`` encoding input frame ``t``.
+        Missing tokens contribute nothing; a location without any visible token, including every
+        location of an invalid frame, is 0.
+
+        Args:
+            frames: ``(B, T, C, H, W)`` raw inputs in the declared band order.
+            doy: ``(B, T)`` day of year of each frame.
+            year: ``(B, T)`` calendar year of each frame.
+            frame_valid: ``(B, T)`` bool, ``False`` for padded or invalid frames.
+            pixel_valid: Optional ``(B, T, H, W)`` bool optical pixel validity.
+
+        Returns:
+            ``(B, T, embed_dim, h, w)`` token maps on the patch grid of the resized, padded input.
+        """
+        from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.utils.datatypes import MaskValue
+
+        self._check_series_options()
+        if frames.ndim != 5 or frames.shape[2] != self.num_channels:
+            raise ValueError(
+                "OlmoEarth series inputs must be (B, T, C, H, W) with the declared bands."
+            )
+        batch, steps, _, height, width = frames.shape
+        if (
+            doy.shape != (batch, steps)
+            or year.shape != (batch, steps)
+            or frame_valid.shape != (batch, steps)
+        ):
+            raise ValueError("doy, year and frame_valid must be (B, T).")
+        if pixel_valid is not None and pixel_valid.shape != (batch, steps, height, width):
+            raise ValueError("pixel_valid must be (B, T, H, W).")
+        device = frames.device
+        frame_valid = frame_valid.to(device, torch.bool)
+        timestamps = _series_timestamps(doy, year, frame_valid).to(device)
+        frame_maps = frame_valid[:, :, None, None].expand(batch, steps, height, width)
+        optical = frame_maps if pixel_valid is None else frame_maps & pixel_valid.to(device)
+        clean = frames.clone()
+        validity: dict[str, torch.Tensor] = {}
+        for group in self._sensor_groups:
+            valid = frame_maps if group["sensor"] in SAR_SENSORS else optical
+            indices = group["src_indices"]
+            clean[:, :, indices] = torch.where(valid[:, :, None], frames[:, :, indices], 0.0)
+            validity[group["sample_field"]] = valid
+        if not torch.isfinite(clean).all():
+            raise ValueError("OlmoEarth series contains non-finite valid observations.")
+        flat = self._fit_to_patches(clean.flatten(0, 1))
+        sample_kwargs: dict[str, torch.Tensor] = {}
+        for group in self._sensor_groups:
+            field = group["sample_field"]
+            valid = self._fit_to_patches(validity[field].flatten(0, 1)[:, None], mask=True)
+            valid = valid[:, 0].unflatten(0, (batch, steps)).permute(0, 2, 3, 1)
+            values = torch.from_numpy(self.normalize_sensor_group(flat, group)).float().to(device)
+            values = values[:, :, :, 0].unflatten(0, (batch, steps)).permute(0, 2, 3, 1, 4)
+            sample_kwargs[field] = torch.where(valid[..., None], values, 0.0)
+            kept = F.max_pool2d(valid.permute(0, 3, 1, 2).float(), self.patch_size) > 0
+            kept = kept.repeat_interleave(self.patch_size, dim=2).repeat_interleave(
+                self.patch_size, dim=3
+            )
+            mask = torch.where(kept, MaskValue.ONLINE_ENCODER.value, MaskValue.MISSING.value)
+            sample_kwargs[f"{field}_mask"] = (
+                mask.permute(0, 2, 3, 1)[..., None]
+                .expand(-1, -1, -1, -1, group["num_band_sets"])
+                .float()
+            )
+        masks = torch.cat(
+            [sample_kwargs[f"{g['sample_field']}_mask"].flatten(1) for g in self._sensor_groups],
+            dim=1,
+        )
+        patterns, members = torch.unique(masks, dim=0, return_inverse=True)
+        grid = (flat.shape[-2] // self.patch_size, flat.shape[-1] // self.patch_size)
+        out = frames.new_zeros((batch, steps, self.embed_dim, *grid), dtype=torch.float32)
+        for index, pattern in enumerate(patterns):
+            visible = pattern == MaskValue.ONLINE_ENCODER.value
+            if not visible.any():
+                continue
+            rows = torch.nonzero(members == index)[:, 0]
+            out[rows] = self._encode_series_group(
+                timestamps[rows],
+                {key: value[rows] for key, value in sample_kwargs.items()},
+                fast_pass=bool(visible.all()),
+            )
+        return out
+
+    def _check_series_options(self) -> None:
+        """Reject snapshot options that have no meaning for per-timestamp token maps."""
+        if self.embedding != "patch_tokens":
+            raise ValueError(
+                f"OlmoEarth series encoding reads per-timestamp patch tokens, not {self.embedding!r}; "
+                "set embedding: patch_tokens."
+            )
+        if self.time_steps != 1:
+            raise ValueError(
+                "OlmoEarth series encoding takes its timestamps from the frames; set time_steps: 1."
+            )
+        if self.do_normalize:
+            raise ValueError(
+                "OlmoEarth normalize=True L2-normalizes pooled snapshot embeddings only."
+            )
+
+    def _encode_series_group(
+        self, timestamps: torch.Tensor, sample_kwargs: dict[str, torch.Tensor], *, fast_pass: bool
+    ) -> torch.Tensor:
+        """Encode samples sharing one token mask; return ``(B, T, D, h, w)`` last-block maps."""
+        from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.utils.datatypes import (
+            MaskedOlmoEarthSample,
+            MaskValue,
+        )
+
+        encoder = self.encoder_model.encoder
+        # Returning the final norm's input keeps the last block's tokens in the encoder output.
+        handle = encoder.norm.register_forward_hook(lambda _module, args, _output: args[0])
+        try:
+            output = encoder(
+                MaskedOlmoEarthSample(timestamps=timestamps, **sample_kwargs),
+                patch_size=self.patch_size,
+                input_res=self.input_res,
+                fast_pass=fast_pass,
+            )["tokens_and_masks"]
+        finally:
+            handle.remove()
+        sums, counts = [], []
+        for group in self._sensor_groups:
+            field = group["sample_field"]
+            visible = (getattr(output, f"{field}_mask") == MaskValue.ONLINE_ENCODER.value).float()
+            sums.append((getattr(output, field) * visible[..., None]).sum(dim=4))
+            counts.append(visible.sum(dim=4))
+        total, count = torch.stack(sums).sum(dim=0), torch.stack(counts).sum(dim=0)
+        return (total / count.clamp(min=1)[..., None]).permute(0, 3, 4, 1, 2)
+
+
+def _series_timestamps(
+    doy: torch.Tensor, year: torch.Tensor, frame_valid: torch.Tensor
+) -> torch.Tensor:
+    """Return ``(B, T, 3)`` ``[day, month - 1, year]`` stamps; invalid frames get the fallback."""
+    stamps = torch.tensor(_FALLBACK_TIMESTAMP, dtype=torch.long).repeat(*doy.shape, 1)
+    for b, t in torch.nonzero(frame_valid.cpu()).tolist():
+        day_of_year, calendar_year = int(doy[b, t]), int(year[b, t])
+        if not 1 <= day_of_year <= 366 or calendar_year < 1:
+            raise ValueError(
+                f"Valid OlmoEarth frames need a real date, got year {calendar_year}, day {day_of_year}."
+            )
+        date = datetime.date(calendar_year, 1, 1) + datetime.timedelta(days=day_of_year - 1)
+        if date.year != calendar_year:
+            raise ValueError(f"Day {day_of_year} does not exist in {calendar_year}.")
+        stamps[b, t] = torch.tensor([date.day, date.month - 1, date.year])
+    return stamps
