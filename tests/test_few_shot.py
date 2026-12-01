@@ -1,4 +1,4 @@
-"""Balanced few-shot training sets and C selection inside an episode."""
+"""Training subsets of few-shot and resampled probes, and C selection inside an episode."""
 
 from typing import cast
 
@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from geo_eval_harness.config.run import RunConfig
-from geo_eval_harness.few_shot import few_shot_indices
+from geo_eval_harness.few_shot import few_shot_indices, stratified_bootstrap_indices
 from geo_eval_harness.main import (
     ResultMetadata,
     evaluate_few_shot_episode,
@@ -47,6 +47,34 @@ def test_episode_rejects_invalid_requests(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         few_shot_indices(labels, shots, episode_seed=0, num_classes=num_classes)
+
+
+def test_bootstrap_keeps_every_class_size_and_is_reproducible() -> None:
+    draw = stratified_bootstrap_indices(LABELS, resample_seed=3, num_classes=4)
+
+    assert np.bincount(LABELS[draw], minlength=4).tolist() == [4, 3, 5, 0]
+    np.testing.assert_array_equal(draw, stratified_bootstrap_indices(LABELS, 3, num_classes=4))
+    assert any(
+        not np.array_equal(draw, stratified_bootstrap_indices(LABELS, seed, num_classes=4))
+        for seed in range(4, 8)
+    )
+    assert stratified_bootstrap_indices(LABELS[:0], 0, num_classes=3).size == 0
+
+
+@pytest.mark.parametrize(
+    ("labels", "resample_seed", "message"),
+    [
+        (LABELS.reshape(3, 4), 0, "single-label"),
+        (LABELS.astype(float), 0, "integers"),
+        (LABELS - 1, 0, r"labels must lie in \[0, 3\)"),
+        (LABELS, -1, "non-negative"),
+    ],
+)
+def test_bootstrap_rejects_invalid_requests(
+    labels: np.ndarray, resample_seed: int, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        stratified_bootstrap_indices(labels, resample_seed, num_classes=3)
 
 
 CPU_CFG = RunConfig.model_validate(

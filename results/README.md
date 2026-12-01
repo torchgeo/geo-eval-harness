@@ -16,6 +16,7 @@ These files are the up-to-date benchmark data read by `scripts/regen_leaderboard
 | `intrinsic_dim/<model>.csv` | Per-model intrinsic-dimension estimates and centered feature-spectrum diagnostics (`method=intrinsic_dim`). |
 | `profiles/<model>.csv` | Per-model runtime profile rows (`method=profile`). |
 | `few_shot/<model>.csv` | Per-model few-shot linear probe episodes (`method=linear-fewshot`). |
+| `resample/<model>.csv` | Per-model linear probes refit on training resamples (`method=linear-resample`). |
 
 ## Historical One-Off Studies
 

@@ -298,3 +298,11 @@ def test_invalid_few_shot_settings_are_rejected(few_shot: dict[str, object]) -> 
     config["classification"] = {"few_shot": few_shot}
     with pytest.raises(ValidationError):
         validate_run_config(config)
+
+
+@pytest.mark.parametrize("resample", [{"seeds": [0, 0]}, {"seeds": [1]}, {"seeds": [-1, 0]}])
+def test_invalid_resample_settings_are_rejected(resample: dict[str, object]) -> None:
+    config = valid_config()
+    config["classification"] = {"resample": resample}
+    with pytest.raises(ValidationError):
+        validate_run_config(config)

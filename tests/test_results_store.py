@@ -197,3 +197,21 @@ def test_load_results_keeps_distinct_episodes_and_drops_episode_reruns(tmp_path:
         (1, 1, 0.6),
         (5, 0, 0.7),
     ]
+
+
+def test_load_results_keeps_distinct_resample_seeds_and_drops_reruns(tmp_path: Path) -> None:
+    resample = {"method": "linear-resample", "config_hash": "abc123"}
+    pd.DataFrame(
+        [
+            _dedup_row(**resample, resample_seed=0, metric_value=0.5),
+            _dedup_row(**resample, resample_seed=1, metric_value=0.6),
+            _dedup_row(**resample, metric_name="accuracy_mean", metric_value=0.55),
+            _dedup_row(**resample, resample_seed=0, metric_value=0.52),
+        ]
+    ).to_csv(tmp_path / "a.csv", index=False)
+    df = load_results(tmp_path)
+    assert sorted(zip(df["metric_name"], df["metric_value"], strict=True)) == [
+        ("accuracy", 0.52),
+        ("accuracy", 0.6),
+        ("accuracy_mean", 0.55),
+    ]

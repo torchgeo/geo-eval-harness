@@ -35,7 +35,7 @@ from geo_eval_harness.datasets import (
 )
 from geo_eval_harness.devices import resolve_device
 from geo_eval_harness.epoch_metrics import EpochMetricsWriter
-from geo_eval_harness.few_shot import few_shot_indices
+from geo_eval_harness.few_shot import few_shot_indices, stratified_bootstrap_indices
 from geo_eval_harness.intrinsic_dim import (
     FEATURE_SPECTRUM_METRICS,
     DegenerateManifoldError,
@@ -50,6 +50,7 @@ from geo_eval_harness.models.interface import BenchModel
 from geo_eval_harness.results import (
     EvaluationResult,
     FewShotResult,
+    ResampleResult,
     append_rows_atomic,
     bootstrap_accuracy,
     bootstrap_map,
@@ -69,6 +70,7 @@ from geo_eval_harness.resume import (
     load_completed,
     normalize_bands_value,
     plan_dataset_run,
+    resample_config_hash,
     resume_config_hash,
 )
 from geo_eval_harness.utils import (
@@ -85,7 +87,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Per-model output directory of each kind of result row.
-type OutputKind = Literal["models", "profiles", "intrinsic_dim", "few_shot"]
+type OutputKind = Literal["models", "profiles", "intrinsic_dim", "few_shot", "resample"]
 
 
 class ResultMetadata(TypedDict):
@@ -113,6 +115,23 @@ class ResultMetadata(TypedDict):
     n_train: NotRequired[int]
     n_val: NotRequired[int]
     n_test: NotRequired[int]
+
+
+class LinearFields(TypedDict):
+    """Result fields of one linear probe fitted by :func:`evaluate_logistic`."""
+
+    metric_value: float
+    ci_lower: float
+    ci_upper: float
+    best_c: float
+    ece: float
+    rms_ce: float
+    mce: float
+    ece_ts: float | None
+    rms_ce_ts: float | None
+    mce_ts: float | None
+    temperature: float | None
+    calibration_n_bins: int
 
 
 @dataclass(frozen=True)
@@ -427,6 +446,27 @@ def evaluate_logistic(
             calibration_ts["mce_ts"],
         )
     return metric, lo, hi, float(best_c), calibration, calibration_ts
+
+
+def _linear_probe_fields(
+    splits: FeatureSplits[np.ndarray], c_values: Sequence[float], cfg: RunConfig
+) -> LinearFields:
+    """Run :func:`evaluate_logistic` and return its results as row fields."""
+    metric, lo, hi, best_c, calibration, calibration_ts = evaluate_logistic(splits, c_values, cfg)
+    return LinearFields(
+        metric_value=metric,
+        ci_lower=lo,
+        ci_upper=hi,
+        best_c=best_c,
+        ece=calibration["ece"],
+        rms_ce=calibration["rms_ce"],
+        mce=calibration["mce"],
+        ece_ts=calibration_ts["ece_ts"],
+        rms_ce_ts=calibration_ts["rms_ce_ts"],
+        mce_ts=calibration_ts["mce_ts"],
+        temperature=calibration_ts["temperature"],
+        calibration_n_bins=cfg.classification.calibration.n_bins_linear,
+    )
 
 
 def _degenerate_nan(
@@ -1002,6 +1042,83 @@ def run_few_shot_on_episode_samples(  # noqa: PLR0913 - keep the CLI failure pol
         yield "few_shot", [row]
 
 
+def evaluate_resample(
+    splits: FeatureSplits[np.ndarray],
+    cfg: RunConfig,
+    plan: DatasetRunPlan,
+    common_meta: ResultMetadata,
+    *,
+    strict: bool = False,
+) -> list[dict[str, Any]]:
+    """Refit the linear probe on stratified bootstrap resamples of unstandardized ``splits``.
+
+    Each seed in ``resample.seeds`` replaces the training split with its resample, drawn by
+    ``stratified_bootstrap_indices``, and runs the linear probe as ``linear`` does, with the same
+    validation split; ``feature_standardize`` uses the resample's own statistics. Returns one row
+    per seed and the ``<metric>_mean`` and ``<metric>_std`` rows (sample standard deviation over
+    seeds), or no rows when a seed finds no usable C.
+    """
+    if plan.skip_resample:
+        return []
+    meta: ResultMetadata = {**common_meta, "config_hash": plan.resample_hash}
+    method = cfg.classification.resample_method
+    labels = splits.train.labels
+    rows: list[dict[str, Any]] = []
+    for seed in cfg.classification.resample.seeds:
+        draw = stratified_bootstrap_indices(labels, seed, common_meta["num_classes"])
+        resample = replace(splits, train=FeatureSplit(splits.train.features[draw], labels[draw]))
+        if cfg.classification.feature_standardize:
+            resample = standardize_features(resample)
+        try:
+            fields = _linear_probe_fields(resample, _c_values(cfg), cfg)
+        except LinearProbeDivergedError as exc:  # allow-except: Other metrics remain usable.
+            if strict:
+                raise
+            logger.warning(
+                "[resample] dataset=%s: skipping every seed, seed %s found no usable C: %s",
+                common_meta["dataset"],
+                seed,
+                exc,
+            )
+            return []
+        rows.append(
+            ResampleResult(
+                **meta, method=method, metric_name=plan.metric_name, resample_seed=seed, **fields
+            ).to_row()
+        )
+    values = np.array([row["metric_value"] for row in rows])
+    summary = {"mean": values.mean(), "std": values.std(ddof=1)}
+    rows.extend(
+        EvaluationResult(
+            **meta,
+            method=method,
+            metric_name=f"{plan.metric_name}_{stat}",
+            metric_value=float(value),
+        ).to_row()
+        for stat, value in summary.items()
+    )
+    return rows
+
+
+def _training_subset_rows(
+    splits: FeatureSplits[np.ndarray],
+    cfg: RunConfig,
+    plan: DatasetRunPlan,
+    common_meta: ResultMetadata,
+    *,
+    strict: bool = False,
+) -> Iterator[tuple[OutputKind, list[dict[str, Any]]]]:
+    """Yield few-shot rows one episode at a time, then all resample rows, from raw ``splits``."""
+    episodes = plan_few_shot_episodes(splits.train.labels, plan, common_meta)
+    for row in evaluate_few_shot(
+        splits.train, splits.test, episodes, cfg, plan, common_meta, strict=strict
+    ):
+        yield "few_shot", [row]
+    resample_rows = evaluate_resample(splits, cfg, plan, common_meta, strict=strict)
+    if resample_rows:
+        yield "resample", resample_rows
+
+
 def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     cfg: RunConfig,
     plan: DatasetRunPlan,
@@ -1022,6 +1139,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     splits = FeatureSplits(
         FeatureSplit(x_train, y_train), FeatureSplit(x_val, y_val), FeatureSplit(x_test, y_test)
     )
+    raw_splits = splits
     if cfg.classification.feature_standardize:
         splits = standardize_features(splits)
     common_meta = {
@@ -1053,9 +1171,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
 
     if not plan.skip_linear:
         try:
-            lin_score, lin_lo, lin_hi, best_c, lin_cal, lin_cal_ts = evaluate_logistic(
-                splits, _c_values(cfg), cfg
-            )
+            linear_fields = _linear_probe_fields(splits, _c_values(cfg), cfg)
         except LinearProbeDivergedError as exc:  # allow-except: Other metrics remain usable.
             if strict:
                 raise
@@ -1072,30 +1188,10 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 **common_meta,
                 method=cfg.classification.linear_method,
                 metric_name=metric_name,
-                metric_value=lin_score,
-                ci_lower=lin_lo,
-                ci_upper=lin_hi,
-                best_c=best_c,
-                ece=lin_cal["ece"],
-                rms_ce=lin_cal["rms_ce"],
-                mce=lin_cal["mce"],
-                ece_ts=lin_cal_ts["ece_ts"],
-                rms_ce_ts=lin_cal_ts["rms_ce_ts"],
-                mce_ts=lin_cal_ts["mce_ts"],
-                temperature=lin_cal_ts["temperature"],
-                calibration_n_bins=cfg.classification.calibration.n_bins_linear,
+                **linear_fields,
             ).to_row()
             yield "models", [row]
-    for row in evaluate_few_shot(
-        FeatureSplit(x_train, y_train),
-        FeatureSplit(x_test, y_test),
-        plan_few_shot_episodes(y_train, plan, common_meta),
-        cfg,
-        plan,
-        common_meta,
-        strict=strict,
-    ):
-        yield "few_shot", [row]
+    yield from _training_subset_rows(raw_splits, cfg, plan, common_meta, strict=strict)
     if not plan.skip_id:
         id_rows = evaluate_intrinsic_dim(
             {"train": x_train, "val": x_val, "test": x_test},
@@ -1225,7 +1321,15 @@ def run_dataset(
     config_hash = resume_config_hash(cfg, model_cfg, task=ds_cls.task)
     common_meta = dataset_metadata(cfg, ds_name, ds_cls, model_cfg, config_hash)
     few_shot_hash = few_shot_config_hash(cfg, model_cfg, task=ds_cls.task)
-    plan = plan_dataset_run(cfg, ds_cls, common_meta, completed, few_shot_hash=few_shot_hash)
+    resample_hash = resample_config_hash(cfg, model_cfg, task=ds_cls.task)
+    plan = plan_dataset_run(
+        cfg,
+        ds_cls,
+        common_meta,
+        completed,
+        few_shot_hash=few_shot_hash,
+        resample_hash=resample_hash,
+    )
     if plan.skip_dataset:
         logger.info("[%s] Resume preflight: all requested work already complete", ds_name)
         return
@@ -1241,7 +1345,7 @@ def run_dataset(
         interpolation=cfg.input.interpolation,
         bands=cfg.input.bands,
         time_steps=cfg.input.time_steps,
-        # A fixed training order makes few-shot episodes identical across models.
+        # A fixed training order makes few-shot episodes and resamples identical across models.
         shuffle_train=ds_cls.task == "segmentation",
     )
 
@@ -1301,7 +1405,7 @@ def main(cfg: RunConfig, *, strict: bool = False) -> None:
         kind: resolve_output_path(
             cfg.output.directory, cfg.output.file, model_results_path(kind, name)
         )
-        for kind in ("models", "profiles", "intrinsic_dim", "few_shot")
+        for kind in ("models", "profiles", "intrinsic_dim", "few_shot", "resample")
     }
     distinct_paths = sorted(set(output_paths.values()))
     for path in distinct_paths:

@@ -17,6 +17,7 @@ from geo_eval_harness.resume import (
     few_shot_config_hash,
     load_completed,
     plan_dataset_run,
+    resample_config_hash,
     resume_config_hash,
 )
 from tests.support.runner import _resume_row
@@ -442,16 +443,31 @@ def test_few_shot_hash_ignores_settings_episodes_do_not_use_and_tracks_c() -> No
     assert _hash(_cfg(classification={"few_shot": {"c": 0.5, "shots": [2]}})) == _hash(_cfg())
 
 
-def test_few_shot_skips_multilabel_datasets_with_a_warning(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize("method", ["few_shot", "resample"])
+def test_single_label_probes_skip_multilabel_datasets_with_a_warning(
+    caplog: pytest.LogCaptureFixture, method: str
 ) -> None:
-    config, _ = resolve_run_config(_cfg(classification={"methods": ["few_shot"]}), "m-eurosat")
+    config, _ = resolve_run_config(_cfg(classification={"methods": [method]}), "m-eurosat")
     multilabel = type("Multilabel", (), {"task": "classification", "multilabel": True})
-    metadata = _resume_row(config, method="linear-fewshot", metric_name="micro_mAP")
+    metadata = _resume_row(config, method="linear", metric_name="micro_mAP")
 
     with caplog.at_level(logging.WARNING):
         plan = plan_dataset_run(config, multilabel, metadata, ResumeState(set(), {}))
 
     assert plan.few_shot_episodes == frozenset()
+    assert plan.skip_resample
     assert plan.skip_dataset
-    assert "single-label datasets only" in caplog.text
+    assert f"Skipping {method} probes: they support single-label datasets only" in caplog.text
+
+
+def test_resample_hash_ignores_knn_settings_and_tracks_the_seeds_and_the_probe() -> None:
+    def resample_hash(**classification: object) -> str:
+        resolved, preset = resolve_run_config(_cfg(classification=classification), "m-eurosat")
+        return resample_config_hash(resolved, preset, task="classification")
+
+    expected = resample_hash()
+    assert resample_hash(knn_k=7, calibration={"n_bins_knn": 4}) == expected
+    assert resample_hash(resample={"seeds": [4, 3, 2, 1, 0]}) == expected
+    assert resample_hash(resample={"seeds": [0, 1]}) != expected
+    assert resample_hash(linear={"refit_train_val": False}) != expected
+    assert _hash(_cfg(classification={"resample": {"seeds": [0, 1]}})) == _hash(_cfg())

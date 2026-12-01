@@ -17,11 +17,12 @@ from geo_eval_harness.few_shot import few_shot_indices
 from geo_eval_harness.main import (
     LinearProbeDivergedError,
     evaluate_few_shot_episode,
+    evaluate_logistic,
     fit_and_score_logistic,
     main,
     select_logistic_c,
 )
-from geo_eval_harness.resume import few_shot_config_hash
+from geo_eval_harness.resume import few_shot_config_hash, resample_config_hash
 from tests.support.runner import (
     RunnerMocks,
     _chainable_model_mock,
@@ -35,6 +36,7 @@ from tests.support.runner import runner as runner
 
 KNN_ONLY = {"methods": ["knn"]}
 FEW_SHOT = {"methods": ["few_shot"], "few_shot": {"shots": [1, 2], "episodes": 2}}
+RESAMPLE = {"methods": ["resample"], "resample": {"seeds": [0, 1, 2]}}
 
 
 class TestClassificationRun:
@@ -572,3 +574,118 @@ def test_few_shot_divergence_skips_one_episode_unless_strict(
         main(cfg)
 
     assert pd.read_csv(out)["episode_seed"].tolist() == [1]
+
+
+def _resample_hash(cfg: RunConfig) -> str:
+    resolved, preset = resolve_run_config(cfg, cfg.datasets[0])
+    return resample_config_hash(resolved, preset, task="classification")
+
+
+def _fit_scoring(accuracy: float) -> tuple[object, ...]:
+    """Return what ``evaluate_logistic`` returns for a probe with test ``accuracy``."""
+    calibration = {"ece": 0.1, "rms_ce": 0.2, "mce": 0.3}
+    no_scaling = {"ece_ts": None, "rms_ce_ts": None, "mce_ts": None, "temperature": None}
+    return accuracy, 0.0, 1.0, 0.01, calibration, no_scaling
+
+
+def test_resample_seeds_refit_on_stratified_resamples_and_summarize_the_spread(
+    tmp_path: Path, runner: RunnerMocks
+) -> None:
+    out = tmp_path / "out.csv"
+    cfg = _compose_cfg(out, overrides={"classification": RESAMPLE})
+    fit = mock.Mock(side_effect=[_fit_scoring(score) for score in (0.5, 0.7, 0.9)])
+
+    with mock.patch("geo_eval_harness.main.evaluate_logistic", fit):
+        main(cfg)
+
+    (train_features, train_labels), (val_features, _), _ = _synthetic_embeddings()
+    resamples = [call.args[0] for call in fit.call_args_list]
+    for splits in resamples:
+        assert np.bincount(splits.train.labels).tolist() == np.bincount(train_labels).tolist()
+        assert set(map(bytes, splits.train.features)) <= set(map(bytes, train_features))
+        np.testing.assert_array_equal(splits.val.features, val_features)
+    assert not np.array_equal(resamples[0].train.features, resamples[1].train.features)
+    rows = pd.read_csv(out, dtype={"config_hash": str})
+    assert rows["metric_name"].tolist() == [*["accuracy"] * 3, "accuracy_mean", "accuracy_std"]
+    assert rows["metric_value"].tolist() == pytest.approx([0.5, 0.7, 0.9, 0.7, 0.2])
+    assert rows["resample_seed"].tolist()[:3] == [0, 1, 2]
+    assert rows["resample_seed"].iloc[3:].isna().all()
+    assert set(rows["method"]) == {"linear-resample"}
+    assert set(rows["config_hash"]) == {_resample_hash(cfg)}
+
+
+def test_resample_resumes_as_a_whole_and_reproduces_a_seed_when_the_seeds_change(
+    tmp_path: Path, runner: RunnerMocks
+) -> None:
+    out = tmp_path / "out.csv"
+    resumed = {"classification": RESAMPLE, "output": {"resume": True}}
+    main(_compose_cfg(out, overrides=resumed))
+
+    with mock.patch("geo_eval_harness.main.evaluate_logistic") as fit:
+        main(_compose_cfg(out, overrides=resumed))
+    fit.assert_not_called()
+
+    reseeded = {**RESAMPLE, "resample": {"seeds": [0, 1]}}
+    main(_compose_cfg(out, overrides={"classification": reseeded, "output": {"resume": True}}))
+    rows = pd.read_csv(out)
+    summaries = ["accuracy_mean", "accuracy_std"]
+    assert rows["metric_name"].tolist()[5:] == ["accuracy", "accuracy", *summaries]
+    assert rows["metric_value"].iloc[5] == pytest.approx(rows["metric_value"].iloc[0])
+
+
+def test_resample_standardizes_each_resample_with_its_own_statistics(
+    tmp_path: Path, runner: RunnerMocks
+) -> None:
+    out = tmp_path / "out.csv"
+    classification = {**RESAMPLE, "feature_standardize": True}
+
+    with mock.patch("geo_eval_harness.main.evaluate_logistic", wraps=evaluate_logistic) as fit:
+        main(_compose_cfg(out, overrides={"classification": classification}))
+
+    for call in fit.call_args_list:
+        assert call.args[0].train.features.mean(axis=0) == pytest.approx(0, abs=1e-5)
+    assert set(pd.read_csv(out)["method"]) == {"linear-resample-std"}
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_resample_divergence_drops_every_seed_with_one_warning_unless_strict(
+    tmp_path: Path, runner: RunnerMocks, caplog: pytest.LogCaptureFixture, *, strict: bool
+) -> None:
+    out = tmp_path / "out.csv"
+    classification = {**RESAMPLE, "methods": ["knn", "resample"]}
+    cfg = _compose_cfg(out, overrides={"classification": classification})
+    fit = mock.Mock(side_effect=[_fit_scoring(0.5), LinearProbeDivergedError("no usable C")])
+
+    with (
+        mock.patch("geo_eval_harness.main.evaluate_logistic", fit),
+        caplog.at_level(logging.WARNING),
+    ):
+        if strict:
+            with pytest.raises(LinearProbeDivergedError):
+                main(cfg, strict=True)
+            return
+        main(cfg)
+
+    assert fit.call_count == 2
+    assert sum(r.getMessage().startswith("[resample]") for r in caplog.records) == 1
+    assert pd.read_csv(out)["method"].tolist() == ["knn5"]
+
+
+def test_pending_resample_keeps_few_shot_runs_from_embedding_only_episode_samples(
+    tmp_path: Path, runner: RunnerMocks
+) -> None:
+    out = tmp_path / "out.csv"
+    classification = {
+        **RESAMPLE,
+        "methods": ["few_shot", "resample"],
+        "few_shot": {"shots": [1], "episodes": 1},
+    }
+
+    main(_compose_cfg(out, overrides={"classification": classification}))
+
+    assert [call.kwargs["split"] for call in runner.embed.call_args_list] == [
+        "train",
+        "val",
+        "test",
+    ]
+    assert set(pd.read_csv(out)["method"]) == {"linear-fewshot", "linear-resample"}
