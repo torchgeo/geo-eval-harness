@@ -247,6 +247,8 @@ class TesseraBenchModel(BenchModel):
     """
 
     supports_series: ClassVar[bool] = True
+    #: Series encoding gives one embedding per pixel for the whole series.
+    fuses_time: ClassVar[bool] = True
     handles_own_normalization = True
     feature_layout = "nchw"
     probe_input_size = 8

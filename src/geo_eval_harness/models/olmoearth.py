@@ -455,6 +455,8 @@ class OlmoEarthBenchModel(BenchModel):
     #: The runner supplies ``gsd_scale`` so a resize changes ``input_res`` with the pixels.
     wants_gsd_scale = True
     supports_series: ClassVar[bool] = True
+    #: Series encoding keeps one map per input frame.
+    fuses_time: ClassVar[bool] = False
 
     def __init__(  # noqa: PLR0913 - public YAML options
         self,
@@ -706,7 +708,7 @@ class OlmoEarthBenchModel(BenchModel):
         """Upsample to ``min_image_size`` and end-pad ``(N, C, H, W)`` to whole patches.
 
         With ``mask`` the input is a validity map: it is resized by nearest neighbor and padding
-        is valid, as padded pixels are encoded like the snapshot path encodes them.
+        is invalid.
         """
         values = images.float() if mask else images
         height, width = values.shape[-2:]
@@ -723,7 +725,7 @@ class OlmoEarthBenchModel(BenchModel):
         pad_h = (self.patch_size - height % self.patch_size) % self.patch_size
         pad_w = (self.patch_size - width % self.patch_size) % self.patch_size
         if pad_h > 0 or pad_w > 0:
-            values = F.pad(values, (0, pad_w, 0, pad_h), value=float(mask))
+            values = F.pad(values, (0, pad_w, 0, pad_h))
         return values > 0.5 if mask else values
 
     @override
@@ -844,6 +846,8 @@ class OlmoEarthBenchModel(BenchModel):
         if not torch.isfinite(clean).all():
             raise ValueError("OlmoEarth series contains non-finite valid observations.")
         flat = self._fit_to_patches(clean.flatten(0, 1))
+        # Padding pixels keep the values the snapshot path encodes but never keep a token.
+        padding = ~self._fit_to_patches(frames.new_ones((1, 1, height, width)), mask=True)[0, 0]
         sample_kwargs: dict[str, torch.Tensor] = {}
         for group in self._sensor_groups:
             field = group["sample_field"]
@@ -851,7 +855,8 @@ class OlmoEarthBenchModel(BenchModel):
             valid = valid[:, 0].unflatten(0, (batch, steps)).permute(0, 2, 3, 1)
             values = torch.from_numpy(self.normalize_sensor_group(flat, group)).float().to(device)
             values = values[:, :, :, 0].unflatten(0, (batch, steps)).permute(0, 2, 3, 1, 4)
-            sample_kwargs[field] = torch.where(valid[..., None], values, 0.0)
+            encoded = valid | padding[None, :, :, None]
+            sample_kwargs[field] = torch.where(encoded[..., None], values, 0.0)
             kept = F.max_pool2d(valid.permute(0, 3, 1, 2).float(), self.patch_size) > 0
             kept = kept.repeat_interleave(self.patch_size, dim=2).repeat_interleave(
                 self.patch_size, dim=3

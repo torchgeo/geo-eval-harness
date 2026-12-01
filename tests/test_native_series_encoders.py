@@ -62,6 +62,7 @@ def test_tessera_single_observation_series_matches_the_snapshot(tiny_tessera: No
     model = tessera.TesseraBenchModel(tessera_bands()).eval()
     assert isinstance(model, SeriesEncoder)
     assert model.supports_series
+    assert model.fuses_time
     frames = s2_series(2, 3, 4, 5)
     doy = torch.tensor([[10, 100, 200], [20, 120, 300]])
     valid = torch.tensor([[False, True, False], [False, True, False]])
@@ -325,6 +326,7 @@ def check_olmoearth_series(model: olmoearth.OlmoEarthBenchModel, size: int) -> N
 def test_olmoearth_series_keeps_one_masked_map_per_frame(tiny_olmoearth_encoder: None) -> None:
     model = olmoearth.OlmoEarthBenchModel(olmoearth_bands(), patch_size=4, min_image_size=12)
     assert model.supports_series
+    assert not model.fuses_time
     check_olmoearth_series(model, 10)
     with pytest.raises(ValueError, match="real date"):
         encode(
@@ -344,6 +346,26 @@ def test_olmoearth_series_keeps_one_masked_map_per_frame(tiny_olmoearth_encoder:
             frame_valid=torch.tensor([[True]]),
             pixel_valid=None,
         )
+
+
+def test_olmoearth_patch_padding_never_revives_invalid_frames(tiny_olmoearth_encoder: None) -> None:
+    model = olmoearth.OlmoEarthBenchModel(olmoearth_bands(), patch_size=4).eval()
+    frames = olmoearth_frames(2, 3, 10)
+    doy = torch.tensor([[50, 150, 0], [80, 160, 240]])
+    year = torch.tensor([[2019, 2019, 0], [2019, 2019, 2019]])
+    frame_valid = torch.tensor([[True, True, False], [True, True, True]])
+    out = encode(model, frames, doy=doy, year=year, frame_valid=frame_valid, pixel_valid=None)
+    assert out.shape == (2, 3, model.embed_dim, 3, 3)
+    assert out[0, 2].count_nonzero() == 0
+    unpadded = encode(
+        model,
+        frames[:1, :2],
+        doy=doy[:1, :2],
+        year=year[:1, :2],
+        frame_valid=frame_valid[:1, :2],
+        pixel_valid=None,
+    )
+    torch.testing.assert_close(out[:1, :2], unpadded, atol=1e-5, rtol=1e-5)
 
 
 def test_olmoearth_optical_mask_leaves_sar_tokens_visible(tiny_olmoearth_encoder: None) -> None:
