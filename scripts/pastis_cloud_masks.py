@@ -2,10 +2,11 @@
 """Derive per-pixel PASTIS Sentinel-2 validity masks from the L2A scene classification (SCL).
 
 For every PASTIS S2 acquisition date of a patch, find the Planetary Computer ``sentinel-2-l2a``
-item of the patch's MGRS tile on that day, read the 20 m SCL window covering the 1,280 m footprint
+items of the patch's MGRS tile on that day, read the 20 m SCL window covering the 1,280 m footprint
 (a north-up square in the tile's UTM CRS whose upper-left corner comes from the patch index),
-resample it nearest to the 128 x 128 10 m grid, and store ``valid = SCL not in {0, 1, 3, 8, 9}``.
-Dates without an item are stored all-invalid with a reason. The sidecar format is documented in
+resample it nearest to the 128 x 128 10 m grid, merge same-day items per pixel, and store
+``valid = SCL not in {0, 1, 3, 8, 9}``. Dates without an item, or whose items hold no data over
+the footprint, are stored all-invalid with a reason. The sidecar format is documented in
 ``geo_eval_harness.datasets.pastis_clouds``. Complete sidecars are skipped, so reruns resume.
 
 Retrieval needs the optional ``pystac-client`` and ``planetary-computer`` packages; ``--dry-run``
@@ -52,6 +53,8 @@ STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
 COLLECTION = "sentinel-2-l2a"
 NO_ITEM = "no_stac_item"
 NO_SCL_ASSET = "no_scl_asset"
+NO_DATA_IN_FOOTPRINT = "no_data_in_footprint"
+SCL_NO_DATA = 0
 
 
 @dataclass(frozen=True)
@@ -160,14 +163,6 @@ def pending_patches(
     ]
 
 
-def choose_item(items: Sequence[Any]) -> Any:
-    """Pick one item among same-day matches: the greatest id, i.e. the latest processing."""
-    chosen = max(items, key=lambda item: item.id)
-    if len(items) > 1:
-        logger.warning("%d items match; using %s", len(items), chosen.id)
-    return chosen
-
-
 def read_footprint(href: str, patch: Patch) -> np.ndarray:
     """Read the raster window covering ``patch`` and resample it nearest to the 10 m patch grid.
 
@@ -194,6 +189,54 @@ def read_footprint(href: str, patch: Patch) -> np.ndarray:
             1, window=Window(window.col_off, window.row_off, window.width, window.height)
         )
     return resample_window(data, window)
+
+
+def combine_items(
+    items: Sequence[Any],
+    patch: Patch,
+    *,
+    with_b04: bool,
+    read: Callable[[str, Patch], np.ndarray] = read_footprint,
+) -> DateResult:
+    """Merge the footprint windows of all same-day items of a tile into one result.
+
+    Same-day items of one tile can each cover only part of it (datastrip boundaries) or be
+    reprocessed copies. Candidates are ordered by descending id (latest processing first), and each
+    pixel takes the first candidate whose SCL there is not no-data; B04 follows the same choice.
+
+    Args:
+        items: STAC items of the patch's tile on one day.
+        patch: Footprint to read.
+        with_b04: Whether to also read B04.
+        read: Window reader, ``read_footprint`` by default.
+
+    Returns:
+        The merged result; ``item_id`` lists the candidates with an SCL asset, comma-separated.
+    """
+    candidates = sorted(
+        (item for item in items if "SCL" in item.assets), key=lambda item: item.id, reverse=True
+    )
+    if not candidates:
+        return DateResult(item_id="", scl=None, reason=NO_SCL_ASSET if items else NO_ITEM)
+    if len(candidates) > 1:
+        logger.info("%d same-day items for patch %d", len(candidates), patch.patch_id)
+    scl = b04 = None
+    for item in candidates:
+        item_scl = read(item.assets["SCL"].href, patch)
+        if scl is None:
+            scl = item_scl.copy()
+            fill = np.ones(scl.shape, dtype=bool)
+        else:
+            fill = (scl == SCL_NO_DATA) & (item_scl != SCL_NO_DATA)
+            scl[fill] = item_scl[fill]
+        if with_b04:
+            item_b04 = read(item.assets["B04"].href, patch)
+            b04 = item_b04.copy() if b04 is None else np.where(fill, item_b04, b04)
+        if not (scl == SCL_NO_DATA).any():
+            break
+    item_id = ",".join(item.id for item in candidates)
+    reason = NO_DATA_IN_FOOTPRINT if (scl == SCL_NO_DATA).all() else ""
+    return DateResult(item_id=item_id, scl=scl, reason=reason, b04=b04)
 
 
 def build_sidecars(
@@ -246,7 +289,7 @@ def run(
             _write_b04(b04_out / f"{patch.patch_id}.npz", sidecar, b04)
         write_sidecar(out / f"{patch.patch_id}.npz", sidecar)
         logger.info(
-            "Patch %d: %d dates, %d without an item, %.1f%% clear pixels",
+            "Patch %d: %d dates, %d without data, %.1f%% clear pixels",
             patch.patch_id,
             len(sidecar.dates),
             int((sidecar.reason != "").sum()),
@@ -277,15 +320,7 @@ def make_planetary_computer_fetch(*, with_b04: bool) -> Fetch:
             datetime=iso_date(date),
             query={"s2:mgrs_tile": {"eq": mgrs_tile(patch.tile)}},
         )
-        items = list(search.items())
-        if not items:
-            return DateResult(item_id="", scl=None, reason=NO_ITEM)
-        item = choose_item(items)
-        if "SCL" not in item.assets:
-            return DateResult(item_id=item.id, scl=None, reason=NO_SCL_ASSET)
-        scl = read_footprint(item.assets["SCL"].href, patch)
-        b04 = read_footprint(item.assets["B04"].href, patch) if with_b04 else None
-        return DateResult(item_id=item.id, scl=scl, b04=b04)
+        return combine_items(list(search.items()), patch, with_b04=with_b04)
 
     return fetch
 

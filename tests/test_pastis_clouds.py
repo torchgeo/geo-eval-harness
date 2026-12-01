@@ -193,12 +193,37 @@ def test_dry_run_lists_pending_queries_without_network(tmp_path, monkeypatch, ca
         masks.main([*argv, "--patch-ids", "3"])
 
 
-def test_choose_item_prefers_latest_processing() -> None:
-    items = [
-        SimpleNamespace(id="S2A_MSIL2A_20190101T105441_R051_T30UXV_20201001T000000"),
-        SimpleNamespace(id="S2A_MSIL2A_20190101T105441_R051_T30UXV_20211001T000000"),
-    ]
-    assert masks.choose_item(items) is items[1]
+def _item(item_id: str) -> SimpleNamespace:
+    assets = {band: SimpleNamespace(href=f"{item_id}/{band}") for band in ("SCL", "B04")}
+    return SimpleNamespace(id=item_id, assets=assets)
+
+
+def test_combine_items_merges_partial_same_day_coverage() -> None:
+    # Two datastrips of one day: the latest id covers only the left half, the other the right.
+    left = np.zeros((128, 128), dtype=np.uint8)
+    left[:, :64] = 9
+    right = np.zeros((128, 128), dtype=np.uint8)
+    right[:, 48:] = 4
+    windows = {"S2_B/SCL": left, "S2_A/SCL": right, "S2_B/B04": left + 100, "S2_A/B04": right + 200}
+    patch = masks.Patch(1, "t30uxv", EPSG, *ORIGIN)
+    result = masks.combine_items(
+        [_item("S2_A"), _item("S2_B")], patch, with_b04=True, read=lambda href, _: windows[href]
+    )
+    assert result.item_id == "S2_B,S2_A"
+    assert result.reason == ""
+    np.testing.assert_array_equal(result.scl[:, :64], 9)
+    np.testing.assert_array_equal(result.scl[:, 64:], 4)
+    np.testing.assert_array_equal(result.b04[:, :64], 109)
+    np.testing.assert_array_equal(result.b04[:, 64:], 204)
+
+    empty = {"S2_B/SCL": np.zeros_like(left), "S2_A/SCL": np.zeros_like(left)}
+    result = masks.combine_items(
+        [_item("S2_A"), _item("S2_B")], patch, with_b04=False, read=lambda href, _: empty[href]
+    )
+    assert result.reason == masks.NO_DATA_IN_FOOTPRINT
+    assert result.item_id == "S2_B,S2_A"
+    assert not scl_to_valid(result.scl).any()
+    assert masks.combine_items([], patch, with_b04=False).reason == masks.NO_ITEM
 
 
 def test_coregistration_correlation_detects_shift() -> None:

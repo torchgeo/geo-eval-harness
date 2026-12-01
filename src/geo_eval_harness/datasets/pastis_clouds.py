@@ -4,8 +4,9 @@
 
 - ``valid``: ``(T, 128, 128)`` bool, ``True`` for clear pixels.
 - ``dates``: ``(T,)`` int ``YYYYMMDD``, in the PASTIS S2 date order.
-- ``scl_item``: ``(T,)`` str STAC item id, empty when no item matched the date.
-- ``reason``: ``(T,)`` str, empty when an item matched, otherwise why the date is all-invalid.
+- ``scl_item``: ``(T,)`` str comma-separated STAC item ids merged for the date, empty when none.
+- ``reason``: ``(T,)`` str, empty when the items hold data over the footprint, otherwise why the
+  date is all-invalid.
 """
 
 import math
