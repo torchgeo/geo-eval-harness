@@ -1065,7 +1065,7 @@ requires-dist = [
     { name = "torchvision", specifier = ">=0.21" },
     { name = "tqdm", specifier = ">=4.66" },
     { name = "transformers", extras = ["torch"], specifier = ">=5.14" },
-    { name = "ty", marker = "extra == 'dev'", specifier = "==1.0.0" },
+    { name = "ty", marker = "extra == 'dev'", specifier = ">=1,<2" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6" },
     { name = "vulture", marker = "extra == 'dev'", specifier = ">=2.16" },
 ]

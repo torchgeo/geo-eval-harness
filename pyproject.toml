@@ -82,7 +82,7 @@ optional-dependencies.dev = [
   "pytest-cov>=7",
   "pytest-xdist>=3.6",
   "ruff==0.15.10",
-  "ty==1",
+  "ty>=1,<2",
   "types-pyyaml>=6",
   "vulture>=2.16",
 ]
