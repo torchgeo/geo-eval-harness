@@ -70,6 +70,7 @@ output:
   resume: false
   epoch_metrics: null
   per_class_iou: false
+  error_ranking: false
 profile:
   enabled: false
   n_warmup: 3

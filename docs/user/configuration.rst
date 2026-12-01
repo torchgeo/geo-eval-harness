@@ -306,6 +306,7 @@ Results and resume
      resume: false
      epoch_metrics: null
      per_class_iou: false
+     error_ranking: false
 
 ``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, intrinsic-dimension CSVs under ``intrinsic_dim/``, and few-shot CSVs under ``few_shot/``. Filenames remain ``<model name>.csv``.
 
@@ -323,6 +324,8 @@ The same flags apply to ``flops`` and standalone ``profile``. Beneath the root, 
 ``output.epoch_metrics`` names a JSON Lines file for per-epoch segmentation training records. It is unset by default and has no CLI flag; see :ref:`segmentation-epoch-metrics`.
 
 ``output.per_class_iou`` adds a row with each class's IoU next to each segmentation ``mIoU`` row. It is off by default and has no CLI flag; see :ref:`segmentation-per-class-iou`.
+
+``output.error_ranking`` adds ``error_auroc`` and ``augrc`` rows next to each single-label ``knn`` and ``linear`` row. It is off by default and has no CLI flag; see :ref:`classification-error-ranking`.
 
 ``--resume`` / ``--no-resume`` control skipping completed measurements.
 Resume compares method/config keys and metric completeness; additive profile

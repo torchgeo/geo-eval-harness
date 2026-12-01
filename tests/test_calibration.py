@@ -8,6 +8,7 @@ from torchmetrics.classification import BinaryCalibrationError, MulticlassCalibr
 from geo_eval_harness.calibration import (
     apply_temperature,
     compute_calibration_metrics,
+    error_ranking_metrics,
     fit_temperature,
 )
 
@@ -18,9 +19,10 @@ def test_perfect_calibration_singlelabel():
     y_true = rng.integers(0, c, size=n)
     y_proba = np.eye(c, dtype=np.float32)[y_true]
     out = compute_calibration_metrics(y_true, y_proba, multi_label=False)
-    assert set(out) == {"ece", "rms_ce", "mce"}
-    for v in out.values():
-        assert v == pytest.approx(0.0, abs=1e-5)
+    assert set(out) == {"ece", "rms_ce", "mce", "error_auroc", "augrc"}
+    for key in ("ece", "rms_ce", "mce", "augrc"):
+        assert out[key] == pytest.approx(0.0, abs=1e-5)
+    assert np.isnan(out["error_auroc"])
 
 
 def test_worst_calibration_singlelabel():
@@ -58,7 +60,7 @@ def test_calibration_respects_probability_column_labels() -> None:
         multi_label=False,
         class_labels=np.array([7, 2]),
     )
-    assert actual == pytest.approx(expected)
+    assert actual == pytest.approx(expected, nan_ok=True)
 
 
 def test_calibration_handles_a_single_trained_class_and_an_unseen_target() -> None:
@@ -68,7 +70,8 @@ def test_calibration_handles_a_single_trained_class_and_an_unseen_target() -> No
         multi_label=False,
         class_labels=np.array([2]),
     )
-    assert actual == pytest.approx({"ece": 0.5, "rms_ce": 0.5, "mce": 0.5})
+    calibration = {"ece": 0.5, "rms_ce": 0.5, "mce": 0.5}
+    assert actual == pytest.approx(calibration | {"error_auroc": 0.5, "augrc": 0.375})
 
 
 def test_temperature_respects_logit_column_labels() -> None:
@@ -223,3 +226,55 @@ def test_apply_temperature_matches_probability_definition(*, multi_label: bool) 
     np.testing.assert_allclose(
         apply_temperature(logits, 2.0, multi_label=multi_label), expected, rtol=1e-6
     )
+
+
+@pytest.mark.parametrize(
+    ("confidence", "correct", "error_auroc", "augrc"),
+    [
+        # The one error is third of four: 2 of 3 correct predictions rank above it.
+        ([0.9, 0.8, 0.7, 0.6], [1, 1, 0, 1], 2 / 3, 2 / 16),
+        ([0.9, 0.8, 0.7, 0.6], [1, 1, 1, 0], 1.0, 1 / 16),
+        ([0.9, 0.8, 0.7, 0.6], [0, 1, 1, 1], 0.0, 4 / 16),
+        # Tied confidences cannot order the samples.
+        ([0.5, 0.5], [1, 0], 0.5, 1.5 / 4),
+        ([0.9, 0.7, 0.7, 0.6], [1, 1, 0, 0], 0.875, 3.5 / 16),
+    ],
+)
+def test_error_ranking_matches_hand_computed_values(
+    confidence: list[float], correct: list[int], error_auroc: float, augrc: float
+) -> None:
+    out = error_ranking_metrics(np.array(confidence), np.array(correct, dtype=bool))
+
+    assert out == pytest.approx({"error_auroc": error_auroc, "augrc": augrc})
+
+
+@pytest.mark.parametrize(("correct", "augrc"), [([1, 1, 1], 0.0), ([0, 0, 0], 2 / 3)])
+def test_error_auroc_is_undefined_without_both_outcomes(correct: list[int], augrc: float) -> None:
+    out = error_ranking_metrics(np.array([0.9, 0.8, 0.7]), np.array(correct, dtype=bool))
+
+    assert np.isnan(out["error_auroc"])
+    assert out["augrc"] == pytest.approx(augrc)
+
+
+def test_error_ranking_depends_only_on_the_order_and_follows_the_auroc_identity() -> None:
+    rng = np.random.default_rng(0)
+    confidence = rng.uniform(0.2, 1.0, size=300).round(2)
+    correct = rng.uniform(size=300) < confidence
+
+    out = error_ranking_metrics(confidence, correct)
+
+    assert error_ranking_metrics(confidence**3, correct) == pytest.approx(out)
+    error = 1 - correct.mean()
+    identity = (1 - out["error_auroc"]) * error * (1 - error) + error**2 / 2 + error / 600
+    assert out["augrc"] == pytest.approx(identity)
+
+
+@pytest.mark.parametrize(
+    ("confidence", "correct"),
+    [(np.zeros((2, 2)), np.ones((2, 2), dtype=bool)), (np.zeros(3), np.ones(2, dtype=bool))],
+)
+def test_error_ranking_rejects_mismatched_inputs(
+    confidence: np.ndarray, correct: np.ndarray
+) -> None:
+    with pytest.raises(ValueError, match="1-D arrays of one non-zero length"):
+        error_ranking_metrics(confidence, correct)
