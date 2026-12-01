@@ -1,5 +1,6 @@
 """Run the time-series segmentation protocol end to end through the CLI on a toy series dataset."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -91,7 +92,9 @@ def _rows(tmp_path: Path, model: str) -> pd.DataFrame:
 def test_per_frame_mean_unet_writes_row_and_sidecar_without_void(
     tmp_path: Path, cli_main: Callable[[list[str]], None]
 ) -> None:
-    _run(cli_main, tmp_path, _config(tmp_path, _CONV, aggregator="mean", label_ratio=0.5))
+    config = _config(tmp_path, _CONV, aggregator="mean", label_ratio=0.5, warmup_epochs=1)
+    config["output"]["epoch_metrics"] = str(tmp_path / "epochs.jsonl")
+    _run(cli_main, tmp_path, config)
     csv = tmp_path / "results" / "temporal" / "toy-conv.csv"
     (row,) = pd.read_csv(csv).to_dict("records")
     assert (row["method"], row["metric_name"], row["dataset"]) == (
@@ -119,6 +122,13 @@ def test_per_frame_mean_unet_writes_row_and_sidecar_without_void(
     assert row["metric_value"] == pytest.approx(
         pooled_miou(torch.from_numpy(sidecar.confusion)[None], exclude_labels=(TOY_VOID,))
     )
+
+    lines = [json.loads(line) for line in (tmp_path / "epochs.jsonl").read_text().splitlines()]
+    assert [line["event"] for line in lines] == ["epoch"] * 3 + ["selected"]
+    # One warm-up epoch at half the rate, then the constant rate of scheduler "none".
+    assert [line["lr"] for line in lines[:3]] == pytest.approx([0.005, 0.01, 0.01])
+    assert {line["config_hash"] for line in lines} == {row["config_hash"]}
+    assert lines[-1]["best_val_miou"] == pytest.approx(row["best_val_miou"])
 
 
 def test_void_class_replaces_the_ignore_index_of_the_loss(tmp_path: Path) -> None:

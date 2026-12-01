@@ -72,6 +72,7 @@ from geo_eval_harness.temporal.head_training import (
     HeadRecipe,
     HeadTrainingResult,
     TemporalHead,
+    _scheduler,
     sample_confusions,
     train_head,
 )
@@ -520,23 +521,37 @@ def fit_and_score(
     )
 
 
-def _record_curves(cfg: RunConfig, meta: dict[str, object], training: HeadTrainingResult) -> None:
+def _epoch_learning_rates(recipe: HeadRecipe) -> list[float]:
+    """Return the learning rate of each epoch by replaying the head-training schedule."""
+    parameter = torch.zeros(1, requires_grad=True)
+    optimizer = torch.optim.AdamW([parameter], lr=recipe.learning_rate)
+    scheduler = _scheduler(optimizer, recipe)
+    rates = []
+    for _ in range(recipe.epochs):
+        rates.append(float(optimizer.param_groups[0]["lr"]))
+        optimizer.step()
+        if scheduler is not None:
+            scheduler.step()
+    return rates
+
+
+def _record_curves(
+    cfg: RunConfig, meta: dict[str, object], recipe: HeadRecipe, training: HeadTrainingResult
+) -> None:
     """Append the per-epoch curves to ``output.epoch_metrics`` when it is set."""
     if cfg.output.epoch_metrics is None:
         return
     identity_keys = ("dataset", "name", "bands", "partition", "image_size", "seed", "config_hash")
     identity = {key: meta[key] for key in identity_keys} | {"method": METHOD}
     writer = EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
-    for epoch, (loss, miou) in enumerate(
-        zip(training.train_loss, training.val_miou, strict=True), start=1
-    ):
-        # EpochMetricsWriter.epoch takes probe records; head training reports these two curves.
-        writer._write("epoch", {"epoch": epoch, "train_loss": loss, "val_miou": miou})
+    curves = zip(training.train_loss, training.val_miou, _epoch_learning_rates(recipe), strict=True)
+    for epoch, (loss, miou, lr) in enumerate(curves, start=1):
+        writer.head_epoch(epoch, train_loss=loss, val_miou=miou, lr=lr)
     writer.selected(
         training.best_epoch,
         training.val_miou[training.best_epoch - 1],
-        lr=cfg.segmentation.learning_rate,
-        weight_decay=cfg.segmentation.weight_decay,
+        lr=recipe.learning_rate,
+        weight_decay=recipe.weight_decay,
     )
 
 
@@ -599,7 +614,7 @@ def run_temporal_dataset(
         csv_path.parent / "label_subsets", ds_name, n_train, temporal.label_ratio, cfg.runtime.seed
     )
     outcome = fit_and_score(cfg, directory, subset, dataset)
-    _record_curves(cfg, meta, outcome.training)
+    _record_curves(cfg, meta, head_recipe(cfg, dataset.void_class), outcome.training)
     result = temporal_result(cfg, meta, outcome)
     write_temporal_result(
         csv_path,
