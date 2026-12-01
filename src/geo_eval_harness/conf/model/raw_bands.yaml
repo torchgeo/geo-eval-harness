@@ -1,0 +1,5 @@
+name: raw_bands
+target: geo_eval_harness.models.raw_bands.RawBandsBenchModel
+supports_model_normalization: false
+input:
+  image_size: null
