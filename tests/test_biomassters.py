@@ -1,5 +1,6 @@
 """BioMassters series on a synthetic release-format fixture and an offline regression run."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -214,7 +215,9 @@ def test_offline_run_writes_rmse_rows_and_sidecars(
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     reset_counters()
     config = tmp_path / "run.yaml"
-    config.write_text(yaml.safe_dump(_config(tmp_path)))
+    settings = _config(tmp_path)
+    settings["output"]["epoch_metrics"] = str(tmp_path / "epochs.jsonl")
+    config.write_text(yaml.safe_dump(settings))
     run: Callable[..., None] = main
     run(["run", "--config", str(config)])
 
@@ -238,7 +241,15 @@ def test_offline_run_writes_rmse_rows_and_sidecars(
     assert sidecar.sample_rmse.shape == sidecar.sample_pixels.shape == (2,)
     # Rows 0-7 of each target are no data, which the nearest resize to 32 keeps as one row.
     assert sidecar.sample_pixels.tolist() == [31 * 32] * 2
-    assert sidecar.val_rmse.shape == (3,)
+    lines = [json.loads(line) for line in (tmp_path / "epochs.jsonl").read_text().splitlines()]
+    assert [line["event"] for line in lines] == ["epoch"] * 3 + ["selected"]
+    assert {line["method"] for line in lines} == {"reg-temporal"}
+    assert "val_miou" not in lines[0]
+    best = lines[headline["best_val_epoch"] - 1]["val_rmse"]
+    assert lines[-1]["best_val_rmse"] == best == min(line["val_rmse"] for line in lines[:3])
+    (manifest,) = (tmp_path / "stores").glob("*/manifest.json")
+    splits = json.loads(manifest.read_text())["splits"]
+    assert {split["mask_dtype"] for split in splits.values()} == {"float32"}
     assert headline["metric_value"] == pytest.approx(
         per_sample_rmse(
             torch.from_numpy(sidecar.sample_rmse**2 * sidecar.sample_pixels),

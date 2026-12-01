@@ -673,18 +673,26 @@ def _epoch_learning_rates(recipe: HeadRecipe) -> list[float]:
 def _record_curves(
     cfg: RunConfig, meta: dict[str, object], recipe: HeadRecipe, training: HeadTrainingResult
 ) -> None:
-    """Append the per-epoch curves to ``output.epoch_metrics`` when it is set."""
+    """Append the per-epoch curves to ``output.epoch_metrics`` when it is set.
+
+    Segmentation heads record ``val_miou`` and regression heads ``val_rmse``.
+    """
     if cfg.output.epoch_metrics is None:
         return
+    regression = recipe.task == "regression"
     identity_keys = ("dataset", "name", "bands", "partition", "image_size", "seed", "config_hash")
-    identity = {key: meta[key] for key in identity_keys} | {"method": METHOD}
+    method = REGRESSION_METHOD if regression else METHOD
+    identity = {key: meta[key] for key in identity_keys} | {"method": method}
     writer = EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
-    curves = zip(training.train_loss, training.val_miou, _epoch_learning_rates(recipe), strict=True)
-    for epoch, (loss, miou, lr) in enumerate(curves, start=1):
-        writer.head_epoch(epoch, train_loss=loss, val_miou=miou, lr=lr)
+    val_metric = REGRESSION_SELECTION_METRIC if regression else "val_miou"
+    scores = training.val_rmse if regression else training.val_miou
+    curves = zip(training.train_loss, scores, _epoch_learning_rates(recipe), strict=True)
+    for epoch, (loss, score, lr) in enumerate(curves, start=1):
+        writer.head_epoch(epoch, train_loss=loss, val_metric=val_metric, val_value=score, lr=lr)
     writer.selected(
         training.best_epoch,
-        training.val_miou[training.best_epoch - 1],
+        scores[training.best_epoch - 1],
+        val_metric=val_metric,
         lr=recipe.learning_rate,
         weight_decay=recipe.weight_decay,
     )
@@ -722,7 +730,7 @@ def regression_results(
 ) -> list[TemporalResult]:
     """Return the ``RMSE`` (headline) and ``RMSE_pooled`` rows of a scored regression run.
 
-    ``best_val_miou`` stays empty; the validation RMSE curve is stored in the sidecar.
+    ``best_val_miou`` stays empty; ``output.epoch_metrics`` records the validation RMSE curve.
     """
     temporal = cfg.temporal
     assert temporal is not None
@@ -789,6 +797,7 @@ def run_temporal_dataset(
     )
     if dataset.task == "regression":
         regression = fit_and_score_regression(cfg, directory, subset, dataset)
+        _record_curves(cfg, meta, head_recipe(cfg, None, task="regression"), regression.training)
         _write_regression(cfg, meta, csv_path, regression, n_train)
         return
     outcome = fit_and_score(cfg, directory, subset, dataset)
@@ -817,16 +826,12 @@ def _write_regression(
     outcome: RegressionOutcome,
     n_train: int,
 ) -> None:
-    """Append the rows of a scored regression run with their sidecar.
-
-    The sidecar keeps the validation RMSE curve, which ``output.epoch_metrics`` cannot record.
-    """
+    """Append the rows of a scored regression run with their sidecar."""
     write_temporal_regression_result(
         csv_path,
         regression_results(cfg, meta, outcome),
         sample_rmse=sample_rmses(outcome.sse, outcome.pixels),
         sample_pixels=outcome.pixels,
-        val_rmse=outcome.training.val_rmse,
     )
     logger.info(
         "[%s] Temporal test RMSE %.4f (pooled %.4f, %d/%d training samples)",

@@ -716,12 +716,10 @@ class TemporalRegressionSidecar:
             samples without one. Its NaN-skipping mean is the ``RMSE`` row's value.
         sample_pixels: Each test sample's valid target pixels (N,), int64, so the pooled RMSE is
             ``sqrt(nansum(sample_rmse**2 * sample_pixels) / sum(sample_pixels))``.
-        val_rmse: Per-sample validation RMSE after each training epoch (E,), float64.
     """
 
     sample_rmse: np.ndarray
     sample_pixels: np.ndarray
-    val_rmse: np.ndarray
 
 
 def write_temporal_regression_result(
@@ -730,7 +728,6 @@ def write_temporal_regression_result(
     *,
     sample_rmse: np.ndarray | torch.Tensor,
     sample_pixels: np.ndarray | torch.Tensor,
-    val_rmse: Sequence[float],
 ) -> list[Path]:
     """Append the rows of one regression run to ``csv_path``, each with the same sidecar arrays.
 
@@ -742,7 +739,6 @@ def write_temporal_regression_result(
         results: The rows of the run, such as its ``RMSE`` and ``RMSE_pooled`` rows.
         sample_rmse: Per-sample test RMSEs (N,).
         sample_pixels: Per-sample valid test pixels (N,).
-        val_rmse: Validation RMSE of each epoch.
 
     Returns:
         The sidecar path of each row.
@@ -750,7 +746,6 @@ def write_temporal_regression_result(
     arrays = {
         "sample_rmse": torch.as_tensor(sample_rmse).cpu().numpy().astype(np.float64),
         "sample_pixels": torch.as_tensor(sample_pixels).cpu().numpy().astype(np.int64),
-        "val_rmse": np.asarray(val_rmse, dtype=np.float64),
     }
     if (
         arrays["sample_rmse"].ndim != 1
@@ -787,5 +782,4 @@ def load_temporal_regression_sidecar(
         return TemporalRegressionSidecar(
             sample_rmse=arrays["sample_rmse"],
             sample_pixels=arrays["sample_pixels"],
-            val_rmse=arrays["val_rmse"],
         )
