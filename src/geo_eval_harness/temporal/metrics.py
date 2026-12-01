@@ -1,4 +1,4 @@
-"""Segmentation confusion matrices and their pooled and per-sample mIoU views.
+"""Segmentation and dense-regression scores with their pooled and per-sample views.
 
 Confusion matrices have true labels as rows and predictions as columns. Pooled mIoU sums the
 per-sample matrices before computing IoU and is the headline metric; per-sample mIoU averages
@@ -8,8 +8,13 @@ but confined to a few samples.
 Excluded labels (for example PASTIS void, class 19) are dropped from the targets and left out of
 the class average; a prediction of an excluded label on a labeled pixel still counts as an error
 for the true class. Background (class 0) is an ordinary class.
+
+Dense regression keeps each sample's sum of squared errors and count of valid target pixels
+(non-finite targets are nodata). The headline RMSE is computed per sample and averaged over
+samples, so every chip weighs the same; pooled RMSE over all valid pixels is the audit view.
 """
 
+import math
 from collections.abc import Collection
 
 import torch
@@ -108,3 +113,105 @@ def per_sample_miou(confusions: torch.Tensor, *, exclude_labels: Collection[int]
         The per-sample mIoU, or NaN when no sample has a scored class.
     """
     return float(sample_mious(confusions, exclude_labels=exclude_labels).nanmean())
+
+
+def squared_errors(pred: torch.Tensor, target: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return each sample's sum of squared errors and count over its valid target pixels.
+
+    Args:
+        pred: Predictions, shape (N, H, W).
+        target: Targets, shape (N, H, W); non-finite values (NaN for nodata) are left out.
+
+    Returns:
+        Float64 squared-error sums and int64 valid-pixel counts, each of shape (N,), on the CPU.
+    """
+    if pred.shape != target.shape:
+        raise ValueError(f"pred {tuple(pred.shape)} and target {tuple(target.shape)} differ")
+    pred = pred.reshape(len(pred), -1).double()
+    target = target.reshape(len(target), -1).double()
+    valid = torch.isfinite(target)
+    errors = torch.where(valid, pred - target, torch.zeros((), dtype=torch.float64)) ** 2
+    return errors.sum(dim=1).cpu(), valid.sum(dim=1).cpu()
+
+
+def _check_errors(sse: torch.Tensor, pixels: torch.Tensor) -> None:
+    if sse.ndim != 1 or sse.shape != pixels.shape:
+        raise ValueError(f"Expected (N,) sums and counts, got {tuple(sse.shape)}, {pixels.shape}")
+    if sse.shape[0] == 0:
+        raise ValueError("Expected at least one sample")
+
+
+def sample_rmses(sse: torch.Tensor, pixels: torch.Tensor) -> torch.Tensor:
+    """Return each sample's RMSE over its valid pixels.
+
+    Args:
+        sse: Per-sample sums of squared errors, shape (N,).
+        pixels: Per-sample valid-pixel counts, shape (N,).
+
+    Returns:
+        Float64 tensor of shape (N,); NaN for samples without a valid pixel.
+    """
+    _check_errors(sse, pixels)
+    sse, pixels = sse.cpu().double(), pixels.cpu().double()
+    return torch.where(pixels > 0, sse / pixels, torch.full_like(sse, float("nan"))).sqrt()
+
+
+def per_sample_rmse(sse: torch.Tensor, pixels: torch.Tensor) -> float:
+    """Return the mean of :func:`sample_rmses` over samples with a valid pixel (the headline).
+
+    Each chip weighs the same regardless of how many valid pixels it has.
+
+    Returns:
+        The per-sample RMSE, or NaN when no sample has a valid pixel.
+    """
+    return float(sample_rmses(sse, pixels).nanmean())
+
+
+def pooled_rmse(sse: torch.Tensor, pixels: torch.Tensor) -> float:
+    """Return the RMSE over all valid pixels of all samples.
+
+    Returns:
+        The pooled RMSE, or NaN when no sample has a valid pixel.
+    """
+    _check_errors(sse, pixels)
+    total = int(pixels.sum())
+    return math.sqrt(float(sse.double().sum()) / total) if total else float("nan")
+
+
+def bootstrap_rmse(  # noqa: PLR0913 -- the error arrays and the resampling settings are independent
+    sse: torch.Tensor,
+    pixels: torch.Tensor,
+    *,
+    pooled: bool,
+    n_boot: int,
+    seed: int,
+    ci: float = 95.0,
+) -> tuple[float, float]:
+    """Bootstrap interval of :func:`per_sample_rmse` or :func:`pooled_rmse` over samples.
+
+    Samples are resampled with replacement, as :func:`~geo_eval_harness.results.bootstrap_miou`
+    resamples images.
+
+    Args:
+        sse: Per-sample sums of squared errors, shape (N,).
+        pixels: Per-sample valid-pixel counts, shape (N,).
+        pooled: Bootstrap the pooled RMSE instead of the per-sample mean.
+        n_boot: Resamples; below one returns NaN bounds.
+        seed: Seed of the resampling.
+        ci: Interval width in percent.
+
+    Returns:
+        The lower and upper percentile bounds.
+    """
+    _check_errors(sse, pixels)
+    if n_boot < 1:
+        return float("nan"), float("nan")
+    sse, pixels = sse.cpu().double(), pixels.cpu().double()
+    generator = torch.Generator().manual_seed(seed)
+    draws = torch.randint(len(sse), (n_boot, len(sse)), generator=generator)
+    if pooled:
+        scores = (sse[draws].sum(dim=1) / pixels[draws].sum(dim=1)).sqrt()
+    else:
+        scores = sample_rmses(sse, pixels)[draws].nanmean(dim=1)
+    lower = (100.0 - ci) / 200.0
+    return float(torch.nanquantile(scores, lower)), float(torch.nanquantile(scores, 1 - lower))
