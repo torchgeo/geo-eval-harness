@@ -7,7 +7,7 @@ import io
 from collections.abc import Callable, Iterable
 from importlib import resources
 from pathlib import Path
-from typing import Any, ClassVar, Self
+from typing import Any, ClassVar, Self, override
 
 import numpy as np
 import pyarrow as pa
@@ -206,6 +206,7 @@ class HOTOSMBuildings(BenchDataset, Dataset[dict[str, torch.Tensor]]):
         self.masks = table["mask"]
         self.transform = transform
 
+    @override
     def __getstate__(self) -> dict[str, Any]:
         """Refuse to serialize a loaded split, which would copy it into every spawned worker."""
         if len(self.images):
@@ -219,6 +220,7 @@ class HOTOSMBuildings(BenchDataset, Dataset[dict[str, torch.Tensor]]):
         """Return the number of loaded samples."""
         return len(self.images)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         """Decode one sample into ``image`` (float32 CHW, 0-255) and ``mask`` (int64 HW)."""
         image = Image.open(io.BytesIO(self.images[index].as_py())).convert("RGB")
@@ -229,6 +231,7 @@ class HOTOSMBuildings(BenchDataset, Dataset[dict[str, torch.Tensor]]):
         }
         return sample if self.transform is None else self.transform(sample)
 
+    @override
     def get_dataset(
         self,
         split: str,

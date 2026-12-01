@@ -1,5 +1,7 @@
 """Build the evaluation segmentation probe and count its complete decoder."""
 
+from typing import override
+
 import torch
 from torch import nn
 
@@ -77,6 +79,7 @@ def _seg_head_gflops(
             super().__init__()
             self.head = head
 
+        @override
         def forward(self, feats: list[torch.Tensor]) -> torch.Tensor:
             return self.head(feats, image_size, image_size)
 

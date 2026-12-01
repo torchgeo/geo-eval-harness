@@ -9,7 +9,7 @@ import hashlib
 import logging
 import math
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, override
 
 import torch
 import torch.nn as nn
@@ -109,6 +109,7 @@ class _TerraFMAttention(nn.Module):
         self.qkv = nn.Linear(dim, dim * 3, bias=True)
         self.proj = nn.Linear(dim, dim)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Attend over ``(B, N, D)`` tokens."""
         q, k, v = rearrange(
@@ -131,6 +132,7 @@ class _TerraFMBlock(nn.Module):
         self.norm2 = nn.LayerNorm(dim, eps=1e-6)
         self.mlp = Mlp(dim, int(dim * mlp_ratio))
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Run one residual attention/MLP stage over ``(B, N, D)`` tokens."""
         x = x + self.attn(self.norm1(x))
@@ -152,6 +154,7 @@ class _TerraFMTokenProjection(nn.Module):
         self.proj2 = nn.Linear(attn_dim, attn_dim)
         self.proj3 = nn.Linear(attn_dim, embed_dim)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Project ``(B, N, 3D)`` tokens to ``(B, N, D)``."""
         return self.proj3(self.proj2(self.norm_input(self.proj1(x))))
@@ -185,6 +188,7 @@ class _TerraFMPatchEmbed(nn.Module):
         self.s2_l1c_embed = nn.Parameter(torch.zeros(1, attn_dim))
         self.s1_embed = nn.Parameter(torch.zeros(1, attn_dim))
 
+    @override
     def forward(self, images: torch.Tensor, *, is_l2a: bool = False) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, N, D)``, routing on channel count."""
         if images.shape[1] == 2:
@@ -400,6 +404,7 @@ class TerraFMBench(BenchModel):
     def _native_pretrain(self) -> bool:
         return self._native and self.native_stats == "pretrain"
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Apply TerraFM's mean +/- 2 std scaling with dataset statistics when requested.
 
@@ -467,5 +472,6 @@ class TerraFMBench(BenchModel):
             x = block(x)
         return self.norm(x)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         return pool_tokens(self.forward_tokens(images), mode=self.pool)

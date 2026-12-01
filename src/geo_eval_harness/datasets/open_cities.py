@@ -13,7 +13,7 @@ import os
 from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 import geopandas as gpd
 import numpy as np
@@ -190,6 +190,7 @@ class _OpenCitiesSplit(Dataset[dict[str, torch.Tensor]]):
     def __len__(self) -> int:
         return len(self.scenes)
 
+    @override
     def __getstate__(self) -> dict[str, object]:
         return self.__dict__ | {"_handles": {}}
 
@@ -202,6 +203,7 @@ class _OpenCitiesSplit(Dataset[dict[str, torch.Tensor]]):
             self._handles[key] = rasterio.open(path)
         return self._handles[key]
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         scene = self.scenes[index]
         col_off, row_off = self.offsets[index]
@@ -253,6 +255,7 @@ class OpenCities(BenchDataset):
         mean=(126.5779, 122.1465, 100.8429), std=(49.1320, 45.8053, 52.7224)
     )
 
+    @override
     def get_dataset(
         self,
         split: str,

@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 import numpy as np
 from torch.utils.data import Dataset
@@ -55,6 +55,7 @@ class BRIGHTPostSAR(BenchDataset):
     band_aliases: ClassVar[tuple[str, ...]] = ("vv", "vh")
 
     @classmethod
+    @override
     def select_band_specs(cls, bands: "Iterable[str] | None") -> list[BandSpec]:
         """Like the base class, plus the ``vv``/``vh`` aliases of the single ``sar`` band."""
         if bands is None:
@@ -105,6 +106,7 @@ class BRIGHTPostSAR(BenchDataset):
             raise ValueError("BRIGHT needs the sar band (or its vv/vh aliases), each at most once")
         return len(specs)
 
+    @override
     def get_dataset(
         self,
         split: str,
@@ -140,6 +142,7 @@ class BRIGHTPostSARRGB(BRIGHTPostSAR):
         for name in ("red", "green", "blue")
     ]
 
+    @override
     def channel_copies(self, bands: tuple[str, ...] | None) -> int:
         """Return one copy of the SAR channel per selected band."""
         return len(self.select_band_specs(bands))

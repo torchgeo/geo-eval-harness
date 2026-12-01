@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 import timm
 import torch
@@ -324,6 +324,7 @@ class TimmPatchBenchModel(BenchModel):
             self.register_buffer("_band_min", spec_min)
             self.register_buffer("_band_range", spec_range)
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Apply the configured normalization policy."""
         mode = self.input_normalization
@@ -345,6 +346,7 @@ class TimmPatchBenchModel(BenchModel):
             return images
         return images[:, self._channel_perm, :, :]
 
+    @override
     def _forward_patch_features(
         self,
         images: torch.Tensor,

@@ -1,6 +1,6 @@
 """Logistic regression (single-label and multi-label) with PyTorch optimizers."""
 
-from typing import Self
+from typing import Self, override
 
 import numpy as np
 import torch
@@ -294,6 +294,7 @@ class LogisticRegression:
         with torch.inference_mode():
             return self._model(X_tensor)
 
+    @override
     def __repr__(self) -> str:  # pragma: no cover
         return (
             "LogisticRegression("

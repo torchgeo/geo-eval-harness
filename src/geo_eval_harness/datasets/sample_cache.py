@@ -26,7 +26,7 @@ import sys
 import time
 from collections.abc import Generator, Iterator, Sized
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, override
 
 import numpy as np
 import torch
@@ -314,6 +314,7 @@ class CachedSamples(Dataset[dict[str, torch.Tensor]]):
     def __len__(self) -> int:
         return len(self.images)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         image, mask = self.images[index], self.masks[index]
         if isinstance(image, np.ndarray):

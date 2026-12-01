@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Sized
 from pathlib import Path
-from typing import Any, ClassVar, Literal, NamedTuple, cast
+from typing import Any, ClassVar, Literal, NamedTuple, cast, override
 
 import numpy as np
 import torch
@@ -150,6 +150,7 @@ class GeoBenchv2(Dataset[dict[str, Any]]):
     def __len__(self) -> int:
         return len(cast(Sized, self._inner))
 
+    @override
     def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self._inner[index]
         if (
@@ -177,6 +178,7 @@ class _TimeFirstDataset(Dataset[dict[str, Any]]):
     def __len__(self) -> int:
         return len(self.dataset)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self.dataset[index]
         sample["image"] = sample["image"].movedim(0, 1)
@@ -202,6 +204,7 @@ class _V2Dataset(BenchDataset):
     multi_temporal: ClassVar[bool] = False
 
     @classmethod
+    @override
     def data_root(cls) -> Path:
         return V2_ROOT
 
@@ -227,6 +230,7 @@ class _V2Dataset(BenchDataset):
         """
         return sample
 
+    @override
     def get_dataset(
         self,
         split: str,
@@ -268,6 +272,7 @@ class _V2Dataset(BenchDataset):
         )
         return dataset if time_steps in (None, 1) else _TimeFirstDataset(dataset)
 
+    @override
     def split_labels(self, dataset: Dataset[Any]) -> np.ndarray | None:
         """Return each sample's class index for single-label classification, else ``None``."""
         if self.task != "classification" or self.multilabel:
@@ -285,6 +290,7 @@ class _OffsetMaskV2Dataset(_V2Dataset):
     See the SpaceNet2/7 loaders in https://github.com/The-AI-Alliance/GEO-Bench-2.
     """
 
+    @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Reverse GeoBench's ``+1`` offset: mask ``1 -> 0``, ``2 -> 1``.
 

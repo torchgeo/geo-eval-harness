@@ -6,7 +6,7 @@ from Corley et al. (2025), https://github.com/isaaccorley/landsatbench.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, cast, override
 
 import numpy as np
 import pandas as pd
@@ -74,6 +74,7 @@ class _LandsatSplit(Dataset[dict[str, torch.Tensor]]):
     def __len__(self) -> int:
         return len(self.paths)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         with rasterio.open(self.paths[index]) as src:
             array = src.read(self.band_indices).astype(np.float32)
@@ -98,6 +99,7 @@ class _LandsatBenchDataset(BenchDataset):
     tile_size: ClassVar[int]
     split_column: ClassVar[str] = "split"
 
+    @override
     def get_dataset(
         self,
         split: str,
@@ -120,6 +122,7 @@ class _LandsatBenchDataset(BenchDataset):
         band_indices = [index + 1 for index in self.band_indices(bands)]
         return _LandsatSplit(paths, labels, band_indices, self.tile_size, transform)
 
+    @override
     def split_labels(self, dataset: Dataset[Any]) -> np.ndarray | None:
         """Return the single-label class index of every chip, or ``None`` for multi-label sets."""
         if self.multilabel:

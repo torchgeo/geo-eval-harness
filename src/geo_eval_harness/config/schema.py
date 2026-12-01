@@ -7,7 +7,7 @@ import pathlib
 import re
 from collections.abc import Hashable
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, override
 
 import yaml
 from pydantic import (
@@ -34,10 +34,11 @@ NECK_HEADS = frozenset({"linear", "fpn", "upernet", "unet"})
 class _UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader that rejects duplicate mapping keys."""
 
+    @override
     def construct_mapping(
         self,
         node: yaml.MappingNode,
-        deep: bool = False,  # noqa: FBT001, FBT002 - PyYAML passes this positionally
+        deep: bool = False,
     ) -> dict[Hashable, Any]:
         """Construct a mapping and reject duplicate or unhashable keys."""
         mapping = {}

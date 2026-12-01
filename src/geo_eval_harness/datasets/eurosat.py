@@ -1,7 +1,7 @@
 """EuroSAT and spatially disjoint EuroSAT splits from torchgeo."""
 
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 from torch.utils.data import Dataset
 from torchgeo.datasets import EuroSAT as TGEuroSAT
@@ -59,6 +59,7 @@ class EuroSAT(BenchDataset):
     ]
     # fmt: on
 
+    @override
     def get_dataset(
         self,
         split: str,

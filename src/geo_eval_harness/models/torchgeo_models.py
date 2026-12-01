@@ -9,7 +9,7 @@ normalization strategies use the shared ``BenchModel`` implementation.
 
 import math
 from collections.abc import Callable, Iterable
-from typing import Any, cast
+from typing import Any, cast, override
 
 import torch
 import torch.nn as nn
@@ -304,6 +304,7 @@ class _TorchGeoBackboneBench(BenchModel):
             return resize_to_square(images, self.target_size)
         return images
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Apply pretrained normalization for ``model_native``; otherwise use the parent strategy.
 
@@ -392,12 +393,14 @@ class TorchGeoResNetBench(_TorchGeoBackboneBench):
                 "use --bands rgb or --normalization dataset."
             )
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Apply SeCo's RGB preprocessing or the selected shared normalization."""
         if self._seco_weights and self.normalization is NormalizationStrategy.MODEL_NATIVE:
             return normalize_seco(images, cast(InputUnit, self._dataset_input_unit))
         return super().normalize_inputs(images)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         return self.backbone(self._resize(images))
 
@@ -443,6 +446,7 @@ class TorchGeoSwinBench(_TorchGeoBackboneBench):
         )
         self.backbone.head = nn.Identity()
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         return self.backbone(self._resize(images))
 
@@ -485,6 +489,7 @@ class TorchGeoViTBench(_TorchGeoBackboneBench):
         self.probe_input_size = image_size
         self.pool = pool
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         self._input_hw = (images.shape[-2], images.shape[-1])
         tokens = self.backbone.forward_features(images)
@@ -571,6 +576,7 @@ class TorchGeoScaleMAEBench(_TorchGeoBackboneBench):
         self.res = float(res)
         self.pool = pool
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         tokens = self.backbone.forward_features(self._resize(images))  # (B, N+1, D)
         return pool_tokens(tokens, mode=self.pool)
@@ -690,6 +696,7 @@ class TorchGeoDOFABench(_TorchGeoBackboneBench):
         self.backbone.pos_embed = nn.Parameter(resampled, requires_grad=pos_embed.requires_grad)
         self.backbone.num_patches = new_grid * new_grid
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         images = self._resize(images)
         if self.img_size is not None:
@@ -737,6 +744,7 @@ class TorchGeoEarthLocBench(_TorchGeoBackboneBench):
         # Non-RGB results are "adapted*": the ResNet50 input-convolution weights differ.
         _adapt_first_conv(self.backbone, "backbone.conv1", len(bands))
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         return self.backbone(self._resize(images))
 
@@ -857,6 +865,7 @@ class TorchGeoDEOBench(BenchModel):
         """Make every backbone weight trainable (segmentation full fine-tuning)."""
         self.backbone.requires_grad_(True)
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Select DEO's channel order, then apply DEO's native or the configured normalization."""
         if images.shape[1] != len(self.bands):
@@ -882,6 +891,7 @@ class TorchGeoDEOBench(BenchModel):
             inputs = to_s2_dn(selected, self._input_unit)
         return (inputs - self._deo_mean.to(inputs)) / self._deo_std.to(inputs)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         # No no_grad here: segmentation reads the stage outputs through hooks and needs
         # gradients for LoRA; frozen probes and classification extraction already run
@@ -963,6 +973,7 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
             **_kwargs,
         )
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Apply CROMA preprocessing for model_native; otherwise use the shared strategy."""
         if self.normalization is not NormalizationStrategy.MODEL_NATIVE:
@@ -974,6 +985,7 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
         hi = (mean + self.std_multiplier * std).to(images.device, images.dtype)
         return ((images - lo) / (hi - lo).clamp_min(1e-8)).clamp(0.0, 1.0)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         images = self._resize(images)
         # CROMA.forward references sar_encodings even for optical-only inputs.
@@ -1084,6 +1096,7 @@ class TorchGeoPanopticonBench(_TorchGeoBackboneBench):
         chn_ids = _resolve_panopticon_chn_ids(bands)
         self.register_buffer("_chn_ids", torch.tensor(chn_ids, dtype=torch.float32))
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         images = self._resize(images)
         if self.img_size is not None:

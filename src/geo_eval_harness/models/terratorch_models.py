@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, cast, override
 
 import torch
 import torch.nn as nn
@@ -246,6 +246,7 @@ class _TerraTorchBench(BenchModel):
     ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]:
         return self.backbone(x)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         if images.shape[1] != len(self.bands):
             raise ValueError(
@@ -464,6 +465,7 @@ class TerraTorchClayBench(_TerraTorchBench):
             ),
         )
 
+    @override
     def _encode(self, x: torch.Tensor) -> torch.Tensor:
         return self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd)
 
@@ -558,6 +560,7 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
 
         return _f
 
+    @override
     def _encode(
         self, x: torch.Tensor
     ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]:

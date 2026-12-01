@@ -1,6 +1,6 @@
 """Fields of the World (GeoBench V2) benchmark dataset."""
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 import torch
 
@@ -36,6 +36,7 @@ class FieldsOfTheWorld(_V2Dataset):
     ]
     # fmt: on
 
+    @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Use the later acquisition (``image_b``) as ``image`` and ignore unknown pixels."""
         if "image" not in sample and "image_b" in sample:

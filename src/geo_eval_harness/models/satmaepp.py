@@ -2,7 +2,7 @@
 
 import argparse
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, override
 
 import torch
 from timm.layers import PatchEmbed, resample_abs_pos_embed
@@ -134,11 +134,13 @@ class SatMAEPPBench(BenchModel):
         """Apply the checkpoint's display scale and fMoW BGR channel statistics."""
         return normalize(to_rgb_display_scale(images, unit), FMOW_RGB_MEAN, FMOW_RGB_STD)
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Select checkpoint bands and apply the requested normalization."""
         images = super().normalize_inputs(images)[:, self._indices]
         return images if self._unit is None else self._native_pixels(images, self._unit)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         return pool_tokens(self.backbone.forward_features(images), self.pool, num_prefix_tokens=1)
 
@@ -146,6 +148,7 @@ class SatMAEPPBench(BenchModel):
 class _GroupedPatchEmbed(nn.ModuleList):
     """Apply one checkpoint patch projection per Sentinel-2 spectral group."""
 
+    @override
     def forward(self, images: torch.Tensor) -> torch.Tensor:
         """Return group-major patch tokens ``(B, G, L, D)``."""
         return torch.stack(
@@ -170,6 +173,7 @@ class _GroupedViT(VisionTransformer):
             torch.randn(1, len(_S2_GROUPS), channel_dim) * 0.02, requires_grad=False
         )
 
+    @override
     def _pos_embed(self, x: torch.Tensor) -> torch.Tensor:
         """Add spatial and spectral positions before prepending the class token."""
         batch, groups, count, _ = x.shape
@@ -192,10 +196,12 @@ class SatMAEPPSentinelBench(SatMAEPPBench):
     checkpoint = "checkpoint_ViT-L_pretrain_fmow_sentinel"
     revision = "e6792ae99987b96569993306b396c232f27ba8cc"
 
+    @override
     def _build_encoder(self, size: int) -> VisionTransformer:
         """Construct the grouped fMoW-Sentinel ViT at the resolved image size."""
         return _GroupedViT(size, self.patch_size)
 
+    @override
     def _native_pixels(self, images: torch.Tensor, unit: InputUnit) -> torch.Tensor:
         """Apply fMoW-Sentinel's per-band two-sigma clipping and 8-bit quantization."""
         scaled = normalize(to_s2_dn(images, unit), _S2_DN_LOW, _S2_DN_SPAN)

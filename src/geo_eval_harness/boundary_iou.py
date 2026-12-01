@@ -1,6 +1,7 @@
 """Boundary IoU from Cheng et al. (CVPR 2021), https://arxiv.org/abs/2103.16562."""
 
 import math
+from typing import override
 
 import torch
 import torch.nn.functional as F
@@ -56,6 +57,7 @@ class MulticlassBoundaryIoU(Metric):
             "union", default=torch.zeros(num_classes, dtype=torch.long), dist_reduce_fx="sum"
         )
 
+    @override
     def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:
         """Accumulate logits or label predictions against ``(N, H, W)`` targets."""
         if preds.ndim == target.ndim + 1:
@@ -78,6 +80,7 @@ class MulticlassBoundaryIoU(Metric):
             self.intersection[label] += (predicted & expected).sum()
             self.union[label] += (predicted | expected).sum()
 
+    @override
     def compute(self) -> torch.Tensor:
         """Return dataset-level mean Boundary IoU, excluding classes with an empty union."""
         device = float64_device(self.intersection.device)

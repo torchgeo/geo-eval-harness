@@ -1,6 +1,6 @@
 """Kuro Siwo (GeoBench V2) benchmark dataset."""
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 import torch
 
@@ -38,6 +38,7 @@ class KuroSiwo(_V2Dataset):
     ]
     # fmt: on
 
+    @override
     def build_band_order(self, bands: tuple[str, ...] | None) -> object:
         """Group bands by sensor, rejecting DEM before SAR because samples join SAR first."""
         specs = self.select_band_specs(bands)
@@ -48,6 +49,7 @@ class KuroSiwo(_V2Dataset):
             )
         return super().build_band_order(bands)
 
+    @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Join post-event SAR and optional DEM into a ``(C, H, W)`` image.
 

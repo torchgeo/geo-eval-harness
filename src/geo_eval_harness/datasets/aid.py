@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from os import PathLike
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 from torchgeo.datasets import NonGeoClassificationDataset
 from torchgeo.datasets.utils import Sample
@@ -67,6 +67,7 @@ class AID(BenchDataset):
 
     directory = "AID"
 
+    @override
     def get_dataset(
         self,
         split: str,

@@ -1,6 +1,6 @@
 """Burn Scars (GeoBench V2) benchmark dataset."""
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 import torch
 
@@ -35,6 +35,7 @@ class BurnScars(_V2Dataset):
     ]
     # fmt: on
 
+    @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Ignore no-data pixels."""
         mask = sample.get("mask")

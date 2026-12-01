@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 import torch
 from torch.utils.data import Dataset
@@ -20,6 +20,7 @@ class _DatedSnapshotDataset(Dataset[dict[str, Any]]):
     def __len__(self) -> int:
         return len(self.dataset)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self.dataset[index]
         sample["doy"] = self._doy(index)
@@ -53,6 +54,7 @@ class PASTIS(_V2Dataset):
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1455, "val": 482, "test": 496}
 
+    @override
     def get_dataset(
         self,
         split: str,

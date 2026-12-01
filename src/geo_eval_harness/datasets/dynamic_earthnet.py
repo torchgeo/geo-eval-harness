@@ -1,6 +1,6 @@
 """Dynamic EarthNet (GeoBench V2) benchmark dataset."""
 
-from typing import ClassVar
+from typing import ClassVar, override
 
 from .base import BandSpec
 from .geobench_v2 import _V2Dataset
@@ -41,6 +41,7 @@ class DynamicEarthNet(_V2Dataset):
     ]
     # fmt: on
 
+    @override
     def build_band_order(self, bands: tuple[str, ...] | None) -> object:
         """Group the selection by sensor, rejecting selections the upstream loader cannot serve."""
         if all(spec.sensor != "planet" for spec in self.select_band_specs(bands)):

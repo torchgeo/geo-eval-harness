@@ -1,6 +1,6 @@
 """Remote-sensing CLIP image encoders."""
 
-from typing import Any
+from typing import Any, override
 
 import timm
 import torch
@@ -70,12 +70,14 @@ class CLIPVisionBench(BenchModel):
             model_name, pretrained=pretrained, num_classes=projection_dim, **options
         ).eval()
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Apply the requested preprocessing to the ordered RGB channels."""
         if self._input_unit is None:
             return super().normalize_inputs(images)
         return TF.normalize(to_rgb_display_scale(images, self._input_unit), _CLIP_MEAN, _CLIP_STD)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Return projected embeddings or the configured pre-projection readout."""
         self._input_hw = (images.shape[-2], images.shape[-1])

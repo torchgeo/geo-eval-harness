@@ -4,7 +4,7 @@
 """UC Merced Land Use classification via torchgeo."""
 
 from collections.abc import Callable
-from typing import ClassVar
+from typing import ClassVar, override
 
 from torch.utils.data import Dataset
 from torchgeo.datasets import UCMerced as TGUCMerced
@@ -52,6 +52,7 @@ class UCMerced(BenchDataset):
         mean=(122.6146, 124.0959, 114.2279), std=(55.8084, 51.7905, 50.0025)
     )
 
+    @override
     def get_dataset(
         self,
         split: str,

@@ -1,5 +1,7 @@
 """ImageStatsBench: per-channel image statistics as a feature vector."""
 
+from typing import override
+
 import torch
 
 from ._normalization import NormalizationStrategy
@@ -19,10 +21,12 @@ class ImageStatsBench(BenchModel):
 
     fixed_normalization = NormalizationStrategy.IDENTITY
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Identity — this model intentionally exposes raw sensor statistics."""
         return images
 
+    @override
     def _forward_patch_features(
         self,
         images: torch.Tensor,

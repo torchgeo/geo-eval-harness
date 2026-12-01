@@ -1,7 +1,7 @@
 """SkySense HR Swin Transformer V2-Huge RGB encoder (Guo et al., CVPR 2024)."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import torch
 import torch.nn as nn
@@ -76,6 +76,7 @@ class _SkySenseBlock(SwinTransformerV2Block):
             x = torch.roll(x, shifts=(shift_h, shift_w), dims=(1, 2))
         return x[:, :height, :width, :].contiguous() if (pad_h or pad_w) else x
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Run one post-norm Swin V2 block, followed by ``norm3`` when configured."""
         batch, height, width, channels = x.shape
@@ -94,6 +95,7 @@ class _SkySenseStage(nn.Module):
         self.downsample = downsample
         self.blocks = nn.Sequential(*blocks)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Downsample when configured, then run each block in sequence."""
         return self.blocks(self.downsample(x))
@@ -141,6 +143,7 @@ class _SkySenseSwinV2(nn.Module):
         )
         self.norm = nn.LayerNorm(dims[-1])
 
+    @override
     def forward(self, images: torch.Tensor) -> torch.Tensor:
         """Return normalized final-stage NHWC features ``(B, H/32, W/32, C)``."""
         return self.norm(self.layers(self.patch_embed(images)))
@@ -217,6 +220,7 @@ class SkySenseHRBench(BenchModel):
                 _remap_state_dict(load_file(path, device="cpu")), strict=True
             )
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Select RGB channels in order and apply the configured normalization."""
         images = super().normalize_inputs(images)[:, self.band_indices]
@@ -226,6 +230,7 @@ class SkySenseHRBench(BenchModel):
             to_rgb_display_scale(images, self._input_unit), _IMAGENET_MEAN, _IMAGENET_STD
         )
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed normalized RGB images ``(B, 3, H, W)`` into ``(B, C)`` via mean pooling."""
         return self.backbone(images).mean(dim=(1, 2))

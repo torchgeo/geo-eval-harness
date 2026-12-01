@@ -10,7 +10,7 @@ The MOSAIKS-style extractor is adapted from ``torchgeo.models.RCF``.
 
 from collections.abc import Sized
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, cast, override
 
 import numpy as np
 import torch
@@ -169,6 +169,7 @@ class RCF(nn.Module):
 
         return patches_normalized.reshape(orig_shape).astype("float32")
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Forward pass of the RCF model.
 
@@ -208,6 +209,7 @@ class _NormalizingDatasetView(Dataset[dict[str, Any]]):
     def __len__(self) -> int:
         return len(cast(Sized, self._base))
 
+    @override
     def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self._base[index]
         img = sample["image"].float()
@@ -299,6 +301,7 @@ class RCFBench(BenchModel):
             dataset=dataset,
         )
 
+    @override
     def _forward_patch_features(
         self,
         images: torch.Tensor,

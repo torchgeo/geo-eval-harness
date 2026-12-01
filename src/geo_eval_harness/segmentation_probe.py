@@ -4,7 +4,7 @@ import logging
 import math
 import re
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import torch
 import torch.nn as nn
@@ -114,6 +114,7 @@ class CachedFeaturesDataset(Dataset[tuple[list[torch.Tensor], torch.Tensor]]):
     def __len__(self) -> int:
         return self.masks.shape[0]
 
+    @override
     def __getitem__(self, index: int) -> tuple[list[torch.Tensor], torch.Tensor]:
         return [t[index] for t in self.layer_tensors], self.masks[index]
 
@@ -698,6 +699,7 @@ class SegmentationProbe(nn.Module):
         logger.info("Cached features for %s samples.", masks_tensor.shape[0])
         return CachedFeaturesDataset(layer_tensors, masks_tensor)
 
+    @override
     def forward(self, x: torch.Tensor, *, doy: torch.Tensor | None = None) -> torch.Tensor:
         """Compute segmentation logits from input images.
 

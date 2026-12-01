@@ -1,6 +1,6 @@
 """CaFFe (GeoBench V2) benchmark dataset."""
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 import torch
 
@@ -45,11 +45,13 @@ class CaFFe(_V2Dataset):
 
     _copies: int = 3
 
+    @override
     def build_band_order(self, bands: tuple[str, ...] | None) -> object:
         """Load the gray channel once; :meth:`canonicalize_sample` repeats it per selected band."""
         self._copies = len(self.select_band_specs(bands))
         return ["gray"]
 
+    @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Repeat the ``(1, H, W)`` gray image into one identical channel per selected band."""
         image = torch.as_tensor(sample["image"])

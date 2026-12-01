@@ -5,7 +5,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 import numpy as np
 import torch
@@ -53,6 +53,7 @@ class LEVIRCDPostTiles(Dataset[Sample]):
             self._cached = (image_index, image, mask)
         return self._cached[1], self._cached[2]
 
+    @override
     def __getitem__(self, index: int) -> Sample:
         image_index, tile = divmod(index, self.tiles_per_side**2)
         row, col = divmod(tile, self.tiles_per_side)
@@ -105,6 +106,7 @@ class LEVIRCDPost(BenchDataset):
                 )
         return [(root / "B" / name, root / "label" / name) for name in names]
 
+    @override
     def get_dataset(
         self,
         split: str,

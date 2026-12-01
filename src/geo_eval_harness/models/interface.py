@@ -1,7 +1,7 @@
 """Model interface for geo-eval-harness."""
 
 from abc import ABC, abstractmethod
-from typing import ClassVar
+from typing import ClassVar, override
 
 import torch
 import torch.nn as nn
@@ -126,6 +126,7 @@ class BenchModel(nn.Module, ABC):
         """
         return self._forward_patch_features(self.normalize_inputs(images))
 
+    @override
     def forward(self, images: torch.Tensor) -> torch.Tensor:
         """Alias for :meth:`forward_patch_features`."""
         return self.forward_patch_features(images)

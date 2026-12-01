@@ -36,7 +36,7 @@ Layer naming for SegmentationProbe:
 
 import logging
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import torch
 from transformers import Sam3Config, Sam3Model, Sam3VisionConfig
@@ -134,6 +134,7 @@ class SAM3Encoder(BenchModel):
             param.requires_grad = False
         self.backbone.eval()
 
+    @override
     def _forward_patch_features(
         self,
         images: torch.Tensor,

@@ -6,7 +6,7 @@
 import csv
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 import numpy as np
 import rasterio
@@ -64,6 +64,7 @@ class Sen1Floods11Dataset(Dataset[Sample]):
     def __len__(self) -> int:
         return len(self.chips)
 
+    @override
     def __getitem__(self, index: int) -> Sample:
         chip = self.chips[index]
         s1 = _read(self.root, chip, "S1Hand")
@@ -126,6 +127,7 @@ class Sen1Floods11Base(BenchDataset):
                     )
         return chips
 
+    @override
     def get_dataset(
         self,
         split: str,

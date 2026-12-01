@@ -1,6 +1,7 @@
 """Segmentation decoder heads for use with SegmentationProbe."""
 
 import itertools
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -47,6 +48,7 @@ class LinearHead(nn.Module):
         if len(channels_list) > 1:
             self.scale_weights = nn.Parameter(torch.ones(len(channels_list)))
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Upsample and sum per-layer logits."""
         total_logits: torch.Tensor | None = None
@@ -115,6 +117,7 @@ class PatchLinearHead(nn.Module):
             self.conv = self.conv.to(device)
         return self.conv
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Project the token grid into pixel logits."""
         feat = features[0]
@@ -209,6 +212,7 @@ class SweepPatchLinearHead(nn.Module):
         logits = _resize_bilinear(logits, (input_h, input_w))
         return logits.unflatten(0, (self.n_heads, bsz))
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Return every head's logits, or only the selected head's once one is selected."""
         logits = self.forward_all(features, input_h, input_w)
@@ -255,6 +259,7 @@ class FeatureStandardizer(nn.Module):
             mean.copy_(mu.to(mean.dtype))
             std.copy_(torch.sqrt(var + self.eps).to(std.dtype))
 
+    @override
     def forward(self, features: list[torch.Tensor]) -> list[torch.Tensor]:
         """Standardize each layer's ``(B, C, H, W)`` features channel-wise."""
         out = []
@@ -291,6 +296,7 @@ class StandardizedHead(nn.Module):
         """Forward the wrapped head's minimum training batch size."""
         return int(getattr(self.head, "min_train_batch_size", 1))
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Standardize the features, then run the head."""
         return self.head(self.standardizer(features), input_h, input_w)
@@ -323,6 +329,7 @@ class ConvBlockHead(nn.Module):
         )
         self.head = nn.Conv2d(hidden_dim * len(channels_list), num_classes, kernel_size=1)
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Project, upsample, concat, and classify features."""
         proj_feats = [proj(f) for f, proj in zip(features, self.projectors, strict=True)]
@@ -376,6 +383,7 @@ class FPNHead(nn.Module):
         )
         self.fpn_head = nn.Conv2d(hidden_dim * len(channels_list), num_classes, kernel_size=1)
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Top-down FPN forward pass.
 
@@ -451,6 +459,7 @@ def separable_bilinear_upsample(x: torch.Tensor, size: tuple[int, int]) -> torch
 class SeparablePyramidPoolingModule(UperNetPyramidPoolingModule):
     """The ``transformers`` PSP module with matmul upsampling of its pooled maps."""
 
+    @override
     def forward(self, x: torch.Tensor) -> list[torch.Tensor]:
         """Return every pooled map upsampled to the size of ``x``."""
         size = (x.shape[-2], x.shape[-1])
@@ -506,6 +515,7 @@ class UPerNetHead(nn.Module):
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Decode coarse-to-fine feature maps into logits at the input resolution."""
         logits = self.decoder(list(reversed(features)))
@@ -555,6 +565,7 @@ class UNetHead(nn.Module):
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Decode coarse-to-fine feature maps into logits at the input resolution."""
         if any(
@@ -587,6 +598,7 @@ class ChannelLayerNorm(nn.Module):
         super().__init__()
         self.norm = nn.LayerNorm(num_channels)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Apply layer norm over channels."""
         return self.norm(x.permute(0, 2, 3, 1)).permute(0, 3, 1, 2).contiguous()
@@ -655,6 +667,7 @@ class DPTHead(nn.Module):
             nn.Conv2d(hidden_dim, num_classes, kernel_size=3, padding=1),
         )
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """DPT forward pass.
 
@@ -737,6 +750,7 @@ class ViTNeck(nn.Module):
         if native_finest:
             self.fpn.add_module("fpn1", nn.Identity())
 
+    @override
     def forward(self, features: list[torch.Tensor]) -> list[torch.Tensor]:
         """Normalize each level (if enabled), then rescale coarse-to-fine maps by 1/2, 1, 2, 4."""
         if self.single_input:
@@ -763,6 +777,7 @@ class NeckedHead(nn.Module):
         self.head = head
         self.min_train_batch_size = int(getattr(head, "min_train_batch_size", 1))
 
+    @override
     def forward(self, features: list[torch.Tensor], input_h: int, input_w: int) -> torch.Tensor:
         """Run the neck, then the head."""
         return self.head(self.neck(features), input_h, input_w)

@@ -6,7 +6,7 @@
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 import numpy as np
 from torch.utils.data import Dataset
@@ -45,6 +45,7 @@ class OpenEarthMapSAR(BenchDataset):
     band_aliases: ClassVar[tuple[str, ...]] = ("vv", "vh")
 
     @classmethod
+    @override
     def select_band_specs(cls, bands: "Iterable[str] | None") -> list[BandSpec]:
         """Like the base class, plus the ``vv``/``vh`` aliases of the single ``sar`` band."""
         if bands is None:
@@ -94,6 +95,7 @@ class OpenEarthMapSAR(BenchDataset):
             raise ValueError(f"OpenEarthMap-SAR: native labels outside 0..8 in {path}")
         return np.where(mask == 0, 255, mask - 1)
 
+    @override
     def get_dataset(
         self,
         split: str,

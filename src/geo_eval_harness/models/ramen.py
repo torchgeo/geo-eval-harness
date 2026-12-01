@@ -6,6 +6,7 @@ Reimplements ``RAMEN_Encoder_MonoTemporal`` from https://github.com/nicolashoudr
 
 import math
 from pathlib import Path
+from typing import override
 
 import torch
 import torch.nn.functional as F
@@ -107,6 +108,7 @@ class _SpectralProjector(nn.Module):
         self.dim = dim
         self.mlp = _projection_mlp(dim)
 
+    @override
     def forward(self, wavelengths_nm: torch.Tensor) -> torch.Tensor:
         """Encode ``(C,)`` wavelengths into ``(C, D)`` embeddings."""
         return self.mlp(get_1d_sincos_pos_embed_from_grid_torch(self.dim, wavelengths_nm))
@@ -122,6 +124,7 @@ class _RadarProjector(nn.Module):
                 self.register_parameter(f"{orbit}_{pol}_param", nn.Parameter(torch.zeros(dim)))
         self.mlp = _projection_mlp(dim)
 
+    @override
     def forward(self, channels: tuple[str, ...]) -> torch.Tensor:
         """Encode ``C`` radar channel keys into ``(C, D)`` embeddings."""
         return self.mlp(torch.stack([getattr(self, f"{key}_param") for key in channels]))
@@ -139,6 +142,7 @@ class _ScaleResampler(nn.Module):
         )
         self.temperature = nn.Parameter(torch.tensor(0.7))
 
+    @override
     def forward(self, x: torch.Tensor, scale: float, grid: int) -> torch.Tensor:
         """Resample ``(B, D, H, W)`` by ``scale`` onto a ``(grid, grid)`` map."""
         if abs(x.shape[-1] * scale - grid) < 1e-6:
@@ -257,6 +261,7 @@ class RamenBench(BenchModel):
         x = torch.einsum("bchw,cd->bdhw", pixels, weight.to(pixels.dtype))
         return self.in_norm(self.resampler(x, scale, grid).flatten(2).transpose(1, 2))
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, M * D)`` modality-concatenated mean tokens."""
         side = require_square_tiles("RAMEN", images)

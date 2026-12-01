@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import torch
 import torch.nn as nn
@@ -793,6 +793,7 @@ class SweepCrossEntropy(nn.Module):
         super().__init__()
         self.ignore_index = ignore_index
 
+    @override
     def forward(self, logits: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
         """Return the summed per-head loss."""
         if logits.ndim == masks.ndim + 1:
@@ -884,6 +885,7 @@ class SweepSegmentationSolver(SegmentationSolver):
         """Return the selected head's weight decay."""
         return None if self.selected_head is None else self.grid[self.selected_head][1]
 
+    @override
     def _make_scheduler(self, epochs: int) -> torch.optim.lr_scheduler.LRScheduler | None:
         """Return a per-epoch cosine decay of every group's learning rate to zero."""
         if self.lr_scheduler_type == "cosine":
@@ -892,6 +894,7 @@ class SweepSegmentationSolver(SegmentationSolver):
             )
         return super()._make_scheduler(epochs)
 
+    @override
     def _reset_selection(self, epochs: int) -> None:
         super()._reset_selection(epochs)
         self.sweep_head.selected = None
@@ -903,12 +906,14 @@ class SweepSegmentationSolver(SegmentationSolver):
     def _leading_head(self) -> int:
         return max(range(len(self._head_best)), key=self._head_score, default=0)
 
+    @override
     def _tracked_logits(self, logits: torch.Tensor) -> torch.Tensor:
         """Report training mIoU of the head that currently leads on validation."""
         if logits.ndim != 5:
             return logits
         return logits[self._leading_head()]
 
+    @override
     def _epoch_lrs(self, tracker: _EpochTracker) -> tuple[float, float | None]:
         """Report the learning rate of the head leading on validation; the backbone is frozen."""
         return tracker.lrs[self._leading_head()], None
@@ -918,6 +923,7 @@ class SweepSegmentationSolver(SegmentationSolver):
         return -math.inf if best is None else best[0]
 
     @torch.no_grad()
+    @override
     def _evaluate(
         self,
         data: "BatchLoader | GPUTensorCache",
@@ -944,6 +950,7 @@ class SweepSegmentationSolver(SegmentationSolver):
         self.head_val_history.append(self._last_head_mious)
         return {"mIoU": max(self._last_head_mious)}
 
+    @override
     def _select_epoch(self, epoch: int, miou: float, *, verbose: bool) -> None:
         """Snapshot every head whose validation mIoU strictly improved this epoch."""
         if not all(math.isfinite(m) for m in self._last_head_mious):
@@ -963,6 +970,7 @@ class SweepSegmentationSolver(SegmentationSolver):
             logger.info("Epoch %d sweep val mIoU: best %.17g (lr=%g, wd=%g)", epoch, miou, lr, wd)
 
     @torch.no_grad()
+    @override
     def _restore_selection(self, *, verbose: bool) -> float | None:
         """Restore the best head at its best epoch and route evaluation to it."""
         if all(best is None for best in self._head_best):

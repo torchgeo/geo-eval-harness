@@ -16,7 +16,7 @@ import logging
 import tarfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 import numpy as np
 from torch.utils.data import Dataset
@@ -131,6 +131,7 @@ class GeoBenchv1Sharded(Dataset[dict[str, Any]]):
         """Return every sample's metadata label in index order without reading its bands."""
         return np.array([self._load_meta(sid)["label"] for sid in self.sample_ids], dtype=np.int64)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, Any]:
         sid = self.sample_ids[index]
         parts = self._index[sid]
