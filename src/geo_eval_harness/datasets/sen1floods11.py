@@ -36,7 +36,7 @@ def _read(root: Path, chip: str, layer: str) -> np.ndarray:
         return raster.read()
 
 
-class Sen1Floods11Dataset(Dataset):
+class Sen1Floods11Dataset(Dataset[Sample]):
     """Load one sensor's chip with the mask shared by both sensors.
 
     Args:
@@ -133,7 +133,7 @@ class Sen1Floods11Base(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Load raw float32 values for the selected bands and the shared two-class mask."""
         if partition != "default":
             raise ValueError(f"{type(self).__name__} supports only the default partition")

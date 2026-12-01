@@ -1,6 +1,6 @@
 """CaFFe (GeoBench V2) benchmark dataset."""
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 
@@ -50,7 +50,7 @@ class CaFFe(_V2Dataset):
         self._copies = len(self.select_band_specs(bands))
         return ["gray"]
 
-    def canonicalize_sample(self, sample: dict) -> dict:
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Repeat the ``(1, H, W)`` gray image into one identical channel per selected band."""
         image = torch.as_tensor(sample["image"])
         sample["image"] = image.repeat(self._copies, *([1] * (image.ndim - 1)))

@@ -22,6 +22,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -427,7 +428,7 @@ class EvaluationResult:
     temperature: float | None = None
     calibration_n_bins: int | None = None
 
-    def to_row(self) -> dict:
+    def to_row(self) -> dict[str, Any]:
         """Convert to a flat dictionary suitable for CSV/DataFrame export."""
         return self.__dict__.copy()
 
@@ -465,7 +466,7 @@ def _replace_csv(path: str, contents: str) -> None:
             staged_path.unlink(missing_ok=True)
 
 
-def append_rows_atomic(path: str, rows: list[dict]) -> None:
+def append_rows_atomic(path: str, rows: list[dict[str, Any]]) -> None:
     """Append CSV rows under a file lock, extending the schema when needed.
 
     Write the header for an empty or new file. Append in the file's column order when it

@@ -83,7 +83,7 @@ def measurement_metadata(
     }
 
 
-def cell_key(metadata: dict[str, Any], task: str, head: str = "") -> tuple:
+def cell_key(metadata: dict[str, Any], task: str, head: str = "") -> tuple[object, ...]:
     """Return the stored identity for one task and head at the measured image size."""
     row = {**metadata, "task": task, "head_type": head}
     return tuple(row[column] for column in KEY_COLUMNS)

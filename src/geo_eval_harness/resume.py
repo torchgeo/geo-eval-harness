@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -208,17 +208,17 @@ def _completed_run_keys(
     return {tuple(_canonical_key_cell(cell) for cell in row) for row in rows}
 
 
-def _row_key(row: dict, key_cols: Sequence[str]) -> tuple[str, ...]:
+def _row_key(row: dict[str, Any], key_cols: Sequence[str]) -> tuple[str, ...]:
     return tuple(_canonical_key_cell(row.get(col, "")) for col in key_cols)
 
 
 def filter_completed_metric_rows(
-    rows: list[dict],
+    rows: list[dict[str, Any]],
     completed_metrics: dict[str, set[tuple[str, ...]]],
     key_cols: Sequence[str],
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Drop rows whose (metric_name, resume-key) already exists in the output CSV."""
-    filtered: list[dict] = []
+    filtered: list[dict[str, Any]] = []
     for row in rows:
         metric_name = str(row.get("metric_name", ""))
         key = _row_key(row, key_cols)

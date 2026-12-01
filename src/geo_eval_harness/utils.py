@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import torch
@@ -42,7 +43,7 @@ def standardize_features(splits: FeatureSplits[np.ndarray]) -> FeatureSplits[np.
 
 def extract_features(
     model: torch.nn.Module,
-    dataloader: DataLoader,
+    dataloader: DataLoader[Any],
     device: str | torch.device,
     transforms: Callable[[torch.Tensor], torch.Tensor] | None = None,
     description: str | None = "Extracting",

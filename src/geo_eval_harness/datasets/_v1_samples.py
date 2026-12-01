@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -50,8 +51,8 @@ def build_sample(
     bands: list[np.ndarray],
     label: object,
     sample_id: str,
-    transform: Callable[[dict], dict] | None,
-) -> dict:
+    transform: Callable[[dict[str, Any]], dict[str, Any]] | None,
+) -> dict[str, Any]:
     """Stack *bands* into a float32 image, convert *label* to a tensor, and apply *transform*.
 
     A list label becomes a float32 multi-hot tensor and a scalar label a long tensor.
@@ -62,5 +63,5 @@ def build_sample(
         label_t = torch.from_numpy(label_arr.astype(np.float32))
     else:
         label_t = torch.tensor(label_arr.item(), dtype=torch.long)
-    sample: dict = {"image": image, "label": label_t, "sample_id": sample_id}
+    sample: dict[str, Any] = {"image": image, "label": label_t, "sample_id": sample_id}
     return sample if transform is None else transform(sample)

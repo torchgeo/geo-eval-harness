@@ -112,7 +112,7 @@ class BRIGHTPostSAR(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Load raw post-event SAR bytes as float32 with native damage labels."""
         if partition != "default":
             raise ValueError("BRIGHT supports only the default partition")

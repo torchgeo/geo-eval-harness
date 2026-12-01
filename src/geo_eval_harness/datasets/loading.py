@@ -5,7 +5,7 @@ Wrapper modules and torch load only when needed; listing datasets does not impor
 
 import logging
 from importlib import import_module
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from ..errors import MissingDatasetError
 from .base import BenchDataset
@@ -196,7 +196,7 @@ class _ResizeTransform:
         self.interp_mode = interp_mode
         self.align_corners = False if interp_mode in ("bicubic", "bilinear") else None
 
-    def __call__(self, sample: dict) -> dict:
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
         import torch.nn.functional as F
 
         image_size = self.image_size
@@ -241,8 +241,8 @@ class _ResizeTransform:
 
 
 def _make_loader(
-    ds: "Dataset", *, batch_size: int, shuffle: bool, num_workers: int
-) -> "DataLoader":
+    ds: "Dataset[Any]", *, batch_size: int, shuffle: bool, num_workers: int
+) -> "DataLoader[Any]":
     import torch
     from torch.utils.data import DataLoader
 
@@ -267,7 +267,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
     bands: "str | Iterable[str] | None" = "rgb",
     time_steps: int | None = None,
     shuffle_train: bool = True,
-) -> tuple:
+) -> tuple[Any, ...]:
     """Load benchmark dataset splits and dataloaders.
 
     Datasets always emit raw float32 values; per-channel normalization is
@@ -314,7 +314,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
     specs = bench.resolve_band_specs("all" if bands is None else bands)
     transform = _ResizeTransform(image_size, interpolation) if image_size is not None else None
 
-    common: dict = {"bands": tuple(spec.name for spec in specs), "transform": transform}
+    common: dict[str, Any] = {"bands": tuple(spec.name for spec in specs), "transform": transform}
     if time_steps is not None:
         # Only multi-temporal wrappers accept a time axis.
         common["time_steps"] = time_steps

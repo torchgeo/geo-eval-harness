@@ -9,7 +9,7 @@ Torch is imported only for type checking so metadata stays available without loa
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from geo_eval_harness.bands import BandSpec
 
@@ -145,8 +145,8 @@ class BenchDataset(ABC):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: "Callable | None" = None,
-    ) -> "Dataset":
+        transform: "Callable[..., Any] | None" = None,
+    ) -> "Dataset[Any]":
         """Return a PyTorch :class:`~torch.utils.data.Dataset` for a split.
 
         Datasets always emit raw float32 values; normalization is the
@@ -161,7 +161,7 @@ class BenchDataset(ABC):
             transform: Optional sample transform callable.
         """
 
-    def split_labels(self, dataset: "torch.utils.data.Dataset") -> "numpy.ndarray | None":
+    def split_labels(self, dataset: "torch.utils.data.Dataset[Any]") -> "numpy.ndarray | None":
         """Return the label of every sample of a :meth:`get_dataset` split without reading images.
 
         Few-shot runs use these labels to embed only the training samples their episodes draw.

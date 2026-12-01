@@ -109,7 +109,7 @@ class LoveDA(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Load raw RGB as float32 and remap native labels to seven classes."""
         if partition != "default":
             raise ValueError("LoveDA supports only the default partition")

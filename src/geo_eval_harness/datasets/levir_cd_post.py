@@ -17,7 +17,7 @@ from ._transforms import select_bands
 from .base import BandSpec, BenchDataset, aerial_rgb_bands
 
 
-class LEVIRCDPostTiles(Dataset):
+class LEVIRCDPostTiles(Dataset[Sample]):
     """Non-overlapping square tiles of post images and change masks, in (image, row, col) order.
 
     Args:
@@ -112,7 +112,7 @@ class LEVIRCDPost(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Return raw float32 post-image tiles and int64 binary change masks."""
         if partition != "default":
             raise ValueError("LEVIR-CD post supports only the default partition")

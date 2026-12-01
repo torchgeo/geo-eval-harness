@@ -101,7 +101,7 @@ class OpenEarthMapSAR(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Load raw SAR bytes as float32 and remap native labels to eight classes."""
         if partition != "default":
             raise ValueError("OpenEarthMap-SAR supports only the default partition")

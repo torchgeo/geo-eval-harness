@@ -1,6 +1,6 @@
 """TreeSatAI (GeoBench V2) benchmark dataset."""
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 
@@ -78,7 +78,7 @@ class TreeSatAI(_V2Dataset):
     ]
     # fmt: on
 
-    def canonicalize_sample(self, sample: dict) -> dict:
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Decode Sentinel-1 to signed values and fill its no-data pixels.
 
         Stored values above 32767 are negative values plus 65536. No-data pixels (-9999, stored as

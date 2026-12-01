@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 import pandas as pd
@@ -41,7 +41,7 @@ ASSET_TYPE_LABELS: dict[str, int] = {name: i for i, name in enumerate(CLASS_NAME
 }
 
 
-class InfraBenchSplit(Dataset):
+class InfraBenchSplit(Dataset[dict[str, torch.Tensor]]):
     """Tiles of one split, resized to ``TILE_SIZE`` so batches stack.
 
     Args:
@@ -50,7 +50,9 @@ class InfraBenchSplit(Dataset):
         transform: Optional callable applied to each sample dict.
     """
 
-    def __init__(self, paths: list[Path], labels: list[int], transform: Callable | None) -> None:
+    def __init__(
+        self, paths: list[Path], labels: list[int], transform: Callable[..., Any] | None
+    ) -> None:
         self.paths = paths
         self.labels = labels
         self.transform = transform
@@ -109,8 +111,8 @@ class InfraBenchCLS(BenchDataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
-    ) -> Dataset:
+        transform: Callable[..., Any] | None = None,
+    ) -> Dataset[Any]:
         """Return the tiles the paper's split assigns to *split*."""
         del partition
         self.check_split(split)
@@ -139,6 +141,6 @@ class InfraBenchCLS(BenchDataset):
         indices = self.band_indices(bands)
         return InfraBenchSplit(paths, labels, select_bands(indices, len(self.bands), transform))
 
-    def split_labels(self, dataset: Dataset) -> np.ndarray:
+    def split_labels(self, dataset: Dataset[Any]) -> np.ndarray:
         """Return the asset-type label of every tile in the split."""
         return np.array(cast(InfraBenchSplit, dataset).labels, dtype=np.int64)

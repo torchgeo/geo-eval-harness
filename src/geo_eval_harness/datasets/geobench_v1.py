@@ -7,7 +7,7 @@ Standard V1 downloads use JSON tar shards instead.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar, Literal, Protocol, cast
+from typing import Any, ClassVar, Literal, Protocol, cast
 
 import h5py
 import numpy as np
@@ -29,7 +29,7 @@ class _V1Reader(Protocol):
         ...
 
 
-class GeoBenchv1(Dataset):
+class GeoBenchv1(Dataset[dict[str, Any]]):
     """PyTorch Dataset for GeoBench V1 classification benchmarks.
 
     Args:
@@ -49,7 +49,7 @@ class GeoBenchv1(Dataset):
         split: Literal["train", "valid", "test"],
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable[[dict], dict] | None = None,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         super().__init__()
         self.transform = transform
@@ -66,7 +66,7 @@ class GeoBenchv1(Dataset):
         else:
             self.band_names = list(bands)
 
-    def _load_sample_metadata(self, sample_id: str) -> dict:
+    def _load_sample_metadata(self, sample_id: str) -> dict[str, Any]:
         """Load JSON metadata from HDF5 attributes."""
         sample_path = self.dataset_dir / f"{sample_id}.hdf5"
         with h5py.File(sample_path, "r") as f:
@@ -82,7 +82,7 @@ class GeoBenchv1(Dataset):
             dtype=np.int64,
         )
 
-    def __getitem__(self, index: int) -> dict:
+    def __getitem__(self, index: int) -> dict[str, Any]:
         sample_id = self.sample_ids[index]
         sample_path = self.dataset_dir / f"{sample_id}.hdf5"
         label = self._load_sample_metadata(sample_id)["label"]
@@ -113,8 +113,8 @@ class _V1Dataset(BenchDataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
-    ) -> Dataset:
+        transform: Callable[..., Any] | None = None,
+    ) -> Dataset[Any]:
         """Return a torch :class:`Dataset` for the split (raw values).
 
         Loaders are tried in this order:
@@ -151,7 +151,7 @@ class _V1Dataset(BenchDataset):
             transform=transform,
         )
 
-    def split_labels(self, dataset: Dataset) -> np.ndarray | None:
+    def split_labels(self, dataset: Dataset[Any]) -> np.ndarray | None:
         """Return each sample's class index from its metadata, or ``None`` for multi-label sets."""
         if self.multilabel:
             return None

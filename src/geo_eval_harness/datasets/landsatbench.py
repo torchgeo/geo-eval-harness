@@ -6,7 +6,7 @@ from Corley et al. (2025), https://github.com/isaaccorley/landsatbench.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 import pandas as pd
@@ -54,7 +54,7 @@ def _landsat8_bands(
     ]
 
 
-class _LandsatSplit(Dataset):
+class _LandsatSplit(Dataset[dict[str, torch.Tensor]]):
     """GeoTIFF classification split backed by ``index.parquet``."""
 
     def __init__(
@@ -63,7 +63,7 @@ class _LandsatSplit(Dataset):
         labels: list[int] | list[np.ndarray],
         band_indices: list[int],
         tile_size: int,
-        transform: Callable | None,
+        transform: Callable[..., Any] | None,
     ) -> None:
         self.paths = paths
         self.labels = labels
@@ -104,8 +104,8 @@ class _LandsatBenchDataset(BenchDataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
-    ) -> Dataset:
+        transform: Callable[..., Any] | None = None,
+    ) -> Dataset[Any]:
         """Return the split as a PyTorch dataset."""
         del partition
         self.check_split(split)
@@ -120,7 +120,7 @@ class _LandsatBenchDataset(BenchDataset):
         band_indices = [index + 1 for index in self.band_indices(bands)]
         return _LandsatSplit(paths, labels, band_indices, self.tile_size, transform)
 
-    def split_labels(self, dataset: Dataset) -> np.ndarray | None:
+    def split_labels(self, dataset: Dataset[Any]) -> np.ndarray | None:
         """Return the single-label class index of every chip, or ``None`` for multi-label sets."""
         if self.multilabel:
             return None

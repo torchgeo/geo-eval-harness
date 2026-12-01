@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 import rasterio
@@ -16,11 +16,14 @@ from .base import BandSpec, BenchDataset
 from .eurosat import EuroSAT
 
 
-class _EuroSATSARSplit(Dataset):
+class _EuroSATSARSplit(Dataset[Sample]):
     """Read the selected polarizations from the GeoTIFFs assigned to one split."""
 
     def __init__(
-        self, samples: list[tuple[Path, int]], band_indices: list[int], transform: Callable | None
+        self,
+        samples: list[tuple[Path, int]],
+        band_indices: list[int],
+        transform: Callable[[Sample], Sample] | None,
     ) -> None:
         self.samples = samples
         self.band_indices = band_indices
@@ -67,7 +70,7 @@ class EuroSATSAR(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Load the named EuroSAT split with bands in the requested order."""
         if partition != "default":
             raise ValueError(f"{self.name} supports only the default partition")
@@ -83,7 +86,7 @@ class EuroSATSAR(BenchDataset):
             samples.append((path, self.class_names.index(class_name)))
         return _EuroSATSARSplit(samples, band_indices, transform)
 
-    def split_labels(self, dataset: Dataset) -> np.ndarray:
+    def split_labels(self, dataset: Dataset[Any]) -> np.ndarray:
         """Return the class index of every scene in the split file's order."""
         samples = cast(_EuroSATSARSplit, dataset).samples
         return np.array([label for _, label in samples], dtype=np.int64)

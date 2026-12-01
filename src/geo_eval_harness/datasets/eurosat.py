@@ -1,7 +1,7 @@
 """EuroSAT and spatially disjoint EuroSAT splits from torchgeo."""
 
 from collections.abc import Callable
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from torch.utils.data import Dataset
 from torchgeo.datasets import EuroSAT as TGEuroSAT
@@ -65,8 +65,8 @@ class EuroSAT(BenchDataset):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
-    ) -> Dataset:
+        transform: Callable[..., Any] | None = None,
+    ) -> Dataset[Any]:
         """Return the wrapped torchgeo dataset (``_tg_class``) for the split."""
         del partition
         split = self.check_split(split)

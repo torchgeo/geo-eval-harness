@@ -255,7 +255,7 @@ def _build_sensor_groups(
     modality: str | None = None,
     input_res: float | None = None,
     wavelengths: list[float | str] | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Group channels by sensor and resolve each group's UniverSat modality.
 
     Returns one dict per sensor (first-seen order) with keys ``modality``,
@@ -273,7 +273,7 @@ def _build_sensor_groups(
             f"channel; got {len(wavelengths)} entries for {len(bands)} channels from {order}."
         )
 
-    groups: list[dict] = []
+    groups: list[dict[str, Any]] = []
     seen: set[str] = set()
     for sensor in order:
         mod = (
