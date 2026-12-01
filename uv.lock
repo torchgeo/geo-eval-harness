@@ -939,6 +939,7 @@ name = "geo-eval-harness"
 version = "0.5.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cartopy" },
     { name = "einops" },
     { name = "filelock" },
     { name = "geobenchv2" },
@@ -951,11 +952,14 @@ dependencies = [
     { name = "pillow" },
     { name = "pyarrow" },
     { name = "pydantic" },
+    { name = "pyproj" },
     { name = "pyyaml" },
     { name = "rasterio" },
     { name = "safetensors" },
     { name = "scikit-learn" },
+    { name = "segmentation-models-pytorch" },
     { name = "shapely" },
+    { name = "tacoreader" },
     { name = "timm" },
     { name = "torch" },
     { name = "torchgeo" },
@@ -1019,6 +1023,7 @@ olmoearth = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cartopy", specifier = ">=0.25" },
     { name = "einops", specifier = ">=0.8" },
     { name = "evaluma", marker = "extra == 'dev'", specifier = ">=0.3" },
     { name = "filelock", specifier = ">=3.12" },
@@ -1044,6 +1049,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=14" },
     { name = "pydantic", specifier = ">=2.10" },
     { name = "pydata-sphinx-theme", marker = "extra == 'docs'", specifier = ">=0.15" },
+    { name = "pyproj", specifier = ">=3.6.1" },
     { name = "pyproject-fmt", marker = "extra == 'dev'", specifier = ">=2.21" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.2" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7" },
@@ -1053,10 +1059,12 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.15.10" },
     { name = "safetensors", specifier = ">=0.4" },
     { name = "scikit-learn", specifier = ">=1.4.2" },
+    { name = "segmentation-models-pytorch", specifier = ">=0.5" },
     { name = "shapely", specifier = ">=2.0.4" },
     { name = "sphinx", marker = "extra == 'docs'", specifier = ">=7" },
     { name = "sphinx-copybutton", marker = "extra == 'docs'", specifier = ">=0.5" },
     { name = "sphinx-design", marker = "extra == 'docs'", specifier = ">=0.5" },
+    { name = "tacoreader", specifier = ">=0.5.6" },
     { name = "timm", specifier = ">=1.0.20" },
     { name = "torch", specifier = ">=2.6" },
     { name = "torchgeo", specifier = ">=0.10.1,<0.11" },
