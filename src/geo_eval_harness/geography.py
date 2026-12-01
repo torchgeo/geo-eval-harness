@@ -35,6 +35,8 @@ import json
 import logging
 import os
 import tarfile
+import tempfile
+import urllib.request
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
@@ -99,6 +101,10 @@ POINT_DP = 3  # Decimal places in coordinates (~110 m precision).
 
 # Allow isolated corrupt samples, but fail if errors suggest a broken data layout.
 MAX_READ_FAILURE_RATE = 0.01
+
+NATURAL_EARTH_COUNTRIES_URL = (
+    "https://naturalearth.s3.amazonaws.com/110m_cultural/ne_110m_admin_0_countries.zip"
+)
 
 
 @dataclass(frozen=True)
@@ -349,7 +355,7 @@ def _extract_v1(name: str, files: list[str], workers: int) -> dict[str, Any] | N
 
 def reproject_origins(origins: list[tuple[float, float, str]]) -> tuple[np.ndarray, np.ndarray]:
     """Group raster origins by CRS and transform each group to longitude/latitude."""
-    from pyproj import Transformer
+    from rasterio.warp import transform as transform_coords
 
     by_crs: dict[str, list[tuple[float, float]]] = {}
     for x, y, epsg in origins:
@@ -358,16 +364,16 @@ def reproject_origins(origins: list[tuple[float, float, str]]) -> tuple[np.ndarr
     lons: list[np.ndarray] = []
     lats: list[np.ndarray] = []
     for epsg, coords in sorted(by_crs.items()):
-        xs = np.array([c[0] for c in coords])
-        ys = np.array([c[1] for c in coords])
+        xs = np.array([c[0] for c in coords], dtype=float)
+        ys = np.array([c[1] for c in coords], dtype=float)
         if epsg.upper() in ("EPSG:4326", "4326"):
             lons.append(xs)
             lats.append(ys)
             continue
-        transformer = Transformer.from_crs(epsg, "EPSG:4326", always_xy=True)
-        lon, lat = transformer.transform(xs, ys)
-        lons.append(np.asarray(lon))
-        lats.append(np.asarray(lat))
+        src_crs = f"EPSG:{epsg}" if epsg.isdigit() else epsg
+        lon, lat = transform_coords(src_crs, "EPSG:4326", xs, ys)
+        lons.append(np.asarray(lon, dtype=float))
+        lats.append(np.asarray(lat, dtype=float))
 
     return np.concatenate(lons), np.concatenate(lats)
 
@@ -435,11 +441,21 @@ def _extract_landsatbench(directory: Path) -> dict[str, Any] | None:
     }
 
 
-def _natural_earth_countries() -> str:
-    """Locate the Natural Earth admin-0 shapefile, downloading if needed."""
-    import cartopy.io.shapereader as shpreader
-
-    return shpreader.natural_earth(resolution="110m", category="cultural", name="admin_0_countries")
+def _natural_earth_countries(cache_dir: Path | None = None) -> Path:
+    """Locate the cached Natural Earth admin-0 shapefile archive, downloading if needed."""
+    if cache_dir is None:
+        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        cache_dir = base / "geo_eval_harness"
+    target = cache_dir / "ne_110m_admin_0_countries.zip"
+    if target.is_file():
+        return target
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache_dir) as tmp_dir:
+        tmp_path = Path(tmp_dir) / target.name
+        with urllib.request.urlopen(NATURAL_EARTH_COUNTRIES_URL, timeout=60) as response:
+            tmp_path.write_bytes(response.read())
+        tmp_path.replace(target)
+    return target
 
 
 def _attribute_continents(lon: np.ndarray, lat: np.ndarray) -> Counter[str]:
