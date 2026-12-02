@@ -234,7 +234,9 @@ def test_amp_changes_the_hash_only_when_off() -> None:
     assert _seg_hash(upernet(amp="off")) != _seg_hash(upernet())
 
 
-def test_frozen_probe_hash_ignores_disabled_adapter_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_frozen_probe_hash_ignores_disabled_adapter_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     register_toy_regression(monkeypatch)
     for dataset in ("burn_scars", TOY_REGRESSION):
         config = _cfg(model={"name": "torchgeo/dofa_base"}, datasets=[dataset])

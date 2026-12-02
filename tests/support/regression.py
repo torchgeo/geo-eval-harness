@@ -1,8 +1,8 @@
 """A registered pixelwise-regression dataset for runner and resume tests without real data."""
 
 import sys
-from types import ModuleType
 from collections.abc import Callable
+from types import ModuleType
 from typing import ClassVar
 
 import pytest
@@ -45,6 +45,8 @@ def register_toy_regression(monkeypatch: pytest.MonkeyPatch) -> type[BenchDatase
     monkeypatch.setitem(
         loading._REGISTRY_SPEC,
         TOY_REGRESSION,
-        loading.DatasetEntry("_toy_regression", "ToyRegression", "pixelwise_regression", TOY_REGRESSION),
+        loading.DatasetEntry(
+            "_toy_regression", "ToyRegression", "pixelwise_regression", TOY_REGRESSION
+        ),
     )
     return ToyRegression
