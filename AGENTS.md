@@ -220,6 +220,9 @@ All datasets are loaded from `./data/<canonical-subdir>` relative to the current
 ### GeoBench V2 (Segmentation)
 `burn_scars`, `caffe`, `cloudsen12`, `dynamic_earthnet`, `flair2`, `fotw`, `kuro_siwo`, `pastis`, `spacenet2`, `spacenet7`
 
+### GeoBench V2 (Pixelwise regression)
+`biomassters`
+
 ### Standalone classification (torchgeo / Hugging Face)
 `eurosat`, `eurosat-spatial`, `eurosat-sar`, `eurosat-sar-spatial`, `resisc45`, `ucmerced`, `aid`, `infrabench-cls`, `eurosat-l`, `eurosat-l-spatial`, `bigearthnet-l`, `lc100-l`
 

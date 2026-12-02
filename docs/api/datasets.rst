@@ -60,6 +60,11 @@ GeoBench V2 — segmentation
 .. autoclass:: SpaceNet2
 .. autoclass:: SpaceNet7
 
+GeoBench V2 — pixelwise regression
+----------------------------------
+
+.. autoclass:: BioMassters
+
 Other segmentation
 ------------------
 

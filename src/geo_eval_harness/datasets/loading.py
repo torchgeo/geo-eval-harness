@@ -56,6 +56,7 @@ _REGISTRY_SPEC: dict[str, DatasetEntry] = {
     "treesatai": DatasetEntry("treesatai", "TreeSatAI", "classification", "geobench_v2"),
     "so2sat": DatasetEntry("so2sat", "So2Sat", "classification", "geobench_v2"),
     "forestnet": DatasetEntry("forestnet", "Forestnet", "classification", "geobench_v2"),
+    "biomassters": DatasetEntry("biomassters", "BioMassters", "pixelwise_regression", "geobench_v2"),
     "caffe": DatasetEntry("caffe", "CaFFe", "segmentation", "geobench_v2"),
     "burn_scars": DatasetEntry("burn_scars", "BurnScars", "segmentation", "geobench_v2"),
     "cloudsen12": DatasetEntry("cloudsen12", "CloudSEN12", "segmentation", "geobench_v2"),

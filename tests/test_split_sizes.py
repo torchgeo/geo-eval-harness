@@ -26,6 +26,7 @@ EXPECTED_SIZES: dict[str, dict[str, int]] = {
     "m-brick-kiln": {"train": 15063, "val": 999, "test": 999},
     "m-bigearthnet": {"train": 20000, "val": 1000, "test": 1000},
     "benv2": {"train": 20000, "val": 4000, "test": 4000},
+    "biomassters": {"train": 4011, "val": 1739, "test": 2776},
     "treesatai": {"train": 4000, "val": 1000, "test": 2000},
     "so2sat": {"train": 19992, "val": 986, "test": 986},
     "forestnet": {"train": 6464, "val": 989, "test": 993},
