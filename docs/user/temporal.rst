@@ -41,24 +41,28 @@ The ``temporal`` section holds the evaluation axes. Head training reuses ``learn
    Fraction of training samples kept, drawn with ``runtime.seed``. Smaller ratios select subsets of larger ones for the same seed.
 ``warmup_epochs``, ``grad_clip_norm``, ``augment_dihedral``
    Linear learning-rate warm-up epochs, global gradient-norm clipping, and a random flip and quarter rotation per training batch (features must lie on the label grid).
+``train_steps`` and ``val_every_steps``
+   A step budget: train for ``train_steps`` optimizer steps instead of ``segmentation.epochs`` epochs, so every label ratio gets the same number of updates. Batches are cut from consecutive shuffled passes over the training subset, drawn with ``runtime.seed``, and a batch may span two passes; with fewer samples than ``segmentation.batch_size``, every batch is the whole subset in a new order. The learning-rate schedule runs over steps, a warm-up is not allowed, and validation runs every ``val_every_steps`` steps (default 100, at most ``train_steps``) and after the last step. Unset, the head trains for ``segmentation.epochs`` epochs.
 ``embedding_dir``
    Root of the embedding stores. It selects a location only and is not part of the result identity.
+``preload``
+   ``auto`` (default) copies the training and validation embeddings onto a CUDA device once when they fit in half of its free memory and draws batches there; otherwise, and with ``none``, every batch is read from the store. Both give identical results, so it is not part of the result identity.
 
 Protocol
 --------
 
 For each dataset the run loads the train, validation, and test series, composites them, and resizes frames and labels to ``input.image_size`` when it is set. It then encodes all three splits into a store keyed by the model, its kwargs and normalization, the bands, the image size and interpolation, the dataset and training partition, the input configuration, the cloud mask, the encoder mode, the hooked layer, and ``segmentation.cache_dtype``. A store that already holds every split is reused without building the model.
 
-The training subset of ``label_ratio`` is recorded as ``label_subsets/<dataset>_r<ratio>_s<seed>.txt`` beside the results CSV. The head trains with AdamW and cross-entropy, is validated after every epoch with the pooled mIoU of the whole validation split, and is restored to its best validation epoch.
+The training subset of ``label_ratio`` is recorded as ``label_subsets/<dataset>_r<ratio>_s<seed>.txt`` beside the results CSV. The head trains with AdamW and cross-entropy, is validated after every epoch (or every ``val_every_steps`` steps under a step budget) with the pooled mIoU of the whole validation split, and is restored to its best validation; ties keep the earliest.
 
 The headline is the pooled test mIoU: per-sample confusion matrices are summed before computing IoU, and classes with an empty union are left out. A dataset's void class (PASTIS class 19, unannotated parcels) replaces ``segmentation.ignore_index`` in the loss and is left out of the class average, while background (PASTIS class 0) is scored. The confidence interval bootstraps test samples.
 
 Results and resume
 ------------------
 
-Rows go to ``<output root>/temporal/<model name>.csv`` with method ``seg-temporal`` (``reg-temporal`` for regression, see :ref:`temporal-regression`). Besides the segmentation setup columns, each row records ``input_config``, ``temporal_steps``, ``cloud_mask``, ``encoder_mode``, ``aggregator``, ``positional_encoding``, ``decoder_widths``, and ``label_ratio``; ``decoder`` holds the temporal decoder. Each row has an ``.npz`` sidecar in ``<output root>/temporal/<model name>/`` with the pooled test confusion matrix and every test sample's mIoU, whose mean is the per-sample mIoU. With ``output.epoch_metrics`` set, the training loss and validation mIoU of every epoch are appended there.
+Rows go to ``<output root>/temporal/<model name>.csv`` with method ``seg-temporal`` (``reg-temporal`` for regression, see :ref:`temporal-regression`). Besides the segmentation setup columns, each row records ``input_config``, ``temporal_steps``, ``cloud_mask``, ``encoder_mode``, ``aggregator``, ``positional_encoding``, ``decoder_widths``, ``label_ratio``, and ``train_steps``; ``decoder`` holds the temporal decoder. Under a step budget ``epochs`` is empty and ``best_val_epoch`` holds the optimizer step of the restored weights. Each row has an ``.npz`` sidecar in ``<output root>/temporal/<model name>/`` with the pooled test confusion matrix and every test sample's mIoU, whose mean is the per-sample mIoU. With ``output.epoch_metrics`` set, the training loss and validation mIoU of every epoch are appended there. Under a step budget there is one line per validation: ``epoch`` counts validations, ``step`` holds the optimizer steps completed, ``train_loss`` averages the steps since the previous validation, and ``lr`` is the rate of the last of them; the ``selected`` line also carries the restored ``step``.
 
-The row's ``config_hash`` covers the segmentation hash and every ``temporal`` setting except ``embedding_dir``. ``--resume`` skips a dataset whose row (``mIoU``, or ``RMSE`` for regression) with the same hash is stored, and recomputes it when any axis or the seed changes.
+The row's ``config_hash`` covers the segmentation hash and every ``temporal`` setting except ``embedding_dir`` and ``preload``. ``train_steps`` and ``val_every_steps`` count only when ``train_steps`` is set, and a step budget leaves ``segmentation.epochs`` out of the hash. ``--resume`` skips a dataset whose row (``mIoU``, or ``RMSE`` for regression) with the same hash is stored, and recomputes it when any axis or the seed changes.
 
 .. _temporal-regression:
 

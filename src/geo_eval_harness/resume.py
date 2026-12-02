@@ -121,16 +121,25 @@ def temporal_config_hash(config: RunConfig, model_cfg: ModelPreset) -> str:
     """Fingerprint a time-series segmentation row of a run with a ``temporal`` section.
 
     Extends the segmentation :func:`resume_config_hash` with every ``temporal`` setting except
-    ``embedding_dir``, which only places the embedding stores.
+    ``embedding_dir`` and ``preload``, which only place and stage the embeddings. The step-budget
+    settings ``train_steps`` and ``val_every_steps`` count only when ``train_steps`` is set; a
+    step budget then replaces ``segmentation.epochs``, which leaves the hash.
 
     Raises:
         ValueError: If the run has no ``temporal`` section.
     """
-    if config.temporal is None:
+    temporal = config.temporal
+    if temporal is None:
         raise ValueError("temporal_config_hash requires a temporal section")
+    exclude = {"embedding_dir", "preload"}
+    if temporal.train_steps is None:
+        exclude |= {"train_steps", "val_every_steps"}
+    else:
+        segmentation = config.segmentation.model_copy(update={"epochs": None})
+        config = config.model_copy(update={"segmentation": segmentation})
     payload = {
         "config_hash": resume_config_hash(config, model_cfg, task="segmentation"),
-        "temporal": config.temporal.model_dump(mode="json", exclude={"embedding_dir"}),
+        "temporal": temporal.model_dump(mode="json", exclude=exclude),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
