@@ -742,18 +742,25 @@ def test_solver_early_stopping_patience(
 
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize(
-    "scores",
-    [[0.3, 0.8, 0.2], [0.8, 0.8, 0.2]],
-    ids=["earlier-maximum", "earliest-tie"],
+    ("scores", "metric", "best"),
+    [
+        ([0.3, 0.8, 0.2], "mIoU", 0.8),
+        ([0.8, 0.8, 0.2], "mIoU", 0.8),
+        ([0.2, 0.2, 0.8], "loss", 0.2),
+    ],
+    ids=["earlier-maximum", "earliest-maximum-tie", "earliest-minimum-tie"],
 )
 def test_solver_restores_best_validation_parameters_and_buffers(
-    monkeypatch: pytest.MonkeyPatch, scores: list[float], *, cached: bool
+    monkeypatch: pytest.MonkeyPatch, scores: list[float], metric: str, best: float, *, cached: bool
 ) -> None:
     images = torch.randn(2, 3, 8, 8)
     loader = make_loader(images, torch.randint(0, NUM_CLASSES, (2, 8, 8)))
     backbone = nn.Sequential(nn.Conv2d(3, 4, 1), nn.BatchNorm2d(4))
     probe = make_probe(backbone, ["1"], freeze=cached)
     solver = SegmentationSolver(probe, NUM_CLASSES, device="cpu", lr=0.1, lr_scheduler="none")
+    if metric == "loss":
+        monkeypatch.setattr(solver, "_selection_metric", "loss")
+        monkeypatch.setattr(solver, "_higher_is_better", False)
     frozen = {name: p.clone() for name, p in backbone.named_parameters() if not p.requires_grad}
     cache = (
         probe.extract_segmentation_features(loader, cache_dtype=torch.float32) if cached else None
@@ -763,7 +770,8 @@ def test_solver_restores_best_validation_parameters_and_buffers(
     def validation(*_args: object, **_kwargs: object) -> dict[str, float]:
         probe.eval()
         states.append({name: value.clone() for name, value in probe.state_dict().items()})
-        return {"mIoU": scores[len(states) - 1]}
+        score = scores[len(states) - 1]
+        return {"mIoU": score} if metric == "mIoU" else {"mIoU": 1 - score, "loss": score}
 
     monkeypatch.setattr(solver, "_evaluate", validation)
     if cached:
@@ -772,12 +780,14 @@ def test_solver_restores_best_validation_parameters_and_buffers(
     else:
         result = solver.fit(loader, loader, epochs=len(scores), verbose=False)
 
-    assert result == max(scores)
-    selected = scores.index(max(scores))
+    assert result == best
+    selected = scores.index(best)
     assert len(states) == len(scores)
-    assert solver.val_history == scores
+    if metric == "mIoU":
+        assert solver.val_history == scores
+        assert solver.best_val_miou == best
     assert solver.best_epoch == selected + 1
-    assert solver.best_val_miou == max(scores)
+    assert solver.best_val_score == best
     for name, value in probe.state_dict().items():
         torch.testing.assert_close(value, states[selected][name], rtol=0, atol=0)
     assert any(
