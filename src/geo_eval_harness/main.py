@@ -54,6 +54,7 @@ from geo_eval_harness.results import (
     bootstrap_accuracy,
     bootstrap_map,
     bootstrap_miou,
+    bootstrap_rmse,
     format_setup_value,
     model_results_path,
     per_class_iou,
@@ -583,15 +584,16 @@ def evaluate_profile(
     ]
 
 
-def evaluate_segmentation(
+def evaluate_segmentation(  # noqa: PLR0913 - dense evaluation options stay explicit
     model: torch.nn.Module,
     loaders: "LoaderSplits[BatchLoader]",
     cfg: RunConfig,
     num_classes: int,
     *,
+    target_scale: float | None = None,
     on_epoch: "Callable[[EpochRecord], None] | None" = None,
 ) -> SegmentationOutcome:
-    """Train a segmentation head, optionally with LoRA backbone adapters, and evaluate test mIoU.
+    """Train a dense probe (segmentation or pixelwise regression) and evaluate test metrics.
 
     Frozen-backbone features can be cached to avoid recomputing them each epoch.
 
@@ -599,7 +601,8 @@ def evaluate_segmentation(
         model: Backbone to probe.
         loaders: Train, validation, and test loaders.
         cfg: Resolved run configuration.
-        num_classes: Number of segmentation classes.
+        num_classes: Number of output channels (1 for pixelwise regression).
+        target_scale: Physical-unit scale for pixelwise regression, or ``None`` for segmentation.
         on_epoch: Called with each epoch's record before epoch selection.
 
     Returns:
@@ -620,7 +623,9 @@ def evaluate_segmentation(
     use_cache = seg_cfg.uses_feature_cache
     cache_dtype = {"float16": torch.float16, "float32": torch.float32}[seg_cfg.cache_dtype]
 
-    probe, solver = build_seg_probe_and_solver(model, num_classes, seg_cfg, device)
+    probe, solver = build_seg_probe_and_solver(
+        model, num_classes, seg_cfg, device, target_scale=target_scale
+    )
     if use_cache:
         logger.info("Caching backbone features for train and val splits...")
         train_cache = probe.extract_segmentation_features(train_loader, cache_dtype=cache_dtype)
@@ -658,15 +663,22 @@ def evaluate_segmentation(
     actual_batch_size = probe_batch_size if use_cache else int(train_loader.batch_size or 1)
 
     assert isinstance(eval_result, tuple)
-    metrics, confusion_matrices = eval_result
-    metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
-        confusion_matrices,
-        n_boot=cfg.classification.bootstrap_samples,
-        seed=seed,
-    )
+    metrics, per_image = eval_result
     class_ious = None
-    if cfg.output.per_class_iou:
-        class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
+    if target_scale is None:
+        metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
+            per_image,
+            n_boot=cfg.classification.bootstrap_samples,
+            seed=seed,
+        )
+        if cfg.output.per_class_iou:
+            class_ious = per_class_iou(per_image.sum(dim=0)).tolist()
+    else:
+        metrics["ci_lower"], metrics["ci_upper"] = bootstrap_rmse(
+            per_image,
+            n_boot=cfg.classification.bootstrap_samples,
+            seed=seed,
+        )
     weight_decay = seg_cfg.weight_decay
     if isinstance(solver, SweepSegmentationSolver):
         lr, weight_decay = solver.selected_lr, solver.selected_weight_decay
@@ -687,17 +699,27 @@ def run_segmentation(
     model: BenchModel,
     loaders: "LoaderSplits[BatchLoader]",
     common_meta: ResultMetadata,
+    *,
+    target_scale: float | None = None,
 ) -> Iterator[list[dict[str, Any]]]:
-    """Yield the completed segmentation probe measurement."""
+    """Yield the completed segmentation or pixelwise regression probe measurement."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
     train_dataset = train_loader.dataset
     assert isinstance(train_dataset, Sized)
     num_classes = common_meta["num_classes"]
     assert isinstance(val_loader.dataset, Sized)
     assert isinstance(test_loader.dataset, Sized)
-    writer = _epoch_metrics_writer(cfg, common_meta)
+    is_regression = target_scale is not None
+    task = "pixelwise_regression" if is_regression else "segmentation"
+    method = cfg.segmentation.method_name(task)
+    writer = _epoch_metrics_writer(cfg, common_meta, method=method)
     outcome = evaluate_segmentation(
-        model, loaders, cfg, num_classes, on_epoch=None if writer is None else writer.epoch
+        model,
+        loaders,
+        cfg,
+        num_classes,
+        target_scale=target_scale,
+        on_epoch=None if writer is None else writer.epoch,
     )
     if writer is not None:
         writer.selected(
@@ -705,6 +727,7 @@ def run_segmentation(
             outcome.best_val_miou,
             lr=outcome.lr,
             weight_decay=outcome.weight_decay,
+            score_key="best_val_rmse" if is_regression else "best_val_miou",
         )
     metrics = outcome.metrics
 
@@ -716,9 +739,26 @@ def run_segmentation(
         "n_val": len(val_loader.dataset),
         "n_test": len(test_loader.dataset),
     }
+    if is_regression:
+        row = EvaluationResult(
+            **segmentation_meta,
+            method=method,
+            metric_name="RMSE",
+            metric_value=metrics["RMSE"],
+            ci_lower=metrics["ci_lower"],
+            ci_upper=metrics["ci_upper"],
+            best_lr=outcome.lr,
+            best_batch_size=outcome.batch_size,
+            best_val_epoch=format_setup_value(outcome.best_epoch),
+        )
+        setup = segmentation_setup_columns(
+            cfg.segmentation, selection_metric="val_rmse", class_weights=None
+        )
+        yield [row.to_row() | setup]
+        return
     row = EvaluationResult(
         **segmentation_meta,
-        method=cfg.segmentation.method,
+        method=method,
         metric_name="mIoU",
         metric_value=metrics["mIoU"],
         ci_lower=metrics["ci_lower"],
@@ -753,13 +793,15 @@ def run_segmentation(
     yield [result.to_row() | setup for result in (row, *class_rows)]
 
 
-def _epoch_metrics_writer(cfg: RunConfig, common_meta: ResultMetadata) -> EpochMetricsWriter | None:
+def _epoch_metrics_writer(
+    cfg: RunConfig, common_meta: ResultMetadata, *, method: str
+) -> EpochMetricsWriter | None:
     """Return a per-epoch JSON Lines writer when ``output.epoch_metrics`` is set."""
     if cfg.output.epoch_metrics is None:
         return None
     identity_keys = ("dataset", "name", "bands", "partition", "image_size", "seed", "config_hash")
     identity = {key: common_meta[key] for key in identity_keys}
-    identity["method"] = cfg.segmentation.method
+    identity["method"] = method
     return EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
 
 
@@ -1230,6 +1272,7 @@ def run_dataset(
         logger.info("[%s] Resume preflight: all requested work already complete", ds_name)
         return
 
+    is_dense = ds_cls.task in ("segmentation", "pixelwise_regression")
     torch.manual_seed(cfg.runtime.seed)
     train_dataset, train_loader, val_loader, test_loader = get_datasets(
         dataset_name=ds_name,
@@ -1242,7 +1285,7 @@ def run_dataset(
         bands=cfg.input.bands,
         time_steps=cfg.input.time_steps,
         # A fixed training order makes few-shot episodes identical across models.
-        shuffle_train=ds_cls.task == "segmentation",
+        shuffle_train=is_dense,
     )
 
     bench = ds_cls()
@@ -1251,9 +1294,12 @@ def run_dataset(
     )
     common_meta["normalization"] = model.effective_normalization
     loaders = LoaderSplits(train_loader, val_loader, test_loader)
-    if ds_cls.task == "segmentation":
+    if is_dense:
         seg_loaders = _cache_segmentation_loaders(cfg, ds_name, loaders)
-        for rows in run_segmentation(cfg, model, seg_loaders, common_meta):
+        target_scale = bench.target_scale if ds_cls.task == "pixelwise_regression" else None
+        for rows in run_segmentation(
+            cfg, model, seg_loaders, common_meta, target_scale=target_scale
+        ):
             yield "models", rows
         return
     if plan.only_few_shot:

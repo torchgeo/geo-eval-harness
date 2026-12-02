@@ -19,6 +19,7 @@ from geo_eval_harness.resume import (
     plan_dataset_run,
     resume_config_hash,
 )
+from tests.support.regression import TOY_REGRESSION, register_toy_regression
 from tests.support.runner import _resume_row
 
 _SWINV2_L_512 = {"auto_resize": False, "img_size": 512}
@@ -153,10 +154,14 @@ def test_config_hash_changes_with_result_affecting_settings(overrides: dict) -> 
 @pytest.mark.parametrize(
     "segmentation", [{"head": "linear"}, {"learning_rate": 0.01}, {"layers": ["blocks.1"]}]
 )
-def test_segmentation_settings_change_only_segmentation_hashes(segmentation: dict) -> None:
+def test_segmentation_settings_change_only_segmentation_hashes(
+    segmentation: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_toy_regression(monkeypatch)
     changed = _cfg(segmentation=segmentation)
     assert _hash(changed) == _hash(_cfg())
     assert _seg_hash(changed) != _seg_hash(_cfg())
+    assert _hash(changed, TOY_REGRESSION) != _hash(_cfg(), TOY_REGRESSION)
 
 
 def test_lora_settings_change_the_hash_only_when_lora_is_enabled() -> None:
@@ -229,14 +234,17 @@ def test_amp_changes_the_hash_only_when_off() -> None:
     assert _seg_hash(upernet(amp="off")) != _seg_hash(upernet())
 
 
-def test_frozen_probe_hash_ignores_disabled_adapter_targets() -> None:
-    config = _cfg(model={"name": "torchgeo/dofa_base"}, datasets=["burn_scars"])
-    changed = _cfg(
-        model={"name": "torchgeo/dofa_base"},
-        datasets=["burn_scars"],
-        segmentation={"lora_target_modules": "another.target"},
-    )
-    assert _hash(config, "burn_scars") == _hash(changed, "burn_scars")
+def test_frozen_probe_hash_ignores_disabled_adapter_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+    register_toy_regression(monkeypatch)
+    for dataset in ("burn_scars", TOY_REGRESSION):
+        config = _cfg(model={"name": "torchgeo/dofa_base"}, datasets=[dataset])
+        changed = _cfg(
+            model={"name": "torchgeo/dofa_base"},
+            datasets=[dataset],
+            segmentation={"lora_target_modules": "another.target"},
+        )
+        assert _hash(config, dataset) == _hash(changed, dataset)
+    assert _hash(_cfg(), TOY_REGRESSION) != _hash(_cfg(), "burn_scars")
 
 
 def test_config_hash_includes_resolved_model_target_and_kwargs() -> None:

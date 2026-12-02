@@ -42,6 +42,8 @@ _LOCK_STALE_SECONDS = 6 * 3600
 
 
 def _mask_dtype(masks: torch.Tensor) -> np.dtype:
+    if masks.is_floating_point():
+        return np.dtype(np.float32)
     low, high = int(masks.min()), int(masks.max())
     if low >= 0 and high <= np.iinfo(np.uint8).max:
         return np.dtype(np.uint8)
@@ -321,7 +323,7 @@ class CachedSamples(Dataset[dict[str, torch.Tensor]]):
             image = torch.from_numpy(np.array(image))
         if isinstance(mask, np.ndarray):
             mask = torch.from_numpy(np.array(mask))
-        sample = {"image": image, "mask": mask.long()}
+        sample = {"image": image, "mask": mask.float() if mask.is_floating_point() else mask.long()}
         if self.doys is not None:
             sample["doy"] = self.doys[index]
         return sample
@@ -372,7 +374,11 @@ class DeviceBatchLoader:
         sampler = RandomSampler(self.dataset) if self.shuffle else SequentialSampler(self.dataset)
         for indices in BatchSampler(sampler, self.batch_size, drop_last=False):
             index = torch.as_tensor(indices, device=self.images.device)
-            sample = {"image": self.images[index], "mask": self.masks[index].long()}
+            mask = self.masks[index]
+            sample = {
+                "image": self.images[index],
+                "mask": mask.float() if mask.is_floating_point() else mask.long(),
+            }
             if self.doys is not None:
                 sample["doy"] = self.doys[index]
             yield sample

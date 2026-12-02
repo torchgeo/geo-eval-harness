@@ -5,10 +5,10 @@ Wrapper modules and torch load only when needed; listing datasets does not impor
 
 import logging
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..errors import MissingDatasetError
-from .base import BenchDataset
+from .base import BenchDataset, DatasetTask
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -37,7 +37,7 @@ class DatasetEntry(NamedTuple):
 
     module: str
     class_name: str
-    task: Literal["classification", "segmentation"]
+    task: DatasetTask
     download: str
 
 
@@ -136,7 +136,7 @@ def list_datasets() -> list[str]:
     return sorted(_REGISTRY_SPEC)
 
 
-def get_dataset_task(name: str) -> Literal["classification", "segmentation"]:
+def get_dataset_task(name: str) -> DatasetTask:
     """Return a registered dataset's task without importing its wrapper.
 
     Raises:
@@ -179,21 +179,26 @@ def standalone_downloads() -> tuple[str, ...]:
 class _ResizeTransform:
     """Sample-level transform that resizes ``image`` (and ``mask``).
 
-    Masks use ``nearest-exact``, which samples each output pixel at its center, the same
-    position that ``bilinear`` and ``bicubic`` (``align_corners=False``) use for the image.
+    Categorical masks use ``nearest-exact``, which samples each output pixel at its center, the
+    same position that ``bilinear`` and ``bicubic`` (``align_corners=False``) use for the image.
+    With ``continuous_target``, regression targets use ``bilinear`` (``align_corners=False``)
+    and stay float.
 
     The sample's ``resized_from`` records the image's ``(height, width)`` before the resize.
     """
 
     valid_modes = ("area", "bicubic", "bilinear", "nearest")
 
-    def __init__(self, image_size: int, interp_mode: str) -> None:
+    def __init__(
+        self, image_size: int, interp_mode: str, *, continuous_target: bool = False
+    ) -> None:
         if interp_mode not in self.valid_modes:
             raise ValueError(
                 f"interpolation must be one of {self.valid_modes}, got {interp_mode!r}."
             )
         self.image_size = image_size
         self.interp_mode = interp_mode
+        self.continuous_target = continuous_target
         self.align_corners = False if interp_mode in ("bicubic", "bilinear") else None
 
     def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
@@ -216,6 +221,7 @@ class _ResizeTransform:
                 img = img.squeeze(0)
             sample["image"] = img
         if "mask" in sample:
+            continuous = self.continuous_target
             mask: torch.Tensor = sample["mask"].float()
             h_m, w_m = mask.shape[-2], mask.shape[-1]
             if h_m != image_size or w_m != image_size:
@@ -231,11 +237,13 @@ class _ResizeTransform:
                 mask = F.interpolate(
                     resize_mask,
                     size=(image_size, image_size),
-                    mode="nearest-exact",
+                    mode="bilinear" if continuous else "nearest-exact",
+                    align_corners=False if continuous else None,
                 )
                 for _ in range(squeeze_dims):
                     mask = mask.squeeze(0)
-                mask = mask.long()
+                if not continuous:
+                    mask = mask.long()
                 sample["mask"] = mask
         return sample
 
@@ -280,8 +288,8 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         batch_size: Batch size for the returned dataloaders.
         return_val: If ``True``, also return a validation dataloader.
         num_workers: Number of dataloader worker processes.
-        image_size: If set, resize images (and masks, with ``nearest-exact``) to this
-            square size at sample time.
+        image_size: If set, resize images and targets to this square size at sample time.
+            Categorical masks use ``nearest-exact``; continuous targets use ``bilinear``.
         interpolation: Resize interpolation for images (``"area"``, ``"bicubic"``,
             ``"bilinear"``, ``"nearest"``).
         bands: ``"rgb"`` (use the dataset's ``rgb_bands``), ``"all"`` /
@@ -312,7 +320,13 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         )
 
     specs = bench.resolve_band_specs("all" if bands is None else bands)
-    transform = _ResizeTransform(image_size, interpolation) if image_size is not None else None
+    transform = (
+        _ResizeTransform(
+            image_size, interpolation, continuous_target=bench.task == "pixelwise_regression"
+        )
+        if image_size is not None
+        else None
+    )
 
     common: dict[str, Any] = {"bands": tuple(spec.name for spec in specs), "transform": transform}
     if time_steps is not None:

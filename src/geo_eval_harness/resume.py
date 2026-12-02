@@ -79,10 +79,10 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     ``gradient_checkpointing`` and the probe sweep count only when set, ``amp`` only when not
     ``fp16``, ``runtime.matmul_precision`` only when not ``highest``, and ``neck_norm`` only when
     a neck uses it, so a run that leaves them unset matches rows stored without them.
-    ``task`` comes from the resolved dataset class. Only segmentation hashes cover the
-    ``segmentation`` section and the best-validation model-selection protocol, so segmentation
+    ``task`` comes from the resolved dataset class. Dense-task hashes cover the
+    ``segmentation`` section and best-validation model-selection protocol, so segmentation
     settings such as a preset's ``segmentation.layers`` never change the hash of classification,
-    profile, or intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
+    profile, or intrinsic-dimension rows. Dense-task hashes also cover ``classification``.
     """
     classification_exclude = {"methods", "few_shot"}
     if not config.classification.feature_standardize:
@@ -105,11 +105,14 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     }
     # Stored hashes include a null KNN device, so the key stays in the payload.
     payload["classification"]["knn_device"] = None
-    if task == "segmentation":
+    if task in ("segmentation", "pixelwise_regression"):
         segmentation = config.segmentation
+        protocol = (
+            "best-validation-rmse" if task == "pixelwise_regression" else "best-validation-miou"
+        )
         payload["segmentation"] = segmentation.model_dump(
             mode="json", exclude=_unset_segmentation_fields(segmentation)
-        ) | {"selection_protocol": "best-validation-miou"}
+        ) | {"selection_protocol": protocol}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
@@ -302,11 +305,11 @@ def plan_dataset_run(
     model_key = (*(_canonical_key_cell(common_meta[key]) for key in KEY_COLS[2:]),)
     completed_runs, completed_metrics = completed.completed_runs, completed.completed_metrics
 
-    if ds_cls.task == "segmentation":
-        seg_key = (ds_name, cfg.segmentation.method, *model_key)
+    if ds_cls.task in ("segmentation", "pixelwise_regression"):
+        dense_key = (ds_name, cfg.segmentation.method_name(ds_cls.task), *model_key)
         return DatasetRunPlan(
-            metric_name="mIoU",
-            skip_dataset=bool(cfg.output.resume and seg_key in completed_runs),
+            metric_name="RMSE" if ds_cls.task == "pixelwise_regression" else "mIoU",
+            skip_dataset=bool(cfg.output.resume and dense_key in completed_runs),
             skip_knn=True,
             skip_linear=True,
             skip_id=True,

@@ -17,10 +17,13 @@ def test_area_resize_averages_pixels() -> None:
     torch.testing.assert_close(resized["image"], torch.tensor([[[2.5, 4.5], [10.5, 12.5]]]))
 
 
-def test_temporal_images_and_singleton_masks_keep_their_axes_and_values() -> None:
+@pytest.mark.parametrize("mask_dtype", [torch.long, torch.float32])
+def test_temporal_images_and_singleton_masks_keep_their_axes_and_values(
+    mask_dtype: torch.dtype,
+) -> None:
     image = torch.arange(2 * 3 * 8 * 8, dtype=torch.float32).reshape(2, 3, 8, 8)
     mask = torch.arange(64).reshape(1, 8, 8) % 3
-    resized = _ResizeTransform(4, "bilinear")({"image": image, "mask": mask})
+    resized = _ResizeTransform(4, "bilinear")({"image": image, "mask": mask.to(mask_dtype)})
 
     expected_image = image.reshape(2, 3, 4, 2, 4, 2).mean(dim=(3, 5))
     torch.testing.assert_close(resized["image"], expected_image)
