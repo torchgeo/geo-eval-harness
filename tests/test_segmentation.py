@@ -680,7 +680,7 @@ def test_solver_training_schedule_and_frozen_backbone(
     assert result is None
     assert solver.val_history == []
     assert solver.best_epoch is None
-    assert solver.best_val_miou is None
+    assert solver.best_val_score is None
     assert [*lrs, solver.optimizer.param_groups[0]["lr"]] == pytest.approx(expected_lrs)
     assert not backbone.training
     for name, value in backbone.state_dict().items():
@@ -704,7 +704,7 @@ def test_solver_fit_with_val_loader(mock_backbone, dummy_data):
     assert 0.0 <= val_miou <= 1.0
     assert solver.val_history == [val_miou]
     assert solver.best_epoch == 1
-    assert solver.best_val_miou == val_miou
+    assert solver.best_val_score == val_miou
 
 
 @pytest.mark.parametrize("cached", [False, True])
@@ -777,7 +777,7 @@ def test_solver_restores_best_validation_parameters_and_buffers(
     assert len(states) == len(scores)
     assert solver.val_history == scores
     assert solver.best_epoch == selected + 1
-    assert solver.best_val_miou == max(scores)
+    assert solver.best_val_score == max(scores)
     for name, value in probe.state_dict().items():
         torch.testing.assert_close(value, states[selected][name], rtol=0, atol=0)
     assert any(
@@ -861,7 +861,7 @@ def test_solver_refit_clears_previous_selection(
     assert records[0].train_steps == 1
     assert result == (0.1 if with_validation else None)
     assert solver.best_epoch == (1 if with_validation else None)
-    assert solver.best_val_miou == result
+    assert solver.best_val_score == result
     assert solver.val_history == ([0.1] if with_validation else [])
     assert any(
         not torch.equal(before, after)

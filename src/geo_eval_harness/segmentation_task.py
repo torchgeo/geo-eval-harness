@@ -4,9 +4,9 @@ import logging
 import math
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
 import torch
 import torch.nn as nn
@@ -127,8 +127,14 @@ class _EpochTracker:
 class SegmentationSolver:
     """Train and evaluate a segmentation probe.
 
-    See :ref:`segmentation-model-selection` for the selection policy.
+    See :ref:`segmentation-model-selection` for the selection policy. Subclasses for other
+    dense tasks override the target dtype, the metric that selects the checkpoint, and its
+    direction.
     """
+
+    _target_dtype: ClassVar[torch.dtype] = torch.long
+    _selection_metric: ClassVar[str] = "mIoU"
+    _higher_is_better: ClassVar[bool] = True
 
     def __init__(  # noqa: PLR0913 -- Public constructor options.
         self,
@@ -158,9 +164,9 @@ class SegmentationSolver:
             ignore_index: Label value to ignore in loss and metrics (default: 255).
             backbone_lr: Learning rate for trainable backbone parameters, such as LoRA adapters.
                 ``None`` trains all parameters at ``lr``.
-            early_stopping_patience: Stop training once validation mIoU has not improved for
-                this many epochs. The LR schedule still spans ``epochs``, so a stopped run equals
-                the first epochs of the full run. ``None`` trains all epochs.
+            early_stopping_patience: Stop training once the validation selection metric has not
+                improved for this many epochs. The LR schedule still spans ``epochs``, so a
+                stopped run equals the first epochs of the full run. ``None`` trains all epochs.
             amp: Train and evaluate under CUDA float16 autocast with gradient scaling.
                 ``False`` runs in float32.
         """
@@ -178,7 +184,7 @@ class SegmentationSolver:
         self.early_stopping_patience = early_stopping_patience
         self.epoch_history: list[EpochRecord] = []
         self.best_epoch: int | None = None
-        self.best_val_miou: float | None = None
+        self.best_val_score: float | None = None
         self._best_state: list[tuple[torch.Tensor, torch.Tensor]] = []
 
         self.ignore_index = ignore_index
@@ -199,6 +205,16 @@ class SegmentationSolver:
             else nn.CrossEntropyLoss(ignore_index=self.ignore_index)
         )
 
+        self._init_metrics()
+
+        self.amp = amp
+        self.use_amp = amp and device.startswith("cuda") and torch.cuda.is_available()
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+        self.device_type = torch.device(device).type
+
+    def _init_metrics(self) -> None:
+        """Create the evaluation metrics."""
+        num_classes, ignore_index = self.num_classes, self.ignore_index
         self._boundary_iou = MulticlassBoundaryIoU(
             num_classes=num_classes, ignore_index=ignore_index
         )
@@ -220,11 +236,6 @@ class SegmentationSolver:
             ),
             "boundary_IoU": self._boundary_iou,
         }
-
-        self.amp = amp
-        self.use_amp = amp and device.startswith("cuda") and torch.cuda.is_available()
-        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
-        self.device_type = torch.device(device).type
 
     def _make_scheduler(self, epochs: int) -> torch.optim.lr_scheduler.LRScheduler | None:
         """Return a CosineAnnealingLR scheduler, or None for constant LR."""
@@ -337,7 +348,7 @@ class SegmentationSolver:
         """Clear per-fit selection state and require completed training epochs."""
         self.epoch_history = []
         self.best_epoch = None
-        self.best_val_miou = None
+        self.best_val_score = None
         self._best_state = []
         if epochs < 1:
             raise ValueError("Segmentation fitting requires at least one training epoch.")
@@ -396,15 +407,22 @@ class SegmentationSolver:
         """Return the epoch's head and backbone learning rates (parameter groups 0 and 1)."""
         return tracker.lrs[0], tracker.lrs[1] if len(tracker.lrs) > 1 else None
 
-    def _select_epoch(self, epoch: int, miou: float, *, verbose: bool) -> None:
+    def _improves(self, score: float) -> bool:
+        """Return whether ``score`` strictly beats the best validation score so far."""
+        if self.best_val_score is None:
+            return True
+        if self._higher_is_better:
+            return score > self.best_val_score
+        return score < self.best_val_score
+
+    def _select_epoch(self, epoch: int, score: float, *, verbose: bool) -> None:
         """Snapshot mutable evaluation state on strict validation improvement."""
-        if not math.isfinite(miou):
-            raise ValueError(
-                f"Segmentation validation mIoU must be finite; epoch {epoch} yielded {miou}."
-            )
+        metric = self._selection_metric
+        if not math.isfinite(score):
+            raise ValueError(f"Validation {metric} must be finite; epoch {epoch} yielded {score}.")
         if verbose:
-            logger.info("Epoch %d Val mIoU: %.17g", epoch, miou)
-        if self.best_val_miou is not None and miou <= self.best_val_miou:
+            logger.info("Epoch %d Val %s: %.17g", epoch, metric, score)
+        if not self._improves(score):
             return
         tensors = [
             *self.model.head.parameters(),
@@ -412,15 +430,15 @@ class SegmentationSolver:
             *self.model.buffers(),
         ]
         self._best_state = [(tensor, tensor.detach().to("cpu", copy=True)) for tensor in tensors]
-        self.best_epoch, self.best_val_miou = epoch, miou
+        self.best_epoch, self.best_val_score = epoch, score
 
     def _select_and_check_stop(
         self, epoch: int, val_metrics: "SegMetrics | None", *, verbose: bool
     ) -> bool:
-        """Select on validation mIoU; return whether early-stopping patience has run out."""
+        """Select on the validation metric; return whether early-stopping patience has run out."""
         if val_metrics is None:
             return False
-        self._select_epoch(epoch, val_metrics["mIoU"], verbose=verbose)
+        self._select_epoch(epoch, val_metrics[self._selection_metric], verbose=verbose)
         patience = self.early_stopping_patience
         if patience is None or self.best_epoch is None or epoch - self.best_epoch < patience:
             return False
@@ -434,8 +452,13 @@ class SegmentationSolver:
             tensor.copy_(saved)
         self._best_state = []
         if verbose and self.best_epoch is not None:
-            logger.info("Selected epoch %d Val mIoU: %.17g", self.best_epoch, self.best_val_miou)
-        return self.best_val_miou
+            logger.info(
+                "Selected epoch %d Val %s: %.17g",
+                self.best_epoch,
+                self._selection_metric,
+                self.best_val_score,
+            )
+        return self.best_val_score
 
     def fit(
         self,
@@ -721,16 +744,27 @@ class SegmentationSolver:
     def _image_batches(
         self, loader: Iterable[Any]
     ) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]]:
-        """Yield device images, ``(B, H, W)`` long masks, and optional dates from a loader."""
+        """Yield device images, ``(B, H, W)`` targets, and optional dates from a loader."""
         for batch in loader:
             if isinstance(batch, dict):
                 images, masks, doy = batch["image"], batch["mask"], batch.get("doy")
             else:
                 images, masks, doy = batch[0], batch[1], None
-            masks = masks.to(self.device).long()
+            masks = masks.to(self.device, dtype=self._target_dtype)
             if masks.ndim == 4:
                 masks = masks.squeeze(1)
             yield images.to(self.device), masks, doy
+
+    def _eval_context(self, data: "BatchLoader | GPUTensorCache") -> AbstractContextManager[None]:
+        """Merge LoRA adapters for uncached evaluation so inference matches the plain backbone."""
+        backbone = getattr(self.model, "backbone", None)
+        if (
+            backbone is not None
+            and not isinstance(data, GPUTensorCache)
+            and has_lora_adapters(backbone)
+        ):
+            return merged_lora(backbone)
+        return nullcontext()
 
     @torch.no_grad()
     def _evaluate(
@@ -751,18 +785,10 @@ class SegmentationSolver:
             m.reset()
             m.to(self.device)
 
-        backbone = getattr(self.model, "backbone", None)
-        merge = (
-            merged_lora(backbone)
-            if backbone is not None
-            and not isinstance(data, GPUTensorCache)
-            and has_lora_adapters(backbone)
-            else nullcontext()
-        )
         confusion_list: list[torch.Tensor] = []
         loss_sum = torch.zeros((), device=self.device)
         loss_weight: torch.Tensor | int = 0
-        with merge:
+        with self._eval_context(data):
             for logits, masks in self._evaluation_batches(data, batch_size):
                 for m in self._metrics.values():
                     m.update(logits, masks)
@@ -951,7 +977,7 @@ class SweepSegmentationSolver(SegmentationSolver):
         return {"mIoU": max(self._last_head_mious)}
 
     @override
-    def _select_epoch(self, epoch: int, miou: float, *, verbose: bool) -> None:
+    def _select_epoch(self, epoch: int, score: float, *, verbose: bool) -> None:
         """Snapshot every head whose validation mIoU strictly improved this epoch."""
         if not all(math.isfinite(m) for m in self._last_head_mious):
             raise ValueError(f"Sweep validation mIoU must be finite; epoch {epoch} was not.")
@@ -962,12 +988,12 @@ class SweepSegmentationSolver(SegmentationSolver):
                 p.detach().to("cpu", copy=True) for p in self.sweep_head.head_parameters(index)
             ]
             self._head_best[index] = (head_miou, epoch, state)
-        if self.best_val_miou is None or miou > self.best_val_miou:
-            self.best_epoch, self.best_val_miou = epoch, miou
+        if self._improves(score):
+            self.best_epoch, self.best_val_score = epoch, score
         if verbose:
             lead = max(range(len(self._last_head_mious)), key=self._last_head_mious.__getitem__)
             lr, wd = self.grid[lead]
-            logger.info("Epoch %d sweep val mIoU: best %.17g (lr=%g, wd=%g)", epoch, miou, lr, wd)
+            logger.info("Epoch %d sweep val mIoU: best %.17g (lr=%g, wd=%g)", epoch, score, lr, wd)
 
     @torch.no_grad()
     @override
@@ -984,7 +1010,7 @@ class SweepSegmentationSolver(SegmentationSolver):
         self._head_best = []
         self.sweep_head.selected = index
         self.selected_head = index
-        self.best_epoch, self.best_val_miou = epoch, miou
+        self.best_epoch, self.best_val_score = epoch, miou
         if verbose:
             lr, wd = self.grid[index]
             logger.info(
