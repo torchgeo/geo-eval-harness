@@ -20,7 +20,9 @@ if TYPE_CHECKING:
     import torch.utils.data
     from torch.utils.data import Dataset
 
-__all__ = ["BandSpec", "BenchDataset", "aerial_rgb_bands"]
+type DatasetTask = Literal["classification", "segmentation", "pixelwise_regression"]
+
+__all__ = ["BandSpec", "BenchDataset", "DatasetTask", "aerial_rgb_bands"]
 
 
 def aerial_rgb_bands(
@@ -46,8 +48,9 @@ class BenchDataset(ABC):
     Attributes:
         name: Dataset identifier used on the command line (e.g. ``"m-eurosat"``).
         data_dir: Directory under ``data/`` holding the files, for wrappers outside V1/V2.
-        task: ``"classification"`` or ``"segmentation"``.
-        num_classes: Number of output classes.
+        task: ``"classification"``, ``"segmentation"``, or ``"pixelwise_regression"``.
+        num_classes: Number of output classes (1 for pixelwise regression).
+        target_scale: Scale restoring normalized regression targets to their reported units.
         class_names: Class names indexed by label, declared by classification datasets.
         bands: Ordered list of all available spectral bands with statistics.
         rgb_bands: Short names of the bands to use for RGB-only mode.
@@ -60,8 +63,9 @@ class BenchDataset(ABC):
 
     name: str
     data_dir: ClassVar[str]
-    task: Literal["classification", "segmentation"]
+    task: DatasetTask
     num_classes: int
+    target_scale: float = 1.0
     class_names: ClassVar[tuple[str, ...]]
     bands: ClassVar[list[BandSpec]]
     rgb_bands: ClassVar[list[str]]
