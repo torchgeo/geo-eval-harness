@@ -158,7 +158,7 @@ All four presets default to all bands and identity normalization. Custom YAML ca
 If you use geo-eval-harness in your research, please cite our [paper](https://arxiv.org/abs/2611.33990):
 
 ```bibtex
-@misc{lehmann2026geoevalharnessevaluationharnessgeospatial,
+@misc{lehmann2026geoeval,
       title={geo-eval-harness: An Evaluation Harness for Geospatial Foundation Models},
       author={Nils Lehmann and Caleb Robinson and Isaac Corley and Jennifer Marcus and Inbal Becker-Reshef and Juan M. Lavista Ferres and Hannah Kerner},
       year={2026},
