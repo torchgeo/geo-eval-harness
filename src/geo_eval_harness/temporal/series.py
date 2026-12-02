@@ -86,7 +86,9 @@ def collate_series(samples: Sequence[TemporalSeries]) -> TemporalBatch:
     steps = max(s.steps for s in samples)
     pixel_valid = None
     if with_pixels == {True}:
-        pixel_valid = torch.stack([_pad_steps(s.pixel_valid, steps) for s in samples])  # type: ignore[arg-type]
+        pixel_valid = torch.stack(
+            [_pad_steps(s.pixel_valid, steps) for s in samples if s.pixel_valid is not None]
+        )
     return TemporalBatch(
         frames=torch.stack([_pad_steps(s.frames, steps) for s in samples]),
         doy=torch.stack([_pad_steps(s.doy, steps) for s in samples]),

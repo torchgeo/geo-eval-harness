@@ -7,7 +7,7 @@ so validating a config never constructs a model.
 
 import importlib
 from collections.abc import Callable, Iterator
-from typing import Protocol, runtime_checkable
+from typing import Protocol, override, runtime_checkable
 
 import torch
 from torch import nn
@@ -33,6 +33,7 @@ class TemporalAggregator(nn.Module):
 
     out_channels: int
 
+    @override
     def forward(
         self, features: torch.Tensor, *, doy: torch.Tensor, frame_valid: torch.Tensor
     ) -> torch.Tensor:
@@ -49,6 +50,7 @@ class EmbeddingDecoder(nn.Module):
     Factories are called as ``factory(in_channels=C, num_outputs=K, widths=widths)``.
     """
 
+    @override
     def forward(self, embedding: torch.Tensor, output_size: tuple[int, int]) -> torch.Tensor:
         """Return dense predictions at ``output_size``."""
         raise NotImplementedError
