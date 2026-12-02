@@ -373,8 +373,10 @@ class PreloadedSplit:
         steps = int(lengths.max())
         return cls(
             torch.stack([_pad_steps(s.features, steps) for s in samples]).to(device),
-            torch.stack([_pad_steps(s.doy, steps) for s in samples]).to(device),  # type: ignore[arg-type]
-            torch.stack([_pad_steps(s.frame_valid, steps) for s in samples]).to(device),  # type: ignore[arg-type]
+            torch.stack([_pad_steps(cast(torch.Tensor, s.doy), steps) for s in samples]).to(device),
+            torch.stack([_pad_steps(cast(torch.Tensor, s.frame_valid), steps) for s in samples]).to(
+                device
+            ),
             mask,
             lengths,
         )
@@ -395,8 +397,8 @@ class PreloadedSplit:
         steps = int(self.lengths[list(indices)].max())
         return _Batch(
             self.features[index, :steps].float(),
-            self.doy[index, :steps],  # type: ignore[index]
-            self.frame_valid[index, :steps],  # type: ignore[index]
+            cast(torch.Tensor, self.doy)[index, :steps],
+            cast(torch.Tensor, self.frame_valid)[index, :steps],
             self.mask[index],
         )
 
