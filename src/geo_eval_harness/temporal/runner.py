@@ -744,11 +744,10 @@ def regression_results(
         (REGRESSION_METRIC, outcome.rmse, outcome.ci),
         (POOLED_REGRESSION_METRIC, outcome.rmse_pooled, outcome.ci_pooled),
     )
+    columns: dict[str, Any] = {**meta, **setup, **temporal_setup_columns(temporal)}
     return [
         TemporalResult(
-            **meta,  # type: ignore[arg-type]
-            **setup,
-            **temporal_setup_columns(temporal),
+            **columns,
             method=REGRESSION_METHOD,
             metric_name=metric_name,
             metric_value=value,

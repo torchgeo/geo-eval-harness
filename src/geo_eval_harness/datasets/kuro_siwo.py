@@ -15,7 +15,7 @@ from .geobench_v2 import GeoBenchv2, _V2Dataset
 SAR_STEPS = ("pre_1", "pre_2", "post")
 
 
-class _SeriesDataset(Dataset):
+class _SeriesDataset(Dataset[TemporalSeries]):
     """Yield each Kuro Siwo tile as a :class:`TemporalSeries` of its three SAR acquisitions.
 
     The static DEM, when selected, is appended to every frame after the SAR channels.
@@ -27,6 +27,7 @@ class _SeriesDataset(Dataset):
     def __len__(self) -> int:
         return len(self.dataset)
 
+    @override
     def __getitem__(self, index: int) -> TemporalSeries:
         sample = self.dataset[index]
         dem = sample.get("image_dem")
@@ -112,6 +113,7 @@ class KuroSiwo(_V2Dataset):
             )
         return sample
 
+    @override
     def get_series_dataset(
         self,
         split: str,
@@ -119,7 +121,7 @@ class KuroSiwo(_V2Dataset):
         bands: tuple[str, ...] | None = None,
         partition: str = "default",
         cloud_mask: bool = False,
-    ) -> Dataset:
+    ) -> Dataset[TemporalSeries]:
         """Return the two pre-event and the post-event SAR frames of each tile as a series.
 
         The release dates only the flood event, so frames are numbered by position: ``doy`` is

@@ -185,6 +185,9 @@ class RegressionHead(TemporalHead):
         scale: Training-target standard deviation; must be positive.
     """
 
+    shift: torch.Tensor
+    scale: torch.Tensor
+
     def __init__(self, head: TemporalHead, *, shift: float, scale: float) -> None:
         super().__init__(head.aggregator, head.decoder)
         if not scale > 0:
@@ -192,6 +195,7 @@ class RegressionHead(TemporalHead):
         self.register_buffer("shift", torch.tensor(shift, dtype=torch.float32))
         self.register_buffer("scale", torch.tensor(scale, dtype=torch.float32))
 
+    @override
     def forward(
         self,
         features: torch.Tensor,
@@ -600,6 +604,7 @@ class _StandardizedMSE(nn.Module):
         super().__init__()
         self.scale = scale
 
+    @override
     def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         """Return the loss of ``(B, 1, H, W)`` predictions for ``(B, H, W)`` targets."""
         prediction = prediction[:, 0]

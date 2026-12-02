@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import date
 from functools import cached_property
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar, override
 
 import numpy as np
 import rasterio
@@ -98,7 +98,7 @@ class _Satellite:
     indexes: list[int]
 
 
-class _ChipSeries(Dataset):
+class _ChipSeries(Dataset[TemporalSeries]):
     """Yield each chip as a :class:`TemporalSeries` of its 12 months with its biomass target.
 
     Args:
@@ -174,6 +174,7 @@ class _ChipSeries(Dataset):
         target[~np.isfinite(target)] = np.nan
         return torch.from_numpy(target)
 
+    @override
     def __getitem__(self, index: int) -> TemporalSeries:
         chip = self.chips[index]
         frames = np.zeros((MONTHS, self.num_channels, CHIP_SIZE, CHIP_SIZE), dtype=np.float32)
@@ -218,7 +219,7 @@ class BioMassters(BenchDataset):
 
     name = "biomassters"
     data_dir = "biomassters"
-    task = "regression"  # type: ignore[assignment]  # BenchDataset.task lists no regression yet
+    task = "regression"
     num_classes = 1
     supports_series = True
     supports_cloud_mask = True
@@ -245,7 +246,8 @@ class BioMassters(BenchDataset):
     ]
     # fmt: on
 
-    def get_dataset(self, split: str, **_kwargs: object) -> Dataset:
+    @override
+    def get_dataset(self, split: str, **_kwargs: object) -> Dataset[Any]:
         """Reject image runs; BioMassters is evaluated with temporal runs.
 
         Raises:
@@ -298,6 +300,7 @@ class BioMassters(BenchDataset):
         held_out = set(self.validation_indices().tolist())
         return [chip for i, chip in enumerate(official) if (i in held_out) == (split == "val")]
 
+    @override
     def get_series_dataset(
         self,
         split: str,
@@ -305,7 +308,7 @@ class BioMassters(BenchDataset):
         bands: tuple[str, ...] | None = None,
         partition: str = "default",
         cloud_mask: bool = False,
-    ) -> Dataset:
+    ) -> Dataset[TemporalSeries]:
         """Return each chip of ``split`` as a :class:`TemporalSeries` with its biomass target.
 
         Channels follow the order of ``bands``.

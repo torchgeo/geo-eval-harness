@@ -128,7 +128,7 @@ def _split_positions(root: Path) -> dict[int, tuple[str, int]]:
     return positions
 
 
-class _SeriesDataset(Dataset):
+class _SeriesDataset(Dataset[TemporalSeries]):
     """Yield each PLANTEUR patch as a :class:`TemporalSeries` of its twelve monthly mosaics."""
 
     def __init__(self, months: "PLANTEUR") -> None:
@@ -140,6 +140,7 @@ class _SeriesDataset(Dataset):
     def __len__(self) -> int:
         return len(self.months)
 
+    @override
     def __getitem__(self, index: int) -> TemporalSeries:
         sample = self.months[index]
         return TemporalSeries(
@@ -303,6 +304,7 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
             transform=transform,
         )
 
+    @override
     def get_series_dataset(
         self,
         split: str,
@@ -310,7 +312,7 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
         bands: tuple[str, ...] | None = None,
         partition: str = "default",
         cloud_mask: bool = False,
-    ) -> Dataset:
+    ) -> Dataset[TemporalSeries]:
         """Return the twelve 2019 monthly mosaics of each patch as a :class:`TemporalSeries`.
 
         The mosaics carry no acquisition dates, so each frame is dated to the middle day of its
