@@ -676,7 +676,7 @@ def evaluate_segmentation(
         lr=lr,
         batch_size=actual_batch_size,
         best_epoch=solver.best_epoch,
-        best_val_miou=solver.best_val_miou,
+        best_val_miou=solver.best_val_score,
         weight_decay=weight_decay,
         class_ious=class_ious,
     )

@@ -305,15 +305,15 @@ Benchmark runs require a non-empty validation loader before training or feature 
 After fitting, :class:`~geo_eval_harness.segmentation_task.SegmentationSolver` exposes:
 
 * ``best_epoch``: the selected epoch, numbered from one.
-* ``best_val_miou``: the selected validation dataset-level macro mIoU.
+* ``best_val_score``: the selected validation score, the dataset-level macro mIoU for segmentation.
 * ``val_history``: every epoch's validation mIoU in chronological order.
 * ``epoch_history``: one :class:`~geo_eval_harness.segmentation_task.EpochRecord` per epoch with training and validation loss, validation mIoU, learning rates, step counts, wall time, and peak CUDA memory.
 
-Each fit call resets these attributes. Without validation, ``best_epoch`` and ``best_val_miou`` are ``None``, ``val_history`` is empty, and epoch records have no validation values. ``fit`` and ``fit_cached`` accept an ``on_epoch`` callback that receives each record before epoch selection; ``output.epoch_metrics`` uses it to stream curves (see :ref:`segmentation-epoch-metrics`).
+Each fit call resets these attributes. Without validation, ``best_epoch`` and ``best_val_score`` are ``None``, ``val_history`` is empty, and epoch records have no validation values. ``fit`` and ``fit_cached`` accept an ``on_epoch`` callback that receives each record before epoch selection; ``output.epoch_metrics`` uses it to stream curves (see :ref:`segmentation-epoch-metrics`).
 
 The solver keeps one independent CPU snapshot of the selected state: head parameters and buffers, trainable backbone parameters, and backbone buffers. Restoration copies values into the existing model tensors without replacing modules or hooks. Frozen backbone weights are not copied. The snapshot is for evaluation, not for resuming training.
 
-With a probe sweep (``segmentation.sweep_learning_rates``), :class:`~geo_eval_harness.segmentation_task.SweepSegmentationSolver` applies the same rule per head: each head keeps a snapshot of its own best validation epoch, and the head whose best epoch scores highest (ties: first in learning-rate-major grid order) is restored and alone evaluated on test. ``best_epoch`` and ``best_val_miou`` describe that head; ``head_val_history`` holds every head's validation mIoU per epoch; ``val_history`` holds the best head's score per epoch. The decay is a per-epoch cosine to zero (UniverSat ``LP_eval.py``) rather than to 1e-6.
+With a probe sweep (``segmentation.sweep_learning_rates``), :class:`~geo_eval_harness.segmentation_task.SweepSegmentationSolver` applies the same rule per head: each head keeps a snapshot of its own best validation epoch, and the head whose best epoch scores highest (ties: first in learning-rate-major grid order) is restored and alone evaluated on test. ``best_epoch`` and ``best_val_score`` describe that head; ``head_val_history`` holds every head's validation mIoU per epoch; ``val_history`` holds the best head's score per epoch. The decay is a per-epoch cosine to zero (UniverSat ``LP_eval.py``) rather than to 1e-6.
 
 Segmentation knobs
 ------------------
