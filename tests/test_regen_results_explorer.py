@@ -5,7 +5,9 @@ import json
 import re
 import shutil
 import subprocess
+from datetime import date
 from pathlib import Path
+from typing import Self, override
 
 import pytest
 
@@ -32,6 +34,13 @@ function unpackRows(p) {}
 """
 
 
+class _FixedDate(date):
+    @classmethod
+    @override
+    def today(cls) -> Self:
+        return cls(2026, 9, 1)
+
+
 def _constant(text: str, name: str) -> object:
     match = re.search(rf"const {name} = ", text)
     assert match is not None
@@ -50,6 +59,8 @@ def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
 @pytest.fixture
 def explorer_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(explorer, "ROOT", tmp_path)
+    # Pin date.today() so consecutive main() calls cannot straddle midnight.
+    monkeypatch.setattr(explorer, "date", _FixedDate)
     for attr, relative in {
         "RESULTS_DIR": "results/models",
         "PROFILE_RESULTS_DIR": "results/profiles",
@@ -201,6 +212,7 @@ def test_regeneration_preserves_references_history_and_current_rows(
     assert "highest single score" not in text
     assert "1 segmentation measurements cover 1 backbones on 1 datasets" in text
     assert "results/compute_cost.csv" in text
+    assert "Published <b>1 September 2026</b>" in text
     assert "default 200 resamples" in text
 
     explorer.main()
