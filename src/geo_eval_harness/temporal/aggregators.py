@@ -441,6 +441,7 @@ class _DilatedConvBlock(nn.Module):
         )
         self.pointwise = nn.Conv1d(channels, channels, kernel_size=1)
 
+    @override
     def forward(self, tokens: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
         """Update ``(N, T, C)`` tokens, keeping invalid frames at zero."""
         mask = valid.unsqueeze(-1).to(tokens.dtype)

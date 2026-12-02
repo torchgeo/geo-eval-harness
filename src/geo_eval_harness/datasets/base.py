@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     import torch.utils.data
     from torch.utils.data import Dataset
 
+    from geo_eval_harness.temporal.series import TemporalSeries
+
 __all__ = ["BandSpec", "BenchDataset", "aerial_rgb_bands"]
 
 
@@ -192,7 +194,7 @@ class BenchDataset(ABC):
         *,
         bands: tuple[str, ...] | None = None,
         partition: str = "default",
-    ) -> "Dataset":
+    ) -> "Dataset[TemporalSeries]":
         """Return a :class:`~torch.utils.data.Dataset` of raw acquisition series for a split.
 
         Each item is a :class:`~geo_eval_harness.temporal.series.TemporalSeries` holding every

@@ -1,7 +1,7 @@
 """Temporal positional encodings shared by the learned temporal aggregators."""
 
 import math
-from typing import Literal, get_args
+from typing import Literal, get_args, override
 
 import torch
 from torch import nn
@@ -40,6 +40,7 @@ class TemporalPositionalEncoding(nn.Module):
         self.dim = dim
         self.mode = mode
 
+    @override
     def forward(self, doy: torch.Tensor, frame_valid: torch.Tensor) -> torch.Tensor:
         """Return float32 ``(B, T, dim)`` encodings for ``(B, T)`` dates and validity."""
         batch, steps = frame_valid.shape

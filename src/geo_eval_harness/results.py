@@ -28,7 +28,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -635,7 +635,7 @@ def _save_npz_atomic(path: Path, arrays: dict[str, np.ndarray]) -> None:
             dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
         ) as staged:
             staged_path = Path(staged.name)
-            np.savez(staged, **arrays)
+            np.savez(staged, **cast("dict[str, Any]", arrays))
             staged.flush()
             os.fsync(staged.fileno())
         os.replace(staged_path, path)

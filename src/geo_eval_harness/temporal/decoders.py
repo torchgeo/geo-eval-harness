@@ -6,6 +6,7 @@ so the linear decoders accept ``widths`` to share the factory signature and do n
 """
 
 from collections.abc import Sequence
+from typing import override
 
 import torch
 from torch import nn
@@ -61,6 +62,7 @@ class UNetDecoder(EmbeddingDecoder):
         self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
         self.classifier = nn.Conv2d(widths[0], num_outputs, kernel_size=1)
 
+    @override
     def forward(self, embedding: torch.Tensor, output_size: tuple[int, int]) -> torch.Tensor:
         """Return ``(B, K, *output_size)`` logits."""
         x = _resize_bilinear(embedding, output_size)
@@ -71,7 +73,9 @@ class UNetDecoder(EmbeddingDecoder):
             x = level(x)
             skips.append(x)
         for block, skip in zip(self.decoder, reversed(skips[:-1]), strict=True):
-            x = block(torch.cat([_resize_bilinear(x, skip.shape[-2:]), skip], dim=1))
+            x = block(
+                torch.cat([_resize_bilinear(x, (skip.shape[-2], skip.shape[-1])), skip], dim=1)
+            )
         return self.classifier(x)
 
 
@@ -90,6 +94,7 @@ class LinearDecoder(EmbeddingDecoder):
         super().__init__()
         self.classifier = nn.Conv2d(in_channels, num_outputs, kernel_size=1)
 
+    @override
     def forward(self, embedding: torch.Tensor, output_size: tuple[int, int]) -> torch.Tensor:
         """Return ``(B, K, *output_size)`` logits."""
         return _resize_bilinear(self.classifier(embedding), output_size)
@@ -111,6 +116,7 @@ class PatchLinearDecoder(EmbeddingDecoder):
         super().__init__()
         self.head = PatchLinearHead([in_channels], num_outputs)
 
+    @override
     def forward(self, embedding: torch.Tensor, output_size: tuple[int, int]) -> torch.Tensor:
         """Return ``(B, K, *output_size)`` logits."""
         return self.head([embedding], *output_size)

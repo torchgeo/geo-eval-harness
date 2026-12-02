@@ -8,7 +8,7 @@ initialization, dropout, and batch order without changing the caller's global RN
 import math
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast, override
 
 import torch
 from torch import nn
@@ -115,6 +115,7 @@ class TemporalHead(nn.Module):
         self.aggregator = aggregator
         self.decoder = decoder
 
+    @override
     def forward(
         self,
         features: torch.Tensor,
@@ -164,8 +165,10 @@ def _collate(samples: Sequence[EmbeddingSample], device: torch.device) -> _Batch
     steps = max(s.features.shape[0] for s in samples)
     return _Batch(
         torch.stack([_pad_steps(s.features, steps) for s in samples]).to(device, torch.float32),
-        torch.stack([_pad_steps(s.doy, steps) for s in samples]).to(device),  # type: ignore[arg-type]
-        torch.stack([_pad_steps(s.frame_valid, steps) for s in samples]).to(device),  # type: ignore[arg-type]
+        torch.stack([_pad_steps(cast(torch.Tensor, s.doy), steps) for s in samples]).to(device),
+        torch.stack([_pad_steps(cast(torch.Tensor, s.frame_valid), steps) for s in samples]).to(
+            device
+        ),
         mask,
     )
 

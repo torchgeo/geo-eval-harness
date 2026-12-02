@@ -39,7 +39,7 @@ def _nearest_indices(targets: list[date], candidates: list[date]) -> list[int]:
     ]
 
 
-class _SeriesDataset(Dataset):
+class _SeriesDataset(Dataset[TemporalSeries]):
     """Yield each PASTIS patch as a :class:`TemporalSeries` of every primary acquisition.
 
     Secondary sensors contribute, at each primary date, their nearest acquisition in time as
@@ -53,6 +53,7 @@ class _SeriesDataset(Dataset):
     def __len__(self) -> int:
         return len(self.dataset)
 
+    @override
     def __getitem__(self, index: int) -> TemporalSeries:
         inner: Any = self.dataset._inner
         rows = inner.data_df.read(index)
@@ -147,13 +148,14 @@ class PASTIS(_V2Dataset):
             raise TypeError("PASTIS snapshot metadata requires the GeoBench V2 adapter.")
         return _DatedSnapshotDataset(dataset)
 
+    @override
     def get_series_dataset(
         self,
         split: str,
         *,
         bands: tuple[str, ...] | None = None,
         partition: str = "default",
-    ) -> Dataset:
+    ) -> Dataset[TemporalSeries]:
         """Return every acquisition of each patch as a :class:`TemporalSeries`.
 
         The schedule follows Sentinel-2 when any S2 band is selected, otherwise the first
