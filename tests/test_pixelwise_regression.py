@@ -225,9 +225,7 @@ def test_bootstrap_rmse_contract() -> None:
 
 
 @pytest.mark.parametrize("cached", [True, False])
-def test_runner_records_rmse_setup_and_epoch_metrics(
-    tmp_path: Path, *, cached: bool
-) -> None:
+def test_runner_records_rmse_setup_and_epoch_metrics(tmp_path: Path, *, cached: bool) -> None:
     output = tmp_path / "out.csv"
     curves = tmp_path / "epochs.jsonl"
     cfg = _config(
