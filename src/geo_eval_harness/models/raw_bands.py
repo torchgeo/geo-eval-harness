@@ -1,6 +1,6 @@
 """Raw bands as a series encoder: the input of the from-scratch time-series baseline."""
 
-from typing import ClassVar
+from typing import ClassVar, override
 
 import torch
 
@@ -53,6 +53,7 @@ class RawBandsBenchModel(BenchModel):
             frames, doy=doy, year=year, frame_valid=frame_valid, pixel_valid=pixel_valid
         )
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Reject snapshot embedding; raw bands serve time-series runs only."""
         del images

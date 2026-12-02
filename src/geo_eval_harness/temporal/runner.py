@@ -19,10 +19,10 @@ For each dataset, the runner:
 
 import dataclasses
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Sequence, Sized
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast, override
 
 import numpy as np
 import torch
@@ -173,7 +173,7 @@ def native_time_axis(preset: ModelPreset) -> TimeAxis:
     return "fused" if fuses_time else "per_frame"
 
 
-class CompositedSeries(Dataset):
+class CompositedSeries(Dataset[TemporalSeries]):
     """Composite each raw series and optionally resize it with its masks.
 
     Frames are resized with ``interpolation``; the label map and ``pixel_valid`` use
@@ -186,15 +186,19 @@ class CompositedSeries(Dataset):
     """
 
     def __init__(
-        self, series: Dataset, compositor: Compositor, resize: _ResizeTransform | None
+        self,
+        series: Dataset[TemporalSeries],
+        compositor: Compositor,
+        resize: _ResizeTransform | None,
     ) -> None:
         self.series = series
         self.compositor = compositor
         self.resize = resize
 
     def __len__(self) -> int:
-        return len(self.series)  # type: ignore[arg-type]
+        return len(cast(Sized, self.series))
 
+    @override
     def __getitem__(self, index: int) -> TemporalSeries:
         sample = self.compositor(self.series[index])
         if self.resize is None or sample.frames.shape[-2:] == (self.resize.image_size,) * 2:
@@ -550,10 +554,9 @@ def temporal_result(
     assert temporal is not None
     training = outcome.training
     setup = segmentation_setup_columns(cfg.segmentation) | {"decoder": temporal.decoder}
+    columns: dict[str, Any] = {**meta, **setup, **temporal_setup_columns(temporal)}
     return TemporalResult(
-        **meta,  # type: ignore[arg-type]
-        **setup,
-        **temporal_setup_columns(temporal),
+        **columns,
         method=METHOD,
         metric_name="mIoU",
         metric_value=outcome.miou,

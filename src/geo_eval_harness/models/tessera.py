@@ -148,6 +148,11 @@ def token_pattern(count: int) -> list[int]:
     return [*range(count), *fill]
 
 
+def _midpoint(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
+    """Return the elementwise mean of two VV/VH pairs."""
+    return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+
+
 def _s1_streams(bands: list[BandSpec]) -> list[S1Stream]:
     """Group Sentinel-1 bands by orbit tag into VV/VH streams with their upstream statistics."""
     groups: dict[str, dict[str, int]] = defaultdict(dict)
@@ -171,8 +176,8 @@ def _s1_streams(bands: list[BandSpec]) -> list[S1Stream]:
             mean, std = S1_DESC_MEAN, S1_DESC_STD
         else:
             # Orbit-agnostic tags average the two directions' statistics.
-            mean = tuple((a + d) / 2 for a, d in zip(S1_ASC_MEAN, S1_DESC_MEAN, strict=True))
-            std = tuple((a + d) / 2 for a, d in zip(S1_ASC_STD, S1_DESC_STD, strict=True))
+            mean = _midpoint(S1_ASC_MEAN, S1_DESC_MEAN)
+            std = _midpoint(S1_ASC_STD, S1_DESC_STD)
         streams.append(S1Stream((polarizations["vv"], polarizations["vh"]), mean, std))
     if not streams:
         raise BandCompatibilityError("Tessera sentinel1=True needs Sentinel-1 VV and VH bands.")

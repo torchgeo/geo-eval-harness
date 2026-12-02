@@ -74,6 +74,8 @@ class RawBandsEncoder(nn.Module):
     """
 
     fuses_time = False
+    scale: torch.Tensor
+    offset: torch.Tensor
 
     def __init__(self, bands: Sequence[BandSpec]) -> None:
         super().__init__()

@@ -59,7 +59,8 @@ class _SeriesDataset(Dataset[TemporalSeries]):
 
     def patch_ids(self) -> list[int]:
         """Return the PASTIS patch id of every sample, in dataset order."""
-        return [int(value) for value in self.dataset._inner.data_df["patch_id"]]
+        inner: Any = self.dataset._inner
+        return [int(value) for value in inner.data_df["patch_id"]]
 
     def __len__(self) -> int:
         return len(self.dataset)

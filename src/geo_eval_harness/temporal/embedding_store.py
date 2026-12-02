@@ -26,7 +26,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, overload
+from typing import Any, Literal, Protocol, overload, override
 
 import numpy as np
 import torch
@@ -482,6 +482,7 @@ class StoredSplit(Sequence[EmbeddingSample]):
         """Return the dataset positions of the served samples."""
         return np.asarray(self.arrays["sample_ids"][self.indices])
 
+    @override
     def __len__(self) -> int:
         return len(self.indices)
 
@@ -491,6 +492,7 @@ class StoredSplit(Sequence[EmbeddingSample]):
     @overload
     def __getitem__(self, index: slice) -> "StoredSplit": ...
 
+    @override
     def __getitem__(self, index: int | slice) -> "EmbeddingSample | StoredSplit":
         if isinstance(index, slice):
             return StoredSplit(self.arrays, fused=self.fused, indices=self.indices[index])
