@@ -472,21 +472,23 @@ def _head_factory(
 
 def head_recipe(
     cfg: RunConfig,
-    void_class: int | None,
+    dataset: type[BenchDataset],
     *,
     task: Literal["segmentation", "regression"] = "segmentation",
 ) -> HeadRecipe:
     """Return the head recipe of the ``segmentation`` and ``temporal`` sections.
 
-    A dataset's void class replaces ``segmentation.ignore_index`` in the loss and is left out of
-    the mIoU average. ``task`` is the dataset's task.
+    A dataset's void class replaces ``segmentation.ignore_index`` in the loss. A void label that
+    is also a class index is left out of the mIoU average; one outside the classes (such as 255)
+    never appears in a confusion matrix. ``task`` is the dataset's task.
     """
     temporal = cfg.temporal
     assert temporal is not None
+    void = dataset.void_class
     return dataclasses.replace(
         HeadRecipe.from_segmentation(cfg.segmentation),
-        ignore_index=cfg.segmentation.ignore_index if void_class is None else void_class,
-        exclude_labels=() if void_class is None else (void_class,),
+        ignore_index=cfg.segmentation.ignore_index if void is None else void,
+        exclude_labels=(void,) if void is not None and void < dataset.num_classes else (),
         warmup_epochs=temporal.warmup_epochs,
         grad_clip_norm=temporal.grad_clip_norm,
         augment_dihedral=temporal.augment_dihedral,
@@ -511,7 +513,7 @@ def _fit_head(
     cfg: RunConfig, directory: Path, subset: np.ndarray, dataset: type[BenchDataset]
 ) -> _FittedHead:
     """Train the head on the stored embeddings of the training subset."""
-    recipe = head_recipe(cfg, dataset.void_class, task=_task(dataset))
+    recipe = head_recipe(cfg, dataset, task=_task(dataset))
     train = load_split(directory, "train", indices=subset)
     val, test = load_split(directory, "val"), load_split(directory, "test")
     features = [split.arrays["features"] for split in (train, val, test)]
@@ -565,7 +567,7 @@ def fit_and_score(
 ) -> TemporalOutcome:
     """Train the head on the stored embeddings of the training subset and score the test split."""
     device = torch.device(cfg.runtime.device)
-    recipe = head_recipe(cfg, dataset.void_class)
+    recipe = head_recipe(cfg, dataset)
     fitted = _fit_head(cfg, directory, subset, dataset)
     training, test = fitted.training, fitted.test
     with torch.autocast(
@@ -632,7 +634,7 @@ def fit_and_score_regression(
 ) -> RegressionOutcome:
     """Train a regression head on the stored embeddings and score the test split with RMSE."""
     device = torch.device(cfg.runtime.device)
-    recipe = head_recipe(cfg, dataset.void_class, task="regression")
+    recipe = head_recipe(cfg, dataset, task="regression")
     fitted = _fit_head(cfg, directory, subset, dataset)
     with torch.autocast(
         device.type, dtype=torch.float16, enabled=recipe.amp and device.type == "cuda"
@@ -797,11 +799,11 @@ def run_temporal_dataset(
     )
     if dataset.task == "regression":
         regression = fit_and_score_regression(cfg, directory, subset, dataset)
-        _record_curves(cfg, meta, head_recipe(cfg, None, task="regression"), regression.training)
+        _record_curves(cfg, meta, head_recipe(cfg, dataset, task="regression"), regression.training)
         _write_regression(cfg, meta, csv_path, regression, n_train)
         return
     outcome = fit_and_score(cfg, directory, subset, dataset)
-    _record_curves(cfg, meta, head_recipe(cfg, dataset.void_class), outcome.training)
+    _record_curves(cfg, meta, head_recipe(cfg, dataset), outcome.training)
     result = temporal_result(cfg, meta, outcome)
     write_temporal_result(
         csv_path,
