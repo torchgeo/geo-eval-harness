@@ -8,6 +8,7 @@ Torch is imported only for type checking so metadata stays available without loa
 """
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
@@ -22,7 +23,41 @@ if TYPE_CHECKING:
 
 type DatasetTask = Literal["classification", "segmentation", "pixelwise_regression"]
 
-__all__ = ["BandSpec", "BenchDataset", "DatasetTask", "aerial_rgb_bands"]
+__all__ = ["BandSpec", "BenchDataset", "DatasetTask", "TargetNormalization", "aerial_rgb_bands"]
+
+
+@dataclass(frozen=True)
+class TargetNormalization:
+    """Affine map between pixelwise regression targets and the values a probe trains on.
+
+    Targets are min-max scaled with ``minimum`` and ``maximum``, then z-scored with ``mean`` and
+    ``std``, the statistics of the scaled targets (as ImageNet statistics follow dividing pixels
+    by 255). The defaults leave targets unchanged.
+    """
+
+    minimum: float = 0.0
+    maximum: float = 1.0
+    mean: float = 0.0
+    std: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.maximum <= self.minimum:
+            raise ValueError("Target maximum must exceed the minimum.")
+        if self.std <= 0:
+            raise ValueError("Target standard deviation must be positive.")
+
+    @property
+    def scale(self) -> float:
+        """Factor that converts errors on normalized targets back to the target's units."""
+        return (self.maximum - self.minimum) * self.std
+
+    def normalize(self, target: "torch.Tensor") -> "torch.Tensor":
+        """Map targets in their units to the values the probe trains on."""
+        return ((target - self.minimum) / (self.maximum - self.minimum) - self.mean) / self.std
+
+    def denormalize(self, target: "torch.Tensor") -> "torch.Tensor":
+        """Invert :meth:`normalize`, returning values in the target's units."""
+        return (target * self.std + self.mean) * (self.maximum - self.minimum) + self.minimum
 
 
 def aerial_rgb_bands(
@@ -50,7 +85,8 @@ class BenchDataset(ABC):
         data_dir: Directory under ``data/`` holding the files, for wrappers outside V1/V2.
         task: ``"classification"``, ``"segmentation"``, or ``"pixelwise_regression"``.
         num_classes: Number of output classes (1 for pixelwise regression).
-        target_scale: Scale restoring normalized regression targets to their reported units.
+        target_normalization: How the loader normalizes pixelwise regression targets for
+            training; metrics invert it to report errors in the target's units.
         class_names: Class names indexed by label, declared by classification datasets.
         bands: Ordered list of all available spectral bands with statistics.
         rgb_bands: Short names of the bands to use for RGB-only mode.
@@ -65,7 +101,7 @@ class BenchDataset(ABC):
     data_dir: ClassVar[str]
     task: DatasetTask
     num_classes: int
-    target_scale: float = 1.0
+    target_normalization: ClassVar[TargetNormalization] = TargetNormalization()
     class_names: ClassVar[tuple[str, ...]]
     bands: ClassVar[list[BandSpec]]
     rgb_bands: ClassVar[list[str]]

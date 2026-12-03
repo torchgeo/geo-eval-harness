@@ -32,6 +32,18 @@ def test_temporal_images_and_singleton_masks_keep_their_axes_and_values(
     assert resized["resized_from"] == (8, 8)
 
 
+def test_continuous_target_resizes_bilinearly_as_float32() -> None:
+    mask = torch.tensor([[0.0, 1.0], [2.0, 3.0]], dtype=torch.float64)
+    resized = _ResizeTransform(4, "nearest", continuous_target=True)(
+        {"image": torch.zeros(1, 2, 2), "mask": mask}
+    )
+
+    assert resized["mask"].dtype == torch.float32
+    assert resized["mask"].shape == (4, 4)
+    assert not torch.equal(resized["mask"], resized["mask"].round())
+    torch.testing.assert_close(resized["mask"].mean(), torch.tensor(1.5))
+
+
 @pytest.mark.parametrize("mode", ["bilinear", "bicubic"])
 def test_mask_samples_the_same_positions_as_the_image(mode: str) -> None:
     columns = torch.arange(7)

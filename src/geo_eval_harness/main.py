@@ -29,6 +29,7 @@ from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.config.schema import resolve_output_path
 from geo_eval_harness.datasets import (
     BenchDataset,
+    TargetNormalization,
     get_bench_dataset_class,
     get_datasets,
     list_datasets,
@@ -590,7 +591,7 @@ def evaluate_segmentation(  # noqa: PLR0913 - dense evaluation options stay expl
     cfg: RunConfig,
     num_classes: int,
     *,
-    target_scale: float | None = None,
+    target_normalization: TargetNormalization | None = None,
     on_epoch: "Callable[[EpochRecord], None] | None" = None,
 ) -> SegmentationOutcome:
     """Train a dense probe (segmentation or pixelwise regression) and evaluate test metrics.
@@ -602,7 +603,8 @@ def evaluate_segmentation(  # noqa: PLR0913 - dense evaluation options stay expl
         loaders: Train, validation, and test loaders.
         cfg: Resolved run configuration.
         num_classes: Number of output channels (1 for pixelwise regression).
-        target_scale: Physical-unit scale for pixelwise regression, or ``None`` for segmentation.
+        target_normalization: Target normalization for pixelwise regression, or ``None`` for
+            segmentation.
         on_epoch: Called with each epoch's record before epoch selection.
 
     Returns:
@@ -624,7 +626,7 @@ def evaluate_segmentation(  # noqa: PLR0913 - dense evaluation options stay expl
     cache_dtype = {"float16": torch.float16, "float32": torch.float32}[seg_cfg.cache_dtype]
 
     probe, solver = build_seg_probe_and_solver(
-        model, num_classes, seg_cfg, device, target_scale=target_scale
+        model, num_classes, seg_cfg, device, target_normalization=target_normalization
     )
     if use_cache:
         logger.info("Caching backbone features for train and val splits...")
@@ -665,7 +667,7 @@ def evaluate_segmentation(  # noqa: PLR0913 - dense evaluation options stay expl
     assert isinstance(eval_result, tuple)
     metrics, per_image = eval_result
     class_ious = None
-    if target_scale is None:
+    if target_normalization is None:
         metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
             per_image,
             n_boot=cfg.classification.bootstrap_samples,
@@ -700,7 +702,7 @@ def run_segmentation(
     loaders: "LoaderSplits[BatchLoader]",
     common_meta: ResultMetadata,
     *,
-    target_scale: float | None = None,
+    target_normalization: TargetNormalization | None = None,
 ) -> Iterator[list[dict[str, Any]]]:
     """Yield the completed segmentation or pixelwise regression probe measurement."""
     train_loader, val_loader, test_loader = loaders.train, loaders.val, loaders.test
@@ -709,7 +711,7 @@ def run_segmentation(
     num_classes = common_meta["num_classes"]
     assert isinstance(val_loader.dataset, Sized)
     assert isinstance(test_loader.dataset, Sized)
-    is_regression = target_scale is not None
+    is_regression = target_normalization is not None
     task = "pixelwise_regression" if is_regression else "segmentation"
     method = cfg.segmentation.method_name(task)
     writer = _epoch_metrics_writer(cfg, common_meta, method=method)
@@ -718,7 +720,7 @@ def run_segmentation(
         loaders,
         cfg,
         num_classes,
-        target_scale=target_scale,
+        target_normalization=target_normalization,
         on_epoch=None if writer is None else writer.epoch,
     )
     if writer is not None:
@@ -1296,9 +1298,11 @@ def run_dataset(
     loaders = LoaderSplits(train_loader, val_loader, test_loader)
     if is_dense:
         seg_loaders = _cache_segmentation_loaders(cfg, ds_name, loaders)
-        target_scale = bench.target_scale if ds_cls.task == "pixelwise_regression" else None
+        target_normalization = (
+            bench.target_normalization if ds_cls.task == "pixelwise_regression" else None
+        )
         for rows in run_segmentation(
-            cfg, model, seg_loaders, common_meta, target_scale=target_scale
+            cfg, model, seg_loaders, common_meta, target_normalization=target_normalization
         ):
             yield "models", rows
         return

@@ -10,12 +10,14 @@ Public API
 .. autofunction:: list_datasets
 .. autoclass:: BandSpec
 .. autoclass:: BenchDataset
+.. autoclass:: TargetNormalization
+   :members:
 """
 
 from importlib import import_module
 from typing import TYPE_CHECKING
 
-from .base import BandSpec, BenchDataset
+from .base import BandSpec, BenchDataset, TargetNormalization
 from .loading import (
     _REGISTRY_SPEC,
     get_bench_dataset_class,
@@ -78,6 +80,7 @@ __all__ = [
     "So2Sat",
     "SpaceNet2",
     "SpaceNet7",
+    "TargetNormalization",
     "TreeSatAI",
     "UCMerced",
     "get_bench_dataset_class",
