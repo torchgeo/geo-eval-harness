@@ -63,7 +63,6 @@ _OPTIONAL_SEGMENTATION_FIELDS = (
     "lora_last_blocks",
     "feature_standardize",
     "gradient_checkpointing",
-    "clip_targets",
 )
 
 
@@ -77,10 +76,10 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     ``neck``, ``upsampler``,
     ``weight_decay``, ``head_dropout``, ``lora_last_blocks``, ``full_finetune`` (with its
     ``backbone_learning_rate``), ``early_stopping_patience``, ``feature_standardize`` (both tasks),
-    ``gradient_checkpointing``, ``clip_targets``, and the probe sweep count only when set, ``amp``
-    only when not ``fp16``, ``runtime.matmul_precision`` only when not ``highest``, and
-    ``neck_norm`` only when a neck uses it, so a run that leaves them unset matches rows stored
-    without them.
+    ``gradient_checkpointing``, and the probe sweep count only when set, ``amp`` only when not
+    ``fp16``, ``runtime.matmul_precision`` only when not ``highest``, ``neck_norm`` only when a
+    neck uses it, and ``regression`` settings only for pixelwise regression when they differ from
+    their defaults, so a run that leaves them unset matches rows stored without them.
     ``task`` comes from the resolved dataset class. Dense-task hashes cover the
     ``segmentation`` section and best-validation model-selection protocol, so segmentation
     settings such as a preset's ``segmentation.layers`` never change the hash of classification,
@@ -115,6 +114,10 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
         payload["segmentation"] = segmentation.model_dump(
             mode="json", exclude=_unset_segmentation_fields(segmentation)
         ) | {"selection_protocol": protocol}
+    if task == "pixelwise_regression":
+        regression = config.regression.model_dump(mode="json", exclude_defaults=True)
+        if regression:
+            payload["regression"] = regression
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
@@ -308,7 +311,7 @@ def plan_dataset_run(
     completed_runs, completed_metrics = completed.completed_runs, completed.completed_metrics
 
     if ds_cls.task in ("segmentation", "pixelwise_regression"):
-        dense_key = (ds_name, cfg.segmentation.method_name(ds_cls.task), *model_key)
+        dense_key = (ds_name, cfg.dense_method(ds_cls.task), *model_key)
         return DatasetRunPlan(
             metric_name="RMSE" if ds_cls.task == "pixelwise_regression" else "mIoU",
             skip_dataset=bool(cfg.output.resume and dense_key in completed_runs),

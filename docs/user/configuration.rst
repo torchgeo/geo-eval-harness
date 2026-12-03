@@ -208,12 +208,14 @@ Segmentation
      full_finetune: false
      feature_standardize: false
      gradient_checkpointing: false
-     clip_targets: false
      sweep_learning_rates: []
      sweep_weight_decays: [0.0]
+   regression:
+     clip_targets: false
 
-These YAML settings apply to segmentation datasets, independently of
-``classification.methods``. Supported heads are ``linear``, ``conv_block``,
+These YAML settings apply to segmentation and pixelwise regression datasets, independently of
+``classification.methods``. The ``regression`` section holds settings that only pixelwise
+regression datasets use; see :ref:`pixelwise-regression` for ``clip_targets``. Supported heads are ``linear``, ``conv_block``,
 ``fpn``, ``dpt``, ``patch_linear``, ``upernet``, and ``unet``; not every head works with every
 backbone. ``unet`` (:class:`~geo_eval_harness.models.UNetHead`) is a U-Net decoder with ``hidden_dim`` channels per stage that stops at the finest hooked map, like ``upernet``; it needs a feature pyramid, so ViT blocks require ``neck: vit``. ``neck: vit`` adds the ViT neck (:class:`~geo_eval_harness.models.ViTNeck`) before a ``linear``, ``fpn``, ``upernet``, or ``unet`` head. It takes either one feature map or four layers that share one resolution and is recorded as ``neck: vit`` in the result row (see :ref:`segmentation-setup-columns`). ``neck_norm: layernorm`` (default) applies a learnable per-position LayerNorm to each level before the neck; ``none`` reproduces the neck without it. ``upsampler: anyup`` (``upernet`` only, ``cache_features: false``) puts frozen pretrained AnyUp between the fused features and the classifier, guided by the input's RGB bands, recorded as ``upsampler: anyup`` in the result row; the pinned code and checkpoint download through ``torch.hub``. Omit ``layers`` to inherit the model's selection. An explicit
 ``[]`` clears it and is rejected by image segmentation, which requires explicit

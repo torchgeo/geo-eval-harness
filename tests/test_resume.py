@@ -71,7 +71,6 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
                 "early_stopping_patience",
                 "feature_standardize",
                 "gradient_checkpointing",
-                "clip_targets",
                 "amp",
                 "sweep_learning_rates",
                 "sweep_weight_decays",
@@ -219,18 +218,27 @@ def test_upsampler_changes_the_hash_only_when_enabled() -> None:
     assert _seg_hash(upernet(upsampler="anyup")) != _seg_hash(upernet())
 
 
-@pytest.mark.parametrize(
-    ("field", "unset", "value"),
-    [("early_stopping_patience", None, 5), ("clip_targets", False, True)],
-)
-def test_optional_segmentation_setting_changes_the_hash_only_when_set(
-    field: str, unset: object, value: object
-) -> None:
+def test_early_stopping_patience_changes_the_hash_only_when_set() -> None:
     def upernet(**segmentation: object) -> RunConfig:
         return _cfg(segmentation={"head": "upernet", **segmentation})
 
-    assert _seg_hash(upernet(**{field: unset})) == _seg_hash(upernet())
-    assert _seg_hash(upernet(**{field: value})) != _seg_hash(upernet())
+    assert _seg_hash(upernet(early_stopping_patience=None)) == _seg_hash(upernet())
+    assert _seg_hash(upernet(early_stopping_patience=5)) != _seg_hash(upernet())
+
+
+def test_clip_targets_changes_only_regression_hashes_and_methods(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    register_toy_regression(monkeypatch)
+    clipped = _cfg(regression={"clip_targets": True})
+
+    assert _hash(_cfg(regression={"clip_targets": False}), TOY_REGRESSION) == _hash(
+        _cfg(), TOY_REGRESSION
+    )
+    assert _hash(clipped, TOY_REGRESSION) != _hash(_cfg(), TOY_REGRESSION)
+    assert _seg_hash(clipped) == _seg_hash(_cfg())
+    assert clipped.dense_method("pixelwise_regression") == "reg-fpn-clip"
+    assert clipped.dense_method("segmentation") == "seg-fpn"
 
 
 def test_amp_changes_the_hash_only_when_off() -> None:
