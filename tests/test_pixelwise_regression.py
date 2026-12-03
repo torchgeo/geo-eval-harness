@@ -146,9 +146,6 @@ def test_clip_targets_clamps_only_training_targets(monkeypatch: pytest.MonkeyPat
     val = next(iter(val_loader))["mask"].mean(dim=(1, 2))
     torch.testing.assert_close(train, torch.tensor([0.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]))
     torch.testing.assert_close(val, torch.tensor([0.0, 0.5, 1.0, 1.5]))
-    assert SegmentationConfig(clip_targets=True).method_name("pixelwise_regression") == (
-        "reg-fpn-clip"
-    )
     with pytest.raises(ValueError, match="clip_targets requires a pixelwise regression"):
         get_datasets("burn_scars", clip_targets=True)
 

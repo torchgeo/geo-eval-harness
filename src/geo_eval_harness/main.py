@@ -713,7 +713,7 @@ def run_segmentation(
     assert isinstance(test_loader.dataset, Sized)
     is_regression = target_normalization is not None
     task = "pixelwise_regression" if is_regression else "segmentation"
-    method = cfg.segmentation.method_name(task)
+    method = cfg.dense_method(task)
     writer = _epoch_metrics_writer(cfg, common_meta, method=method)
     outcome = evaluate_segmentation(
         model,
@@ -1288,7 +1288,7 @@ def run_dataset(
         time_steps=cfg.input.time_steps,
         # A fixed training order makes few-shot episodes identical across models.
         shuffle_train=is_dense,
-        clip_targets=is_dense and cfg.segmentation.clip_targets,
+        clip_targets=ds_cls.task == "pixelwise_regression" and cfg.regression.clip_targets,
     )
 
     bench = ds_cls()
