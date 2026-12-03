@@ -330,6 +330,7 @@ class SegmentationConfig(StrictModel):
     full_finetune: StrictBool = False
     feature_standardize: StrictBool = False
     gradient_checkpointing: StrictBool = False
+    clip_targets: StrictBool = False
     sweep_learning_rates: list[Annotated[StrictFloat, Field(gt=0)]] = Field(default_factory=list)
     sweep_weight_decays: list[Annotated[StrictFloat, Field(ge=0)]] = Field(
         default_factory=lambda: [0.0]
@@ -425,6 +426,8 @@ class SegmentationConfig(StrictModel):
         probe = "-std" if self.feature_standardize else ""
         if self.sweep_grid:
             probe += f"-sweep{len(self.sweep_grid)}"
+        if self.clip_targets:
+            probe += "-clip"
         return f"{prefix}-{self.head}{probe}"
 
     @property
@@ -433,8 +436,9 @@ class SegmentationConfig(StrictModel):
 
         The rest of the setup (adaptation, neck, upsampler, learning rates, ...) is recorded in
         the result row's setup columns; see ``geo_eval_harness.results.segmentation_setup_columns``.
-        Linear-probe settings have no setup columns yet: feature standardization appends ``-std``
-        and a probe sweep ``-sweep<n>`` with ``n`` grid cells.
+        Linear-probe settings have no setup columns yet: feature standardization appends ``-std``,
+        a probe sweep ``-sweep<n>`` with ``n`` grid cells, and clipped regression targets
+        ``-clip``.
         """
         return self.method_name()
 

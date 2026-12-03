@@ -1288,6 +1288,7 @@ def run_dataset(
         time_steps=cfg.input.time_steps,
         # A fixed training order makes few-shot episodes identical across models.
         shuffle_train=is_dense,
+        clip_targets=is_dense and cfg.segmentation.clip_targets,
     )
 
     bench = ds_cls()

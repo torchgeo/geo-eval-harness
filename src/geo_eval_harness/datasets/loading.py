@@ -180,16 +180,21 @@ class _NormalizeTarget:
     """Sample-level transform that normalizes a pixelwise regression ``mask``."""
 
     def __init__(
-        self, normalization: TargetNormalization, resize: "_ResizeTransform | None"
+        self,
+        normalization: TargetNormalization,
+        resize: "_ResizeTransform | None",
+        *,
+        clip: bool = False,
     ) -> None:
         self.normalization = normalization
         self.resize = resize
+        self.clip = clip
 
     def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Resize the sample when configured, then normalize its float32 target."""
         if self.resize is not None:
             sample = self.resize(sample)
-        sample["mask"] = self.normalization.normalize(sample["mask"].float())
+        sample["mask"] = self.normalization.normalize(sample["mask"].float(), clip=self.clip)
         return sample
 
 
@@ -292,6 +297,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
     bands: "str | Iterable[str] | None" = "rgb",
     time_steps: int | None = None,
     shuffle_train: bool = True,
+    clip_targets: bool = False,
 ) -> tuple[Any, ...]:
     """Load benchmark dataset splits and dataloaders.
 
@@ -316,6 +322,8 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
             multi-temporal wrappers (PASTIS, PLANTEUR); ``None`` keeps each dataset's
             own default.
         shuffle_train: If ``False``, the training loader keeps the dataset order.
+        clip_targets: Clamp pixelwise regression training targets to the dataset's
+            ``target_normalization`` range. Validation and test targets are never clipped.
 
     Returns:
         Either ``(train_dataset, train_loader, test_loader)`` or, when
@@ -324,7 +332,8 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
 
     Raises:
         KeyError: If ``dataset_name`` is not registered.
-        ValueError: If the dataset does not support the requested partition.
+        ValueError: If the dataset does not support the requested partition, or
+            ``clip_targets`` is set for a dataset that is not pixelwise regression.
         FileNotFoundError: If a required dataset file is missing.
     """
     from torchgeo.datasets import DatasetNotFoundError
@@ -337,23 +346,35 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
             f"Dataset {dataset_name!r} supports only the default partition, got {partition_name!r}."
         )
 
-    specs = bench.resolve_band_specs("all" if bands is None else bands)
     regression = bench.task == "pixelwise_regression"
+    if clip_targets and not regression:
+        raise ValueError(
+            f"clip_targets requires a pixelwise regression dataset, got {dataset_name!r}."
+        )
+
+    specs = bench.resolve_band_specs("all" if bands is None else bands)
     resize = (
         _ResizeTransform(image_size, interpolation, continuous_target=regression)
         if image_size is not None
         else None
     )
     transform = _NormalizeTarget(bench.target_normalization, resize) if regression else resize
+    train_transform = (
+        _NormalizeTarget(bench.target_normalization, resize, clip=clip_targets)
+        if regression
+        else resize
+    )
 
-    common: dict[str, Any] = {"bands": tuple(spec.name for spec in specs), "transform": transform}
+    common: dict[str, Any] = {"bands": tuple(spec.name for spec in specs)}
     if time_steps is not None:
         # Only multi-temporal wrappers accept a time axis.
         common["time_steps"] = time_steps
     try:
-        train_ds = bench.get_dataset("train", partition=partition_name, **common)
-        val_ds = bench.get_dataset("val", partition="default", **common)
-        test_ds = bench.get_dataset("test", partition="default", **common)
+        train_ds = bench.get_dataset(
+            "train", partition=partition_name, transform=train_transform, **common
+        )
+        val_ds = bench.get_dataset("val", partition="default", transform=transform, **common)
+        test_ds = bench.get_dataset("test", partition="default", transform=transform, **common)
     except (
         FileNotFoundError,
         DatasetNotFoundError,

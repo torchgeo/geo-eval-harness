@@ -51,9 +51,15 @@ class TargetNormalization:
         """Factor that converts errors on normalized targets back to the target's units."""
         return (self.maximum - self.minimum) * self.std
 
-    def normalize(self, target: "torch.Tensor") -> "torch.Tensor":
-        """Map targets in their units to the values the probe trains on."""
-        return ((target - self.minimum) / (self.maximum - self.minimum) - self.mean) / self.std
+    def normalize(self, target: "torch.Tensor", *, clip: bool = False) -> "torch.Tensor":
+        """Map targets in their units to the values the probe trains on.
+
+        With ``clip``, targets outside ``[minimum, maximum]`` are clamped to that range first.
+        """
+        scaled = (target - self.minimum) / (self.maximum - self.minimum)
+        if clip:
+            scaled = scaled.clamp(0.0, 1.0)
+        return (scaled - self.mean) / self.std
 
     def denormalize(self, target: "torch.Tensor") -> "torch.Tensor":
         """Invert :meth:`normalize`, returning values in the target's units."""
