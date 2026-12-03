@@ -43,6 +43,7 @@ __all__ = [
     "BandSpec",
     "BenchDataset",
     "BigEarthNetL",
+    "BioMassters",
     "BurnScars",
     "CaFFe",
     "CloudSEN12",

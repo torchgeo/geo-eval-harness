@@ -33,6 +33,7 @@ class _V2Source(NamedTuple):
 # fmt: off
 _V2_SOURCES: dict[str, _V2Source] = {
     "benv2": _V2Source("GeoBenchBENV2", "20ac91314d2959d585faef744e07a2beb219759d"),
+    "biomassters": _V2Source("GeoBenchBioMassters", "5ae1d147b53c71eb9b7f7ab1796a084866493e44"),
     "burn_scars": _V2Source("GeoBenchBurnScars", "a31f44bd17e4889c33777576068a14461c9e436a"),
     "caffe": _V2Source("GeoBenchCaFFe", "9c8b0e8886cbb9a91c4ef90d8676df9462d9afbd"),
     "cloudsen12": _V2Source("GeoBenchCloudSen12", "7b72e755b787231c2263ad70c9d04eba38bdbb93"),

@@ -324,6 +324,8 @@ Datasets with task ``pixelwise_regression`` reuse the segmentation probe, head, 
 
 Metrics invert the normalization on predictions and targets, so the reported RMSE is in the dataset's units and pooled over every test pixel. Images within a split share one size, so this is the square root of the mean per-image MSE; the 95% bootstrap interval resamples images and recomputes the same pooled value. Model selection follows :ref:`segmentation-model-selection` with the lowest validation RMSE (``best_val_score``), and ``val_history`` holds validation RMSE. Result rows use method ``reg-<head>``, ``metric_name`` ``RMSE``, and ``selection_metric`` ``val_rmse``; epoch records carry ``train_rmse`` and ``val_rmse`` instead of mIoU. Probe sweeps are not supported.
 
+BioMassters (``biomassters``) is the pixelwise regression dataset, with above-ground biomass targets in Mg/ha. Its ``target_normalization`` scales targets from 0 to 265.06 Mg/ha, the train split's 98th percentile, without clipping, and z-scores them with the train split's mean (0.2413) and standard deviation (0.2736) of the scaled targets. The train split's targets range from 0 to 10,580.75 Mg/ha, with 27% of pixels at 0. Each sample is the first Sentinel-1 and first Sentinel-2 acquisition of the chip (S1 NaN and -9999 no-data set to 0; the ten S2 bands without the cloud probability) read from all seven pinned tortilla parts, and ``input.time_steps`` other than 1 is rejected.
+
 Segmentation knobs
 ------------------
 
