@@ -8,6 +8,7 @@ import tacoreader
 import torch
 
 from geo_eval_harness.datasets import get_bench_dataset_class
+from geo_eval_harness.datasets.biomassters import BioMassters
 from geo_eval_harness.datasets.geobench_v2 import v2_checksums
 from geo_eval_harness.datasets.loading import get_datasets
 
@@ -61,7 +62,7 @@ def biomassters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[st
     frame = _FakeTortilla(
         {
             "tortilla:data_split": splits,
-            "internal:subfile": [_chip(tmp_path, f"c{i}", 289.89 * i) for i in range(len(splits))],
+            "internal:subfile": [_chip(tmp_path, f"c{i}", 100.0 * i) for i in range(len(splits))],
         }
     )
     loaded: list[list[str]] = []
@@ -82,14 +83,14 @@ def test_reads_every_pinned_part_and_maps_splits(biomassters: list[list[str]]) -
     assert len(biomassters[0]) == 7
 
 
-def test_first_frames_s1_nodata_and_scaled_target(biomassters: list[list[str]]) -> None:
+def test_first_frames_s1_nodata_and_raw_target(biomassters: list[list[str]]) -> None:
     sample = get_bench_dataset_class("biomassters")().get_dataset("train")[1]
     image_means = sample["image"].mean(dim=(1, 2)).tolist()
     assert image_means == [-10.0, -16.0, 0.0, 0.0, *(100.0 * (i + 1) for i in range(10))]
-    torch.testing.assert_close(sample["mask"], torch.full((SIZE, SIZE), 3.0))
+    torch.testing.assert_close(sample["mask"], torch.full((SIZE, SIZE), 300.0))
 
 
-def test_rgb_reads_only_s2_and_resizes_float_target(biomassters: list[list[str]]) -> None:
+def test_rgb_reads_only_s2_and_normalizes_resized_target(biomassters: list[list[str]]) -> None:
     _, train_loader, _ = get_datasets(
         dataset_name="biomassters", bands="rgb", image_size=8, batch_size=2, num_workers=0
     )
@@ -98,6 +99,8 @@ def test_rgb_reads_only_s2_and_resizes_float_target(biomassters: list[list[str]]
     assert batch["image"][:, :, 0, 0].tolist() == [[300.0, 200.0, 100.0]] * 2
     assert batch["mask"].shape == (2, 8, 8)
     assert batch["mask"].dtype == torch.float32
+    expected = BioMassters.target_normalization.normalize(torch.tensor([0.0, 300.0]))
+    torch.testing.assert_close(batch["mask"].mean(dim=(1, 2)).sort().values, expected)
 
 
 def test_rejects_time_series(biomassters: list[list[str]]) -> None:

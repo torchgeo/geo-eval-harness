@@ -9,7 +9,7 @@ import torch
 from torch.utils.data import Dataset
 
 from ._transforms import select_bands
-from .base import BandSpec
+from .base import BandSpec, TargetNormalization
 from .geobench_v2 import _V2Dataset, v2_checksums
 
 #: Channels stored in each sensor's GeoTIFF, in :attr:`BioMassters.bands` order.
@@ -29,13 +29,12 @@ class BioMasstersDataset(Dataset[dict[str, Any]]):
 
     Matches the GeoBench V2 loader in ``allenai/olmoearth_pretrain``: one time step (the
     first stored S1 and S2 frames), S1 no-data (``-9999`` and NaN) set to 0, and the first 10
-    S2 channels. Targets are divided by ``target_scale``.
+    S2 channels. Targets are AGB in Mg/ha.
 
     Args:
         files: Every tortilla part of the pinned release.
         split: Upstream split name.
         sensors: Sensors to read, in channel order.
-        target_scale: Divisor applied to the AGB target in Mg/ha.
         transform: Optional callable applied to each sample dict.
     """
 
@@ -44,7 +43,6 @@ class BioMasstersDataset(Dataset[dict[str, Any]]):
         files: list[Path],
         split: str,
         sensors: list[str],
-        target_scale: float,
         transform: Callable[..., Any] | None,
     ) -> None:
         import tacoreader
@@ -52,7 +50,6 @@ class BioMasstersDataset(Dataset[dict[str, Any]]):
         frame = tacoreader.load([str(path) for path in files])
         self.frame = frame[frame["tortilla:data_split"] == split].reset_index(drop=True)
         self.sensors = sensors
-        self.target_scale = target_scale
         self.transform = transform
 
     def __len__(self) -> int:
@@ -70,7 +67,7 @@ class BioMasstersDataset(Dataset[dict[str, Any]]):
                 image[image == -9999] = 0.0
             channels.append(image[: _SENSOR_CHANNELS[sensor]])
         target = _read_raster(row, row[modality == "AGBM"].index[0]).squeeze(0)
-        sample = {"image": torch.cat(channels), "mask": target / self.target_scale}
+        sample = {"image": torch.cat(channels), "mask": target}
         return self.transform(sample) if self.transform is not None else sample
 
 
@@ -81,14 +78,16 @@ class BioMassters(_V2Dataset):
     ``BioMasstersDataset``) instead of the ``geobenchv2`` loader, whose released file list
     predates that release. Splits come from the ``tortilla:data_split`` column: the original
     BioMassters test chips, and a random 20% of the original training chips for validation.
-    Targets are above-ground biomass in Mg/ha, divided by ``target_scale`` (the upstream 98th
-    percentile) for training.
+    Targets are above-ground biomass in Mg/ha. Training min-max scales them with the train
+    split's range and z-scores them with the train split's statistics of the scaled targets.
     """
 
     name = "biomassters"
     task = "pixelwise_regression"
     num_classes = 1
-    target_scale = 289.89
+    target_normalization: ClassVar[TargetNormalization] = TargetNormalization(
+        minimum=0.0, maximum=10580.74945552826, mean=0.006044740993691617, std=0.006854097091542737
+    )
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4011, "val": 1739, "test": 2776}
 
@@ -138,6 +137,5 @@ class BioMassters(_V2Dataset):
             files,
             _SPLITS[self.check_split(split)],
             sensors,
-            self.target_scale,
             select_bands([loaded.index(spec) for spec in specs], len(loaded), transform),
         )
