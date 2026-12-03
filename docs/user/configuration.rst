@@ -208,6 +208,7 @@ Segmentation
      full_finetune: false
      feature_standardize: false
      gradient_checkpointing: false
+     clip_targets: false
      sweep_learning_rates: []
      sweep_weight_decays: [0.0]
 

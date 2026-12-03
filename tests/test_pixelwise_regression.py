@@ -109,6 +109,8 @@ def test_target_normalization_min_max_scales_then_z_scores_and_inverts() -> None
     torch.testing.assert_close(normalized, torch.tensor([-2.0, 0.0, 2.0], dtype=torch.float64))
     torch.testing.assert_close(normalization.denormalize(normalized), target)
     assert normalization.scale == pytest.approx(63.75)
+    clipped = normalization.normalize(torch.tensor([-10.0, 300.0]), clip=True)
+    torch.testing.assert_close(clipped, torch.tensor([-2.0, 2.0]))
     with pytest.raises(ValueError, match="maximum must exceed"):
         TargetNormalization(minimum=1.0, maximum=1.0)
     with pytest.raises(ValueError, match="standard deviation"):
@@ -126,6 +128,29 @@ def test_get_datasets_normalizes_regression_targets(image_size: int | None) -> N
     assert masks.shape[-1] == (image_size or 8)
     expected = ToyRegression.target_normalization.normalize(torch.arange(8.0))
     torch.testing.assert_close(masks.mean(dim=(1, 2)), expected)
+
+
+def test_clip_targets_clamps_only_training_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+    normalization = TargetNormalization(maximum=2.0)
+    monkeypatch.setattr(ToyRegression, "target_normalization", normalization)
+    _, train_loader, val_loader, _ = get_datasets(
+        TOY_REGRESSION,
+        batch_size=8,
+        num_workers=0,
+        shuffle_train=False,
+        return_val=True,
+        clip_targets=True,
+    )
+
+    train = next(iter(train_loader))["mask"].mean(dim=(1, 2))
+    val = next(iter(val_loader))["mask"].mean(dim=(1, 2))
+    torch.testing.assert_close(train, torch.tensor([0.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]))
+    torch.testing.assert_close(val, torch.tensor([0.0, 0.5, 1.0, 1.5]))
+    assert SegmentationConfig(clip_targets=True).method_name("pixelwise_regression") == (
+        "reg-fpn-clip"
+    )
+    with pytest.raises(ValueError, match="clip_targets requires a pixelwise regression"):
+        get_datasets("burn_scars", clip_targets=True)
 
 
 @pytest.mark.parametrize("mode", ["disk", "host", "gpu"])

@@ -71,6 +71,7 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
                 "early_stopping_patience",
                 "feature_standardize",
                 "gradient_checkpointing",
+                "clip_targets",
                 "amp",
                 "sweep_learning_rates",
                 "sweep_weight_decays",
@@ -218,12 +219,18 @@ def test_upsampler_changes_the_hash_only_when_enabled() -> None:
     assert _seg_hash(upernet(upsampler="anyup")) != _seg_hash(upernet())
 
 
-def test_early_stopping_patience_changes_the_hash_only_when_set() -> None:
+@pytest.mark.parametrize(
+    ("field", "unset", "value"),
+    [("early_stopping_patience", None, 5), ("clip_targets", False, True)],
+)
+def test_optional_segmentation_setting_changes_the_hash_only_when_set(
+    field: str, unset: object, value: object
+) -> None:
     def upernet(**segmentation: object) -> RunConfig:
         return _cfg(segmentation={"head": "upernet", **segmentation})
 
-    assert _seg_hash(upernet(early_stopping_patience=None)) == _seg_hash(upernet())
-    assert _seg_hash(upernet(early_stopping_patience=5)) != _seg_hash(upernet())
+    assert _seg_hash(upernet(**{field: unset})) == _seg_hash(upernet())
+    assert _seg_hash(upernet(**{field: value})) != _seg_hash(upernet())
 
 
 def test_amp_changes_the_hash_only_when_off() -> None:

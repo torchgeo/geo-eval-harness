@@ -63,6 +63,7 @@ _OPTIONAL_SEGMENTATION_FIELDS = (
     "lora_last_blocks",
     "feature_standardize",
     "gradient_checkpointing",
+    "clip_targets",
 )
 
 
@@ -76,9 +77,10 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     ``neck``, ``upsampler``,
     ``weight_decay``, ``head_dropout``, ``lora_last_blocks``, ``full_finetune`` (with its
     ``backbone_learning_rate``), ``early_stopping_patience``, ``feature_standardize`` (both tasks),
-    ``gradient_checkpointing`` and the probe sweep count only when set, ``amp`` only when not
-    ``fp16``, ``runtime.matmul_precision`` only when not ``highest``, and ``neck_norm`` only when
-    a neck uses it, so a run that leaves them unset matches rows stored without them.
+    ``gradient_checkpointing``, ``clip_targets``, and the probe sweep count only when set, ``amp``
+    only when not ``fp16``, ``runtime.matmul_precision`` only when not ``highest``, and
+    ``neck_norm`` only when a neck uses it, so a run that leaves them unset matches rows stored
+    without them.
     ``task`` comes from the resolved dataset class. Dense-task hashes cover the
     ``segmentation`` section and best-validation model-selection protocol, so segmentation
     settings such as a preset's ``segmentation.layers`` never change the hash of classification,
