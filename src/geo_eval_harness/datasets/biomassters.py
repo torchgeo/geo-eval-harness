@@ -78,15 +78,15 @@ class BioMassters(_V2Dataset):
     ``BioMasstersDataset``) instead of the ``geobenchv2`` loader, whose released file list
     predates that release. Splits come from the ``tortilla:data_split`` column: the original
     BioMassters test chips, and a random 20% of the original training chips for validation.
-    Targets are above-ground biomass in Mg/ha. Training min-max scales them with the train
-    split's range and z-scores them with the train split's statistics of the scaled targets.
+    Targets are above-ground biomass in Mg/ha. Training scales them from 0 to the train split's
+    98th percentile and z-scores them with the train split's statistics of the scaled targets.
     """
 
     name = "biomassters"
     task = "pixelwise_regression"
     num_classes = 1
     target_normalization: ClassVar[TargetNormalization] = TargetNormalization(
-        minimum=0.0, maximum=10580.74945552826, mean=0.006044740993691617, std=0.006854097091542737
+        minimum=0.0, maximum=265.06, mean=0.24129589518528607, std=0.27360402953693647
     )
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4011, "val": 1739, "test": 2776}
