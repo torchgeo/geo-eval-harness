@@ -8,7 +8,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..errors import MissingDatasetError
-from .base import BenchDataset, DatasetTask
+from .base import BenchDataset, DatasetTask, TargetNormalization
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -176,6 +176,23 @@ def standalone_downloads() -> tuple[str, ...]:
     return tuple(dict.fromkeys(target for target in targets if target not in COLLECTIONS))
 
 
+class _NormalizeTarget:
+    """Sample-level transform that normalizes a pixelwise regression ``mask``."""
+
+    def __init__(
+        self, normalization: TargetNormalization, resize: "_ResizeTransform | None"
+    ) -> None:
+        self.normalization = normalization
+        self.resize = resize
+
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
+        """Resize the sample when configured, then normalize its float32 target."""
+        if self.resize is not None:
+            sample = self.resize(sample)
+        sample["mask"] = self.normalization.normalize(sample["mask"].float())
+        return sample
+
+
 class _ResizeTransform:
     """Sample-level transform that resizes ``image`` (and ``mask``).
 
@@ -280,6 +297,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
 
     Datasets always emit raw float32 values; per-channel normalization is
     the model's responsibility (see :class:`~geo_eval_harness.models.interface.BenchModel`).
+    Pixelwise regression targets are normalized with the dataset's ``target_normalization``.
 
     Args:
         dataset_name: Identifier registered in ``_REGISTRY_SPEC``.
@@ -320,13 +338,13 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         )
 
     specs = bench.resolve_band_specs("all" if bands is None else bands)
-    transform = (
-        _ResizeTransform(
-            image_size, interpolation, continuous_target=bench.task == "pixelwise_regression"
-        )
+    regression = bench.task == "pixelwise_regression"
+    resize = (
+        _ResizeTransform(image_size, interpolation, continuous_target=regression)
         if image_size is not None
         else None
     )
+    transform = _NormalizeTarget(bench.target_normalization, resize) if regression else resize
 
     common: dict[str, Any] = {"bands": tuple(spec.name for spec in specs), "transform": transform}
     if time_steps is not None:

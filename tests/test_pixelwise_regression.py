@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader, Dataset, TensorDataset
 from geo_eval_harness.config.presets import merge_settings
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.config.schema import SegmentationConfig
+from geo_eval_harness.datasets import TargetNormalization, get_datasets
 from geo_eval_harness.datasets.sample_cache import cache_loader
 from geo_eval_harness.main import main
 from geo_eval_harness.results import bootstrap_rmse
@@ -21,7 +22,7 @@ from geo_eval_harness.segmentation_task import (
     PixelwiseRegressionSolver,
     build_seg_probe_and_solver,
 )
-from tests.support.regression import TOY_REGRESSION, register_toy_regression
+from tests.support.regression import TOY_REGRESSION, ToyRegression, register_toy_regression
 from tests.support.runner import _chainable_model_mock, _compose_cfg, _resume_row
 
 
@@ -79,10 +80,11 @@ def _config(output: Path, overrides: dict | None = None) -> RunConfig:
     )
 
 
-def test_cached_targets_stay_float_and_pool_scaled_rmse() -> None:
+def test_cached_targets_stay_float_and_pool_denormalized_rmse() -> None:
     config = SegmentationConfig(layers=["layer"], head="linear", scheduler="none")
+    normalization = TargetNormalization(minimum=2.0, maximum=4.0, mean=0.5, std=5.0)
     probe, solver = build_seg_probe_and_solver(
-        _SpatialBackbone(), 1, config, torch.device("cpu"), target_scale=10.0
+        _SpatialBackbone(), 1, config, torch.device("cpu"), target_normalization=normalization
     )
     assert isinstance(solver, PixelwiseRegressionSolver)
     for parameter in probe.head.parameters():
@@ -97,6 +99,33 @@ def test_cached_targets_stay_float_and_pool_scaled_rmse() -> None:
     metrics, per_image = solver.evaluate_cached(cache, batch_size=2, collect_confusions=True)
     torch.testing.assert_close(per_image, torch.tensor([6.25, 306.25], dtype=torch.float64))
     assert metrics["RMSE"] == pytest.approx(12.5)
+
+
+def test_target_normalization_min_max_scales_then_z_scores_and_inverts() -> None:
+    normalization = TargetNormalization(minimum=0.0, maximum=255.0, mean=0.5, std=0.25)
+    target = torch.tensor([0.0, 127.5, 255.0], dtype=torch.float64)
+    normalized = normalization.normalize(target)
+
+    torch.testing.assert_close(normalized, torch.tensor([-2.0, 0.0, 2.0], dtype=torch.float64))
+    torch.testing.assert_close(normalization.denormalize(normalized), target)
+    assert normalization.scale == pytest.approx(63.75)
+    with pytest.raises(ValueError, match="maximum must exceed"):
+        TargetNormalization(minimum=1.0, maximum=1.0)
+    with pytest.raises(ValueError, match="standard deviation"):
+        TargetNormalization(std=0.0)
+
+
+@pytest.mark.parametrize("image_size", [None, 4])
+def test_get_datasets_normalizes_regression_targets(image_size: int | None) -> None:
+    _, train_loader, _ = get_datasets(
+        TOY_REGRESSION, batch_size=8, num_workers=0, image_size=image_size, shuffle_train=False
+    )
+    masks = next(iter(train_loader))["mask"]
+
+    assert masks.dtype == torch.float32
+    assert masks.shape[-1] == (image_size or 8)
+    expected = ToyRegression.target_normalization.normalize(torch.arange(8.0))
+    torch.testing.assert_close(masks.mean(dim=(1, 2)), expected)
 
 
 @pytest.mark.parametrize("mode", ["disk", "host", "gpu"])
@@ -118,7 +147,11 @@ def test_sample_cache_preserves_float_regression_targets(tmp_path: Path, mode: s
 def test_regression_validation_rejects_invalid_channels_shapes_and_sweeps() -> None:
     config = SegmentationConfig(layers=["layer"], head="linear")
     probe, solver = build_seg_probe_and_solver(
-        _SpatialBackbone(), 1, config, torch.device("cpu"), target_scale=1.0
+        _SpatialBackbone(),
+        1,
+        config,
+        torch.device("cpu"),
+        target_normalization=TargetNormalization(),
     )
     with pytest.raises(ValueError, match="one output channel"):
         PixelwiseRegressionSolver(probe, num_classes=2)
@@ -131,7 +164,11 @@ def test_regression_validation_rejects_invalid_channels_shapes_and_sweeps() -> N
     )
     with pytest.raises(ValueError, match="probe sweeps"):
         build_seg_probe_and_solver(
-            _SpatialBackbone(), 1, sweep_cfg, torch.device("cpu"), target_scale=1.0
+            _SpatialBackbone(),
+            1,
+            sweep_cfg,
+            torch.device("cpu"),
+            target_normalization=TargetNormalization(),
         )
 
 
@@ -150,7 +187,11 @@ def test_regression_minimizes_val_rmse_restores_best_epoch_and_skips_singleton_t
         early_stopping_patience=1,
     )
     probe, solver = build_seg_probe_and_solver(
-        _SpatialBackbone(), 1, config, torch.device("cpu"), target_scale=10.0
+        _SpatialBackbone(),
+        1,
+        config,
+        torch.device("cpu"),
+        target_normalization=TargetNormalization(std=10.0),
     )
     for parameter in probe.head.parameters():
         nn.init.zeros_(parameter)
@@ -180,7 +221,8 @@ def test_regression_minimizes_val_rmse_restores_best_epoch_and_skips_singleton_t
     assert solver.best_epoch == 1
     assert len(states) == 2
     assert solver.epoch_history[-1].skipped_batches == 1
-    assert solver.epoch_history[-1].train_rmse is not None
+    last = solver.epoch_history[-1]
+    assert last.train_rmse == pytest.approx(last.train_loss**0.5 * 10.0)
     assert solver.epoch_history[-1].train_miou is None
     assert solver.val_history == [r.val_rmse for r in solver.epoch_history]
     assert selected == pytest.approx(metrics["RMSE"])
@@ -194,7 +236,11 @@ def test_regression_minimizes_val_rmse_restores_best_epoch_and_skips_singleton_t
 def test_regression_amp_off_preserves_cached_float32(monkeypatch: pytest.MonkeyPatch) -> None:
     config = SegmentationConfig(layers=["layer"], head="linear", amp="off", cache_dtype="float32")
     probe, solver = build_seg_probe_and_solver(
-        _SpatialBackbone(), 1, config, torch.device("cpu"), target_scale=1.0
+        _SpatialBackbone(),
+        1,
+        config,
+        torch.device("cpu"),
+        target_normalization=TargetNormalization(),
     )
     cache = probe.extract_segmentation_features(
         DataLoader(TensorDataset(torch.zeros(2, 3, 8, 8), torch.full((2, 8, 8), 0.25))),
