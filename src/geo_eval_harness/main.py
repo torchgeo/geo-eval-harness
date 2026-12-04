@@ -1002,6 +1002,20 @@ def run_few_shot_on_episode_samples(  # noqa: PLR0913 - keep the CLI failure pol
         yield "few_shot", [row]
 
 
+def _save_held_out_embeddings(
+    cfg: RunConfig,
+    common_meta: ResultMetadata,
+    held_out: Mapping[str, tuple[np.ndarray, np.ndarray]],
+) -> None:
+    """Write validation and test embeddings when ``output.embeddings`` is set."""
+    if cfg.output.embeddings is None:
+        return
+    from geo_eval_harness.embeddings import write_embeddings
+
+    path = write_embeddings(Path(cfg.output.embeddings), common_meta, held_out)
+    logger.info("Saved validation and test embeddings to %s", path)
+
+
 def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     cfg: RunConfig,
     plan: DatasetRunPlan,
@@ -1031,6 +1045,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
         "n_val": len(x_val),
         "n_test": len(x_test),
     }
+    _save_held_out_embeddings(cfg, common_meta, {"val": (x_val, y_val), "test": (x_test, y_test)})
 
     if not plan.skip_knn:
         knn_device = cfg.classification.knn_device or cfg.runtime.device
