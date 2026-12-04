@@ -21,6 +21,7 @@ from tqdm.auto import tqdm
 
 from .boundary_iou import MulticlassBoundaryIoU
 from .config.schema import Adaptation, SegmentationConfig
+from .datasets.base import TargetNormalization
 from .results import per_class_iou
 from .segmentation_checkpointing import enable_gradient_checkpointing
 from .segmentation_lora import apply_lora, has_lora_adapters, merged_lora, set_lora_train_mode
@@ -62,7 +63,10 @@ class EpochRecord:
         peak_gpu_mem_mb: Peak allocated CUDA memory in MiB, or ``None`` off CUDA.
         train_miou: Macro mIoU of the training-mode predictions accumulated over the epoch's
             optimizer steps (weights change during the epoch), using the validation definition:
-            ignored labels excluded and classes with an empty union left out.
+            ignored labels excluded and classes with an empty union left out, or ``None`` for
+            regression.
+        val_rmse: Physical-unit validation RMSE for regression, otherwise ``None``.
+        train_rmse: Physical-unit training RMSE for regression, otherwise ``None``.
     """
 
     epoch: int
@@ -76,7 +80,9 @@ class EpochRecord:
     nonfinite_batches: int
     epoch_seconds: float
     peak_gpu_mem_mb: float | None
-    train_miou: float
+    train_miou: float | None
+    val_rmse: float | None = None
+    train_rmse: float | None = None
 
 
 def _macro_miou(confusion: torch.Tensor) -> float:
@@ -84,16 +90,23 @@ def _macro_miou(confusion: torch.Tensor) -> float:
     return float(per_class_iou(confusion).nanmean())
 
 
+def _per_image_mse(predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+    """Return per-image MSE over spatial pixels from ``(B, 1, H, W)`` predictions."""
+    return (predictions.squeeze(1) - targets).square().flatten(1).mean(1)
+
+
 class _EpochTracker:
     """Accumulate one epoch's training statistics without per-step device syncs."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 -- Internal tracker state.
         self,
         epoch: int,
         optimizer: torch.optim.Optimizer,
         device: str,
         num_classes: int,
         ignore_index: int,
+        *,
+        target_scale: float | None = None,
     ) -> None:
         self.epoch = epoch
         self.lrs = [float(group["lr"]) for group in optimizer.param_groups]
@@ -104,7 +117,12 @@ class _EpochTracker:
         self.loss_sum = torch.zeros((), device=device)
         self.num_classes = num_classes
         self.ignore_index = ignore_index
-        self.confusion = torch.zeros(num_classes * num_classes, dtype=torch.long, device=device)
+        self.target_scale = target_scale
+        self.confusion: torch.Tensor | None = (
+            None
+            if target_scale is not None
+            else torch.zeros(num_classes * num_classes, dtype=torch.long, device=device)
+        )
         self.started = time.perf_counter()
 
     def add_step(
@@ -114,14 +132,24 @@ class _EpochTracker:
         self.loss_sum += loss.detach().float() * batch_size
         self.samples += batch_size
         self.steps += 1
+        if self.confusion is None:
+            return
         valid = masks != self.ignore_index
         predictions = logits.detach().argmax(dim=1)
         indices = masks[valid] * self.num_classes + predictions[valid]
         self.confusion += torch.bincount(indices, minlength=self.num_classes**2)
 
-    def train_miou(self) -> float:
-        """Return the epoch's training mIoU."""
+    def train_miou(self) -> float | None:
+        """Return the epoch's training mIoU, or ``None`` for regression."""
+        if self.confusion is None:
+            return None
         return _macro_miou(self.confusion.reshape(self.num_classes, self.num_classes))
+
+    def train_rmse(self) -> float | None:
+        """Return the epoch's physical-unit training RMSE, or ``None`` for segmentation."""
+        if self.target_scale is None:
+            return None
+        return math.sqrt((self.loss_sum / self.samples).item()) * self.target_scale
 
 
 class SegmentationSolver:
@@ -135,6 +163,7 @@ class SegmentationSolver:
     _target_dtype: ClassVar[torch.dtype] = torch.long
     _selection_metric: ClassVar[str] = "mIoU"
     _higher_is_better: ClassVar[bool] = True
+    target_normalization: TargetNormalization | None = None
 
     def __init__(  # noqa: PLR0913 -- Public constructor options.
         self,
@@ -170,7 +199,7 @@ class SegmentationSolver:
             amp: Train and evaluate under CUDA float16 autocast with gradient scaling.
                 ``False`` runs in float32.
         """
-        if 0 <= ignore_index < num_classes:
+        if self.target_normalization is None and 0 <= ignore_index < num_classes:
             raise ValueError(
                 f"ignore_index={ignore_index} is one of the {num_classes} class ids, so metrics "
                 "would disagree on whether that class counts. Remap ignored pixels to a value "
@@ -355,8 +384,10 @@ class SegmentationSolver:
 
     @property
     def val_history(self) -> list[float]:
-        """Return every epoch's validation mIoU in chronological order."""
-        return [r.val_miou for r in self.epoch_history if r.val_miou is not None]
+        """Return every epoch's validation selection score in chronological order."""
+        regression = self.target_normalization is not None
+        scores = (r.val_rmse if regression else r.val_miou for r in self.epoch_history)
+        return [score for score in scores if score is not None]
 
     def _begin_epoch(self, epoch: int) -> _EpochTracker:
         """Enter train mode and start measuring one epoch."""
@@ -364,7 +395,14 @@ class SegmentationSolver:
         if self._tracks_cuda_memory():
             torch.cuda.reset_peak_memory_stats(self.device)
         return _EpochTracker(
-            epoch, self.optimizer, self.device, self.num_classes, self.ignore_index
+            epoch,
+            self.optimizer,
+            self.device,
+            self.num_classes,
+            self.ignore_index,
+            target_scale=None
+            if self.target_normalization is None
+            else self.target_normalization.scale,
         )
 
     def _tracks_cuda_memory(self) -> bool:
@@ -389,7 +427,8 @@ class SegmentationSolver:
             epoch=tracker.epoch,
             train_loss=train_loss,
             val_loss=None if val_metrics is None else val_metrics.get("loss"),
-            val_miou=None if val_metrics is None else val_metrics["mIoU"],
+            val_miou=None if val_metrics is None else val_metrics.get("mIoU"),
+            val_rmse=None if val_metrics is None else val_metrics.get("RMSE"),
             head_lr=head_lr,
             backbone_lr=backbone_lr,
             train_steps=tracker.steps,
@@ -398,6 +437,7 @@ class SegmentationSolver:
             epoch_seconds=time.perf_counter() - tracker.started,
             peak_gpu_mem_mb=peak_mem,
             train_miou=tracker.train_miou(),
+            train_rmse=tracker.train_rmse(),
         )
         self.epoch_history.append(record)
         if on_epoch is not None:
@@ -578,10 +618,14 @@ class SegmentationSolver:
         gpu_train = (
             train_cache
             if isinstance(train_cache, GPUTensorCache)
-            else GPUTensorCache.from_cached(train_cache, self.device, amp=self.amp)
+            else GPUTensorCache.from_cached(
+                train_cache, self.device, amp=self.amp, target_dtype=self._target_dtype
+            )
         )
         gpu_val = (
-            GPUTensorCache.from_cached(val_cache, self.device, amp=self.amp)
+            GPUTensorCache.from_cached(
+                val_cache, self.device, amp=self.amp, target_dtype=self._target_dtype
+            )
             if isinstance(val_cache, CachedFeaturesDataset)
             else val_cache
         )
@@ -657,7 +701,9 @@ class SegmentationSolver:
         Returns:
             Metrics, optionally followed by per-image confusion matrices.
         """
-        gpu_cache = GPUTensorCache.from_cached(cache, self.device, amp=self.amp)
+        gpu_cache = GPUTensorCache.from_cached(
+            cache, self.device, amp=self.amp, target_dtype=self._target_dtype
+        )
         return self._evaluate(
             gpu_cache,
             batch_size,
@@ -806,6 +852,81 @@ class SegmentationSolver:
         if collect_confusions:
             return metrics, torch.cat(confusion_list, dim=0)
         return metrics
+
+
+class PixelwiseMSE(nn.Module):
+    """Mean squared error for a single output channel and float spatial targets."""
+
+    @override
+    def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Validate spatial shapes and compute MSE in float32."""
+        if predictions.ndim != 4 or predictions.shape[1] != 1:
+            raise ValueError("Pixelwise regression expects predictions shaped (B, 1, H, W).")
+        predictions = predictions.squeeze(1).float()
+        if predictions.shape != targets.shape:
+            raise ValueError("Prediction shape does not match target shape.")
+        return nn.functional.mse_loss(predictions, targets.float())
+
+
+class PixelwiseRegressionSolver(SegmentationSolver):
+    """Train a one-channel dense probe with MSE and select by lowest validation RMSE."""
+
+    _target_dtype = torch.float32
+    _selection_metric = "RMSE"
+    _higher_is_better = False
+
+    def __init__(
+        self,
+        model: SegmentationProbe,
+        *,
+        target_normalization: TargetNormalization = TargetNormalization(),
+        num_classes: int = 1,
+        **kwargs: Any,
+    ) -> None:
+        if num_classes != 1:
+            raise ValueError("Pixelwise regression requires one output channel.")
+        self.target_normalization = target_normalization
+        self._normalization = target_normalization
+        super().__init__(model, num_classes=1, criterion=PixelwiseMSE(), **kwargs)
+
+    @override
+    def _init_metrics(self) -> None:
+        self._metrics = {}
+
+    @torch.no_grad()
+    @override
+    def _evaluate(
+        self,
+        data: "BatchLoader | GPUTensorCache",
+        batch_size: int = 64,
+        *,
+        collect_confusions: bool = False,
+    ) -> SegMetrics | tuple[SegMetrics, torch.Tensor]:
+        """Return RMSE in the target's units pooled over all pixels, and optional per-image MSEs.
+
+        Predictions and targets are denormalized before the metrics. Every image of a split has
+        the same size, so the pooled RMSE is the square root of the mean per-image MSE.
+        """
+        self.model.eval()
+        scores: list[torch.Tensor] = []
+        loss_sum = torch.zeros((), device=self.device)
+        pixels = 0
+        with self._eval_context(data):
+            for predictions, targets in self._evaluation_batches(data, batch_size):
+                loss_sum += self.criterion(predictions, targets) * targets.numel()
+                pixels += targets.numel()
+                scores.append(
+                    _per_image_mse(
+                        self._normalization.denormalize(predictions.double()),
+                        self._normalization.denormalize(targets.double()),
+                    ).cpu()
+                )
+        per_image = torch.cat(scores)
+        metrics: SegMetrics = {
+            "RMSE": per_image.mean().sqrt().item(),
+            "loss": (loss_sum / pixels).item(),
+        }
+        return (metrics, per_image) if collect_confusions else metrics
 
 
 class SweepCrossEntropy(nn.Module):
@@ -1024,13 +1145,17 @@ def build_seg_probe_and_solver(
     num_classes: int,
     config: SegmentationConfig,
     device: torch.device,
+    *,
+    target_normalization: TargetNormalization | None = None,
 ) -> tuple[SegmentationProbe, SegmentationSolver]:
     """Build the probe and solver from validated segmentation settings.
 
     The backbone is frozen unless ``config.lora_rank`` adds LoRA adapters or
     ``config.full_finetune`` trains every backbone weight, both at
-    ``config.backbone_learning_rate``.
+    ``config.backbone_learning_rate``. Pass ``target_normalization`` for pixelwise regression.
     """
+    if target_normalization is not None and config.sweep_grid:
+        raise ValueError("Regression does not support segmentation probe sweeps.")
     layer_names = config.layers
     if not layer_names:
         raise ValueError(
@@ -1091,19 +1216,22 @@ def build_seg_probe_and_solver(
             amp=config.amp == "fp16",
         )
         return probe, sweep_solver
-    criterion = nn.CrossEntropyLoss(ignore_index=config.ignore_index)
-    solver = SegmentationSolver(
-        model=probe,
-        num_classes=num_classes,
-        lr=config.learning_rate,
-        device=str(device),
-        criterion=criterion,
-        lr_scheduler=config.scheduler,
-        ignore_index=config.ignore_index,
-        backbone_lr=config.backbone_learning_rate,
-        weight_decay=config.weight_decay,
-        early_stopping_patience=config.early_stopping_patience,
-        amp=config.amp == "fp16",
+    solver_kwargs: dict[str, Any] = {
+        "model": probe,
+        "num_classes": num_classes,
+        "lr": config.learning_rate,
+        "device": str(device),
+        "lr_scheduler": config.scheduler,
+        "ignore_index": config.ignore_index,
+        "backbone_lr": config.backbone_learning_rate,
+        "weight_decay": config.weight_decay,
+        "early_stopping_patience": config.early_stopping_patience,
+        "amp": config.amp == "fp16",
+    }
+    solver: SegmentationSolver = (
+        PixelwiseRegressionSolver(target_normalization=target_normalization, **solver_kwargs)
+        if target_normalization is not None
+        else SegmentationSolver(**solver_kwargs)
     )
     solver.backbone_eval_mode = adaptation is Adaptation.FULL
     return probe, solver
