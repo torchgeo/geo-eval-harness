@@ -224,7 +224,7 @@ All datasets are loaded from `./data/<canonical-subdir>` relative to the current
 `eurosat`, `eurosat-spatial`, `eurosat-sar`, `eurosat-sar-spatial`, `resisc45`, `ucmerced`, `aid`, `infrabench-cls`, `eurosat-l`, `eurosat-l-spatial`, `bigearthnet-l`, `lc100-l`
 
 ### Standalone segmentation (torchgeo / Hugging Face)
-`hotosm_buildings`, `openearthmap-sar`, `open_cities`, `loveda`, `levir-cd-post`, `sen1floods11-s1`, `sen1floods11-s2`, `bright-post-sar`, `bright-post-sar-rgb`, `oscd-post`, `planteur`, `planteur_loio_guadeloupe`, `planteur_loio_martinique`, `planteur_loio_guyane`, `planteur_loio_reunion`, `planteur_loio_mayotte`
+`hotosm_buildings`, `openearthmap-sar`, `open_cities`, `loveda`, `sen1floods11-s1`, `sen1floods11-s2`, `bright-post-sar`, `bright-post-sar-rgb`, `oscd-post`, `planteur`, `planteur_loio_guadeloupe`, `planteur_loio_martinique`, `planteur_loio_guyane`, `planteur_loio_reunion`, `planteur_loio_mayotte`
 
 **Note:** V1 datasets use the `m-` prefix (e.g., `m-eurosat`), V2 datasets use no prefix. `geo-eval-harness datasets` prints the registry, which is the authoritative list.
 

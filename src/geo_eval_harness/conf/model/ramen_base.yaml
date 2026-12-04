@@ -34,4 +34,3 @@ dataset_overrides:
   ucmerced: {kwargs: {input_gsd: 0.3048, target_gsd: 3.0}}
   loveda: {kwargs: {input_gsd: 0.3, target_gsd: 10.0}}
   hotosm_buildings: {kwargs: {input_gsd: 0.3, target_gsd: 3.0}}
-  levir-cd-post: {kwargs: {input_gsd: 0.5, target_gsd: 4.0}}

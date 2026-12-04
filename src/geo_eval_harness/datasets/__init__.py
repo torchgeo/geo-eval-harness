@@ -56,7 +56,6 @@ __all__ = [
     "HOTOSMBuildings",
     "InfraBenchCLS",
     "KuroSiwo",
-    "LEVIRCDPost",
     "LoveDA",
     "MBigEarthNet",
     "MBrickKiln",

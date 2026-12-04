@@ -72,7 +72,6 @@ _REGISTRY_SPEC: dict[str, DatasetEntry] = {
     "resisc45": DatasetEntry("resisc45", "RESISC45", "classification", "resisc45"),
     "ucmerced": DatasetEntry("ucmerced", "UCMerced", "classification", "ucmerced"),
     "loveda": DatasetEntry("loveda", "LoveDA", "segmentation", "loveda"),
-    "levir-cd-post": DatasetEntry("levir_cd_post", "LEVIRCDPost", "segmentation", "levir-cd-post"),
     "oscd-post": DatasetEntry("oscd_post", "OSCDPost", "segmentation", "oscd-post"),
     # other sources
     "aid": DatasetEntry("aid", "AID", "classification", "aid"),
