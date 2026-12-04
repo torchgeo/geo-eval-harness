@@ -27,8 +27,8 @@
     "unsupported_bands": 156,
     "unsupported_modality": 24
   },
-  "combined_data_sha256": "1b87a34cd8e451b052ca36f685fc6826889cb68a4dc924f3ac85a0bacbf2b334",
-  "combined_rows": 3920,
+  "combined_data_sha256": "fb894d6800de9825f4aff78cb317fd0c4e7c4b9682f0c3ce2161baa5e6bc9d6e",
+  "combined_rows": 3942,
   "data_sha256": "da95509a4a277a5a0e11f87c94a8fc79c42aead34331b29bddbfec5f519a1232",
   "flops_convention": "One multiply-add is two operations; registered PyTorch operators only; coverage unverified.",
   "generated_at": "2026-11-12T19:32:02.836292+00:00",
@@ -631,6 +631,107 @@
         "nondecreasing_flops_with_image_size": true,
         "unchanged_decoder_parameters_across_sizes": true,
         "unique_measurement_identities": true
+      }
+    },
+    {
+      "ami": "ami-0ba1ac2e319bff082",
+      "artifacts_s3": "s3://ftw-outlines-676206917878/experiments/geo-eval-harness/universat-croma-fix-20261204/",
+      "availability_zone": "us-east-1c",
+      "environment_manifest_sha256": "5ddd43bb2446ba6786124c0babe405726c9b7b64bd506441ff235294ec197e32",
+      "hardware": {
+        "default_math_policy": {
+          "cuda_matmul_allow_tf32": false,
+          "cudnn_allow_tf32": true,
+          "cudnn_benchmark": false,
+          "torch_float32_matmul_precision": "highest"
+        },
+        "gpu_count": 1,
+        "gpu_names": [
+          "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+        ],
+        "nvidia_smi": "NVIDIA RTX PRO 6000 Blackwell Server Edition, 620.70.06, 97887 MiB\n",
+        "torch_cuda_version": "13.0",
+        "torch_version": "2.14.1+cu130"
+      },
+      "hardware_manifest_sha256": "69bab46db5a4ea6e4457183683c5900a4c69b00ca34cd7d0800b0493f3ced9b3",
+      "instance_type": "g7e.2xlarge",
+      "measurement_window_utc": {
+        "first": "2026-12-04T11:54:47+00:00",
+        "last": "2026-12-04T11:59:44+00:00"
+      },
+      "models": [
+        "torchgeo/croma_base",
+        "torchgeo/croma_base_s1",
+        "torchgeo/croma_large",
+        "torchgeo/croma_large_s1",
+        "universat_base"
+      ],
+      "package_versions": {
+        "olmoearth-pretrain-minimal": null,
+        "terratorch": "1.2.13",
+        "timm": "1.0.27",
+        "torch": "2.14.1",
+        "torchgeo": "0.10.1",
+        "transformers": "5.17.0"
+      },
+      "postprocessing": {
+        "curated_measurement_variant": "catalog",
+        "physical_patch_models_with_n_tokens_omitted": [
+          "universat_base"
+        ],
+        "raw_measurement_variants": [
+          "custom"
+        ],
+        "reason": "Catalog presets with reference image-grid adaptations (universat_base cloudsen12 40 m patch_px=4 override; CROMA native 120 px target_size); no measured values or run identities modified."
+      },
+      "previous_combined_data_sha256": "1b87a34cd8e451b052ca36f685fc6826889cb68a4dc924f3ac85a0bacbf2b334",
+      "previous_rows_preserved": 3920,
+      "protocol": {
+        "band_sources": [
+          "cloudsen12",
+          "kuro_siwo"
+        ],
+        "batch_size": 1,
+        "classes_classification": 10,
+        "classes_segmentation": 4,
+        "croma_native_image_size": 120,
+        "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+        "heads": [
+          "linear",
+          "upernet",
+          "unet"
+        ],
+        "measurements": 20,
+        "precision": "float32",
+        "universat_image_sizes": [
+          224,
+          256,
+          512
+        ],
+        "universat_patch_px": 4,
+        "warmup": 5
+      },
+      "raw_data_sha256": {
+        "croma": "28ab37c89e3080f7cf597ad225f54968833b39fbd907beefbd1db8db8a96d221",
+        "universat": "428c54bd012a70451066b08c975ce0de6cea4a5d4ad306e7ecd30eaf3246259e"
+      },
+      "region": "us-east-1",
+      "rows": 22,
+      "run_id": "universat-croma-fix-20261204",
+      "source_archive_sha256": "544e0b127c62acc031e4f8ba6e8173a91a05bb5397e7e150720880727bad8d86",
+      "source_commit": "b533dd38b15081e24818a1b3f0df30cc3d737bcc",
+      "source_hashes": [
+        "cb3ed32524cdfe131f8c6109437824018d01c75f4fd51e504627c3f09c5bff2f"
+      ],
+      "validation": {
+        "all_previous_rows_preserved": true,
+        "croma_120_below_224_flops": true,
+        "croma_decoder_parameters_match_224": true,
+        "finite_metrics": true,
+        "matching_backbone_flops_across_heads": true,
+        "nondecreasing_flops_with_image_size": true,
+        "unique_measurement_identities": true,
+        "universat_40m_matches_seg_backbone_flops": true
       }
     }
   ],
