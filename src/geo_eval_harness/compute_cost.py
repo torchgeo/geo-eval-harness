@@ -59,3 +59,31 @@ def classification_compute_reference(raw: pd.DataFrame) -> pd.DataFrame:
     bands = frame.band_config.replace({"s2": "all"})
     latest = times.groupby([frame["name"], bands]).transform("max")
     return frame[times.eq(latest)]
+
+
+def eval_compute_reference(raw: pd.DataFrame) -> pd.DataFrame:
+    """Select latest eval-matched per-dataset measurements from one hardware cohort.
+
+    Rows without a ``config_hash`` are excluded when identified measurements are present.
+    Among identified rows, selects the largest ``(gpu_name, precision, timing_batch_size)``
+    cohort (newest on ties), then keeps the latest measurement per
+    ``(name, dataset, eval_bands, effective_image_size, task, head_type)``.
+    """
+    required = {"name", "dataset", "eval_bands", "effective_image_size", "task", "head_type"}
+    missing = required - set(raw.columns)
+    if missing:
+        raise ValueError(f"Eval compute measurements lack required columns: {sorted(missing)}")
+    frame = raw.copy()
+    frame["head_type"] = frame["head_type"].fillna("")
+    if "config_hash" in frame:
+        identified = frame.config_hash.fillna("").ne("")
+        if identified.any():
+            frame = _largest_hardware_cohort(frame[identified])
+    if frame.empty:
+        return frame
+    times = _measurement_times(frame)
+    if not times.notna().any():
+        return frame
+    key_cols = ["name", "dataset", "eval_bands", "effective_image_size", "task", "head_type"]
+    latest = times.groupby([frame[col] for col in key_cols], dropna=False).transform("max")
+    return frame[times.eq(latest)]
