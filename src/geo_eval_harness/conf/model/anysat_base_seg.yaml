@@ -59,8 +59,6 @@ dataset_overrides:
   # Very-high-resolution RGB through the 1 m SPOT projector (10 m patches, AnySat's finest).
   loveda:  # 0.3 m, 1024 px
     kwargs: {input_gsd: 1.3714}
-  levir-cd-post:  # 0.5 m, 256 px
-    kwargs: {input_gsd: 0.5714}
   spacenet2:  # WorldView pan-sharpened ~0.3 m, 650 px; RGB of the eight bands
     kwargs: {modality: spot, input_gsd: 0.8705}
     input: {bands: [red, green, blue]}

@@ -13,7 +13,6 @@ Targets:
 - ``lc100-l`` — pinned ``isaaccorley/lc100-l``, into ``<output>/lc100-l``.
 - ``infrabench-cls``: pinned, verified Sentinel-1/2 tiles and spatial splits.
 - ``ucmerced`` — torchgeo's UC Merced downloader, into ``<output>/ucmerced``.
-- ``levir-cd-post`` — torchgeo's LEVIR-CD downloader, into ``<output>/levir-cd-post``.
 - ``hotosm_buildings`` — pinned ``hotosm/vhr-building-segmentation`` parquet, converted
   into compact per-split files under ``<output>/hotosm_buildings``.
 - ``openearthmap-sar``: verified DFC2025 SAR images and labels.
@@ -50,7 +49,7 @@ import numpy as np
 import pandas as pd
 import rasterio
 from rasterio.windows import Window
-from torchgeo.datasets import LEVIRCD, OSCD, RESISC45, EuroSAT, EuroSATSpatial, LoveDA, UCMerced
+from torchgeo.datasets import OSCD, RESISC45, EuroSAT, EuroSATSpatial, LoveDA, UCMerced
 from torchgeo.datasets.utils import download_url
 
 from geo_eval_harness.datasets import loading, open_cities
@@ -60,7 +59,6 @@ from geo_eval_harness.datasets.geobench_v2 import V2_REVISIONS, list_v2_datasets
 from geo_eval_harness.datasets.hotosm_buildings import FILE_ROWS as HOTOSM_FILE_ROWS
 from geo_eval_harness.datasets.hotosm_buildings import UPSTREAM_SPLITS, convert_hotosm_split
 from geo_eval_harness.datasets.infrabench_cls import SPLIT_FILE
-from geo_eval_harness.datasets.levir_cd_post import LEVIRCDPost
 from geo_eval_harness.datasets.loading import download_name
 from geo_eval_harness.datasets.loveda import LoveDA as BenchLoveDA
 from geo_eval_harness.datasets.openearthmap_sar import OpenEarthMapSAR
@@ -464,17 +462,6 @@ def download_loveda(output_dir: Path) -> None:
     for split in BenchLoveDA.split_sizes:
         BenchLoveDA.load_split(target, split)
     logger.info("LoveDA download complete.")
-
-
-def download_levir_cd_post(output_dir: Path) -> None:
-    """Download torchgeo's MD5-verified LEVIR-CD archives into ``output_dir/levir-cd-post``."""
-    target = Path(output_dir) / LEVIRCDPost.data_dir
-    target.mkdir(parents=True, exist_ok=True)
-    logger.info("Downloading torchgeo LEVIR-CD -> %s", target)
-    LEVIRCD(root=str(target), download=True, checksum=True)
-    for split in LEVIRCDPost.image_counts:
-        LEVIRCDPost.split_paths(target, split)
-    logger.info("LEVIR-CD download complete.")
 
 
 def download_oscd_post(output_dir: Path) -> None:

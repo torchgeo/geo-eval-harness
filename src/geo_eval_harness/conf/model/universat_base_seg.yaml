@@ -41,8 +41,6 @@ dataset_overrides:
     kwargs: {modality: aerialflair, input_res: 0.4571, patch_px: 16}
   loveda:  # 0.3 m, 1024 px
     kwargs: {input_res: 1.3714, patch_px: 4}
-  levir-cd-post:  # 0.5 m, 256 px
-    kwargs: {input_res: 0.5714, patch_px: 8}
   sen1floods11-s1:  # 10 m, 512 px
     kwargs: {input_res: 22.8571, patch_px: 4}
   sen1floods11-s2:  # 10 m, 512 px

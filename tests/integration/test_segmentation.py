@@ -18,7 +18,6 @@ from geo_eval_harness.segmentation_task import build_seg_probe_and_solver
 from tests.support.data import (
     write_bright_post_sar_files,
     write_caffe_files,
-    write_levir_cd_post_files,
     write_loveda_files,
     write_openearthmap_sar_files,
     write_oscd_post_files,
@@ -34,7 +33,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("isolated_torch_r
 TOY_DATASETS = {
     "openearthmap-sar": ("small_openearthmap_sar", write_openearthmap_sar_files, {"bands": ["sar"]}, True, (8, 3, 2, 2)),
     "loveda": ("small_loveda", write_loveda_files, {"bands": ["red", "green", "blue"]}, True, (7, 2, 1, 2)),
-    "levir-cd-post": ("small_levir_cd_post", write_levir_cd_post_files, {"image_size": 8}, False, (2, 12, 8, 8)),
     "bright-post-sar": ("small_bright_post_sar", write_bright_post_sar_files, {"bands": "rgb"}, True, (4, 3, 2, 2)),
     "bright-post-sar-rgb": ("small_bright_post_sar", write_bright_post_sar_files, {"bands": "rgb"}, True, (4, 3, 2, 2)),
     "oscd-post": ("small_oscd_post", write_oscd_post_files, {"bands": "all", "image_size": 8}, True, (2, 7, 4, 4)),

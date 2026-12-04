@@ -82,8 +82,6 @@ torchgeo wrappers
 
 .. autoclass:: LoveDA
 
-.. autoclass:: LEVIRCDPost
-
 .. autoclass:: Sen1Floods11Base
 
 .. autoclass:: Sen1Floods11S1

@@ -55,7 +55,7 @@ LANDSAT_SUB_SUFFIX = "_landsat_as_s2"
 LANDSAT_DATASETS = frozenset({"m-forestnet", "forestnet"})
 
 # Datasets excluded from the leaderboard only (all_results.csv is untouched).
-DROPPED_DATASETS = frozenset({"m-pv4ger", "m-brick-kiln", "oscd-post"})
+DROPPED_DATASETS = frozenset({"levir-cd-post", "m-pv4ger", "m-brick-kiln", "oscd-post"})
 
 # Datasets that only ship RGB bands.  A ``bands=all`` run on these is still an
 # RGB measurement and must never enter the Multispectral views.
@@ -65,7 +65,6 @@ RGB_ONLY_DATASETS = frozenset(
         "bright-post-sar-rgb",
         "caffe",
         "hotosm_buildings",
-        "levir-cd-post",
         "loveda",
         "m-pv4ger",
         "open_cities",
@@ -259,7 +258,6 @@ DATASET_DISPLAY = {
     "spacenet2": "SpaceNet 2",
     "spacenet7": "SpaceNet 7",
     "loveda": "LoveDA",
-    "levir-cd-post": "LEVIR-CD (post)",
     "sen1floods11-s1": "Sen1Floods11 · S1",
     "sen1floods11-s2": "Sen1Floods11 · S2",
     "bright-post-sar": "BRIGHT (post, SAR)",

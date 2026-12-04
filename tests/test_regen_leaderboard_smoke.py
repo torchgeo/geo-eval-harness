@@ -603,15 +603,16 @@ def test_segmentation_s1_s2_protocol(dataset: str) -> None:
     assert rl.segmentation_variant(setup, dataset) == "canonical"
 
 
-def test_oscd_is_excluded_from_all_segmentation_protocols() -> None:
+@pytest.mark.parametrize("dataset", ["oscd-post", "levir-cd-post"])
+def test_post_image_change_masks_are_excluded_from_segmentation_rankings(dataset: str) -> None:
     raw = pd.DataFrame(
         [
             _seg_row("seg_a", "burn_scars", 0.5),
-            _seg_row("seg_a", "oscd-post", 0.99, epochs="30"),
-            _seg_row("seg_a", "oscd-post", 0.99, epochs="50"),
+            _seg_row("seg_a", dataset, 0.99, epochs="30"),
+            _seg_row("seg_a", dataset, 0.99, epochs="50"),
         ]
     )
-    assert "oscd-post" not in rl.SEG_PROTOCOL
+    assert dataset not in rl.SEG_PROTOCOL
     out = rl.harmonize(raw)
     assert set(out["dataset"]) == {"burn_scars"}
     assert set(out["probe"]) == {FROZEN}
