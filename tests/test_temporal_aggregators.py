@@ -8,9 +8,11 @@ from geo_eval_harness.temporal.positional import POSITIONAL_ENCODINGS, TemporalP
 CHANNELS = 8
 STEPS = 5
 NAMES = AGGREGATORS.names()
-NON_PARAMETRIC = {"mean", "max", "mean_max", "mean_std"}
-ORDER_AGNOSTIC = NON_PARAMETRIC | {"mean_mlp"}
-ORDER_AWARE = tuple(name for name in NAMES if name not in ORDER_AGNOSTIC)
+NON_PARAMETRIC = {"mean", "max", "mean_max", "mean_std", "stack"}
+ORDER_AGNOSTIC = {"mean", "max", "mean_max", "mean_std", "mean_mlp"}
+WITHOUT_POSITIONAL = ORDER_AGNOSTIC | {"stack"}
+ORDER_AWARE = tuple(name for name in NAMES if name not in WITHOUT_POSITIONAL)
+OUT_CHANNELS = {"mean_max": 2 * CHANNELS, "mean_std": 2 * CHANNELS, "stack": STEPS * CHANNELS}
 
 
 def _build(name, positional_encoding="none", steps=STEPS):
@@ -46,6 +48,7 @@ def test_registry_covers_every_family():
         "ltae",
         "temporal_transformer",
         "temporal_conv1d",
+        "stack",
     }
 
 
@@ -54,7 +57,7 @@ def test_output_shape_and_invalid_frames_are_ignored(name):
     aggregator = _perturb(_build(name))
     features, doy, frame_valid = _inputs()
     output = aggregator(features, doy=doy, frame_valid=frame_valid)
-    assert aggregator.out_channels == (2 if name in {"mean_max", "mean_std"} else 1) * CHANNELS
+    assert aggregator.out_channels == OUT_CHANNELS.get(name, CHANNELS)
     assert output.shape == (3, aggregator.out_channels, 3, 2)
     assert output.isfinite().all()
     assert not output[2].any()
@@ -94,7 +97,7 @@ def test_mean_and_max_match_legacy_pooling_when_all_frames_are_valid(name, legac
 def test_positional_encodings_are_accepted_only_by_order_aware_aggregators(
     name, positional_encoding
 ):
-    if name in ORDER_AGNOSTIC and positional_encoding != "none":
+    if name in WITHOUT_POSITIONAL and positional_encoding != "none":
         with pytest.raises(ValueError, match="positional_encoding must be 'none'"):
             _build(name, positional_encoding)
     else:
@@ -124,7 +127,7 @@ def test_permuting_valid_frames_changes_output_only_with_sequence_index(name, po
         assert not torch.allclose(permuted, output)
 
 
-@pytest.mark.parametrize("name", ["concat_linear", "concat_mlp"])
+@pytest.mark.parametrize("name", ["concat_linear", "concat_mlp", "stack"])
 def test_slot_concatenation_pads_short_series_and_rejects_long_ones(name):
     aggregator = _perturb(_build(name, steps=STEPS + 1))
     features, doy, frame_valid = _inputs()
@@ -137,6 +140,17 @@ def test_slot_concatenation_pads_short_series_and_rejects_long_ones(name):
     torch.testing.assert_close(output, padded, rtol=0, atol=0)
     with pytest.raises(ValueError, match="slots"):
         _build(name, steps=STEPS - 1)(features, doy=doy, frame_valid=frame_valid)
+
+
+def test_stack_lays_frames_out_along_channels_with_invalid_frames_zeroed():
+    features, doy, frame_valid = _inputs()
+    output = _build("stack")(features, doy=doy, frame_valid=frame_valid)
+    expected = (features * frame_valid[:, :, None, None, None]).flatten(1, 2)
+    torch.testing.assert_close(output, expected, rtol=0, atol=0)
+    single = _build("stack", steps=1)(
+        features[:, :1], doy=doy[:, :1], frame_valid=frame_valid[:, :1]
+    )
+    torch.testing.assert_close(single, features[:, 0] * frame_valid[:, :1, None, None])
 
 
 @pytest.mark.parametrize("name", ["attn_pool", "temporal_transformer"])

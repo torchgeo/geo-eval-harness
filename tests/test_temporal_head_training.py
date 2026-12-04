@@ -1,3 +1,5 @@
+import math
+
 import pytest
 import torch
 
@@ -207,3 +209,92 @@ def test_validation_miou_leaves_out_excluded_labels(monkeypatch: pytest.MonkeyPa
         device=CPU,
     )
     assert seen == [(1,), (1,)]
+
+
+def _pattern_batch(height: int = 2, width: int = 3) -> head_training._Batch:
+    mask = torch.arange(height * width).view(1, height, width)
+    features = mask[:, None, None].float().expand(1, 2, CHANNELS, height, width)
+    return head_training._Batch(
+        features, torch.ones(1, 2, dtype=torch.long), torch.ones(1, 2, dtype=torch.bool), mask
+    )
+
+
+def test_dihedral_augmentation_keeps_features_on_the_labels_and_is_seeded() -> None:
+    def draw(seed: int) -> list[head_training._Batch]:
+        batches = iter([_pattern_batch() for _ in range(40)])
+        return list(head_training._dihedral(batches, torch.Generator().manual_seed(seed)))
+
+    first, again, other = draw(0), draw(0), draw(1)
+
+    for batch in first:
+        assert torch.equal(batch.features[0, 1, 2].long(), batch.mask[0])
+    distinct = {tuple(batch.mask.flatten().tolist()) for batch in first}
+    assert len(distinct) == 8
+    assert {batch.mask.shape for batch in first} == {(1, 2, 3), (1, 3, 2)}
+    assert [b.mask.tolist() for b in first] == [b.mask.tolist() for b in again]
+    assert [b.mask.tolist() for b in first] != [b.mask.tolist() for b in other]
+
+
+def test_dihedral_augmentation_trains_deterministically_and_needs_the_label_grid() -> None:
+    train = [
+        EmbeddingSample(s.features, s.doy, s.frame_valid, s.mask[::2, ::2].contiguous())
+        for s in _samples(4, 0)
+    ]
+    recipe = _recipe(augment_dihedral=True)
+
+    first = train_head(_builder, train, train, recipe=recipe, seed=0, device=CPU)
+    again = train_head(_builder, train, train, recipe=recipe, seed=0, device=CPU)
+    plain = train_head(_builder, train, train, recipe=_recipe(), seed=0, device=CPU)
+
+    assert first.train_loss == again.train_loss
+    assert first.train_loss != plain.train_loss
+    with pytest.raises(ValueError, match="label grid"):
+        train_head(_builder, _samples(2, 0), train, recipe=recipe, seed=0, device=CPU)
+
+
+@pytest.mark.parametrize("scheduler", ["cosine", "none"])
+def test_warmup_ramps_linearly_before_the_schedule(scheduler: str) -> None:
+    recipe = _recipe(learning_rate=1.0, epochs=5, warmup_epochs=2, scheduler=scheduler)
+    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=recipe.learning_rate)
+    schedule = head_training._scheduler(optimizer, recipe)
+    assert schedule is not None
+    rates = []
+    for _ in range(recipe.epochs):
+        rates.append(optimizer.param_groups[0]["lr"])
+        optimizer.step()
+        schedule.step()
+
+    floor = head_training._MIN_LR
+    cosine = [floor + (1 - floor) * (1 + math.cos(k * math.pi / 3)) / 2 for k in range(3)]
+    decay = cosine if scheduler == "cosine" else [1.0, 1.0, 1.0]
+    assert rates == pytest.approx([1 / 3, 2 / 3, *decay])
+
+
+def test_recipe_rejects_a_warmup_without_training_epochs() -> None:
+    with pytest.raises(ValueError, match="warmup_epochs"):
+        _recipe(epochs=3, warmup_epochs=3)
+
+
+def test_gradients_are_clipped_to_the_recipe_norm(monkeypatch: pytest.MonkeyPatch) -> None:
+    clipped_norms: list[float] = []
+    real_clip = torch.nn.utils.clip_grad_norm_
+
+    def recording_clip(parameters: object, max_norm: float) -> torch.Tensor:
+        parameters = list(parameters)  # type: ignore[call-overload]
+        total = real_clip(parameters, max_norm)
+        clipped_norms.append(float(torch.stack([p.grad.norm() for p in parameters]).norm()))
+        assert float(total) > max_norm
+        return total
+
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", recording_clip)
+    train_head(
+        _builder,
+        _samples(4, 0),
+        _samples(2, 1),
+        recipe=_recipe(epochs=2, grad_clip_norm=1e-3),
+        seed=0,
+        device=CPU,
+    )
+
+    assert len(clipped_norms) == 4
+    assert clipped_norms == pytest.approx([1e-3] * 4, rel=1e-3)
