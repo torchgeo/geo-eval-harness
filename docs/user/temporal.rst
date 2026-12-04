@@ -1,7 +1,7 @@
 Time-series segmentation
 ========================
 
-A run with a ``temporal`` section evaluates a frozen encoder on time-series segmentation datasets, currently PASTIS. Each acquisition series is reduced to an input configuration, encoded once, and stored on disk. A temporal aggregator and an embedding decoder are then trained on the stored embeddings, so runs that differ only in the head reuse the same embeddings without loading the model.
+A run with a ``temporal`` section evaluates a frozen encoder on time-series segmentation datasets and on dense regression datasets such as BioMassters (see :ref:`temporal-regression`). Each acquisition series is reduced to an input configuration, encoded once, and stored on disk. A temporal aggregator and an embedding decoder are then trained on the stored embeddings, so runs that differ only in the head reuse the same embeddings without loading the model.
 
 .. code-block:: console
 
@@ -9,6 +9,18 @@ A run with a ``temporal`` section evaluates a frozen encoder on time-series segm
    $ geo-eval-harness run --config docs/examples/temporal-run.yaml --resume
 
 Download the :download:`example configuration </examples/temporal-run.yaml>`.
+
+Datasets
+--------
+
+``pastis``
+   Every Sentinel-2 acquisition of each patch (September 2018 to November 2019) with its date. Sentinel-1 bands are aligned to the Sentinel-2 dates by nearest acquisition, or set the schedule when no Sentinel-2 band is selected. Class 19 (unannotated parcels) is void. The only dataset with cloud masks.
+``planteur`` and the ``planteur_loio_*`` folds
+   The twelve 2019 monthly mosaics, all valid. The mosaics carry no acquisition dates, so each frame is dated to the middle of its month. Void label 255 is outside the class range and is dropped by ``segmentation.ignore_index``.
+``kuro_siwo``
+   The two pre-event and the post-event SAR acquisitions, with the DEM repeated on every frame when selected. The release dates only the flood event, so the frames carry day of year 1, 2, and 3 and the event's year; calendar input configurations fold all three into January. Class 0 (no data) is void.
+
+``even`` with ``steps`` equal to ``input.time_steps`` selects the frames of image runs with ``time_steps`` on PASTIS (Sentinel-2 channels) and PLANTEUR. On Kuro Siwo the last frame equals the image runs' post-event sample.
 
 Axes
 ----
@@ -44,9 +56,18 @@ The headline is the pooled test mIoU: per-sample confusion matrices are summed b
 Results and resume
 ------------------
 
-Rows go to ``<output root>/temporal/<model name>.csv`` with method ``seg-temporal``. Besides the segmentation setup columns, each row records ``input_config``, ``temporal_steps``, ``cloud_mask``, ``encoder_mode``, ``aggregator``, ``positional_encoding``, ``decoder_widths``, and ``label_ratio``; ``decoder`` holds the temporal decoder. Each row has an ``.npz`` sidecar in ``<output root>/temporal/<model name>/`` with the pooled test confusion matrix and every test sample's mIoU, whose mean is the per-sample mIoU. With ``output.epoch_metrics`` set, the training loss and validation mIoU of every epoch are appended there.
+Rows go to ``<output root>/temporal/<model name>.csv`` with method ``seg-temporal`` (``reg-temporal`` for regression, see :ref:`temporal-regression`). Besides the segmentation setup columns, each row records ``input_config``, ``temporal_steps``, ``cloud_mask``, ``encoder_mode``, ``aggregator``, ``positional_encoding``, ``decoder_widths``, and ``label_ratio``; ``decoder`` holds the temporal decoder. Each row has an ``.npz`` sidecar in ``<output root>/temporal/<model name>/`` with the pooled test confusion matrix and every test sample's mIoU, whose mean is the per-sample mIoU. With ``output.epoch_metrics`` set, the training loss and validation mIoU of every epoch are appended there.
 
-The row's ``config_hash`` covers the segmentation hash and every ``temporal`` setting except ``embedding_dir``. ``--resume`` skips a dataset whose row with the same hash is stored, and recomputes it when any axis or the seed changes.
+The row's ``config_hash`` covers the segmentation hash and every ``temporal`` setting except ``embedding_dir``. ``--resume`` skips a dataset whose row (``mIoU``, or ``RMSE`` for regression) with the same hash is stored, and recomputes it when any axis or the seed changes.
+
+.. _temporal-regression:
+
+Dense regression
+----------------
+
+Regression datasets predict one value per pixel. The ``biomassters`` wrapper (``geo_eval_harness.datasets.biomassters``) reads above-ground biomass (Mg/ha) of the official BioMassters release from ``data/biomassters``: per chip, twelve monthly Sentinel-2 and Sentinel-1 rasters from September to August and a 256 x 256 biomass target. A month is a valid frame only if every selected satellite has data for it, so with Sentinel-1 and Sentinel-2 bands selected, a month without Sentinel-2 data also drops its Sentinel-1 acquisition; frames carry the middle day of their month and no year. The Sentinel-2 cloud probability band is never an input channel; with ``cloud_mask``, pixels whose cloud probability exceeds 40 % or that have no data are masked. Validation is a fixed 10 % of the official training chips, drawn with a seed-0 permutation and recorded in ``data/biomassters/val_indices_seed0.txt`` on first use; the official test chips are the test split. The wrapper is outside the dataset registry, so runs cannot select it by name and ``geo-eval-harness download`` cannot fetch the release; its band statistics are placeholders until they are computed on the training split.
+
+The head uses a one-channel decoder whose output is standardized with the mean and standard deviation of the training targets. It trains with the mean squared error over valid target pixels (no-data pixels are NaN and excluded) and is restored to the epoch with the lowest validation RMSE. The test split yields two rows with method ``reg-temporal``: ``RMSE``, the RMSE of each chip over its valid pixels averaged over chips (the headline, every chip weighing the same), and ``RMSE_pooled`` over all valid test pixels. Their ``selection_metric`` is ``val_rmse`` and ``best_val_miou`` is empty. Both rows have the same sidecar with every test chip's RMSE and its valid pixel count. With ``output.epoch_metrics`` set, every epoch's ``val_rmse`` and the selected ``best_val_rmse`` are appended there. Embedding stores keep the targets as float32 with NaN for no data.
 
 From-scratch baseline
 ---------------------

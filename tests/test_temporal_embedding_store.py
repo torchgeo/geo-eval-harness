@@ -226,6 +226,7 @@ def test_stored_splits_are_reused_and_missing_ones_encoded(tmp_path) -> None:
     assert sorted(manifest["splits"]) == ["train", "val"]
     assert manifest["key"]["input_config"] == "every_acquisition"
     assert manifest["splits"]["val"]["shapes"]["features"] == [3, 3, 2, 4, 4]
+    assert manifest["splits"]["val"]["mask_dtype"] == "int64"
 
 
 def test_interrupted_encoding_is_discarded_and_redone(tmp_path) -> None:

@@ -27,6 +27,7 @@ from tests.support.temporal import (
     TOY_VOID,
     ToyConvModel,
     ToyFusedModel,
+    ToySeriesDataset,
     reset_counters,
 )
 from tests.support.temporal import toy_series_dataset as toy_series_dataset
@@ -133,10 +134,21 @@ def test_per_frame_mean_unet_writes_row_and_sidecar_without_void(
 
 def test_void_class_replaces_the_ignore_index_of_the_loss(tmp_path: Path) -> None:
     cfg = validate_run_config(_config(tmp_path, _CONV))
-    recipe = head_recipe(cfg, TOY_VOID)
+    recipe = head_recipe(cfg, ToySeriesDataset)
     assert (recipe.ignore_index, recipe.exclude_labels) == (TOY_VOID, (TOY_VOID,))
-    plain = head_recipe(cfg, None)
-    assert (plain.ignore_index, plain.exclude_labels) == (255, ())
+
+    class NoVoid(ToySeriesDataset):
+        void_class = None
+
+    class OutOfRangeVoid(ToySeriesDataset):
+        void_class = 255
+
+    assert (head_recipe(cfg, NoVoid).ignore_index, head_recipe(cfg, NoVoid).exclude_labels) == (
+        255,
+        (),
+    )
+    out_of_range = head_recipe(cfg, OutOfRangeVoid)
+    assert (out_of_range.ignore_index, out_of_range.exclude_labels) == (255, ())
 
 
 def test_resume_skips_stored_row_and_reuses_store_across_aggregators(

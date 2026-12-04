@@ -1,4 +1,4 @@
-"""Append per-epoch segmentation training records to a JSON Lines file.
+"""Append per-epoch training records of segmentation and regression heads to a JSON Lines file.
 
 Each line carries the run identity (``run_id`` plus result-row fields such as ``config_hash``)
 so curves join to their result row. Epoch lines stream during training, so a failed run keeps
@@ -39,33 +39,42 @@ class EpochMetricsWriter:
         """Append one completed epoch."""
         self._write("epoch", asdict(record))
 
-    def head_epoch(self, epoch: int, *, train_loss: float, val_miou: float, lr: float) -> None:
+    def head_epoch(
+        self, epoch: int, *, train_loss: float, val_metric: str, val_value: float, lr: float
+    ) -> None:
         """Append one completed epoch of a head trained on stored embeddings.
 
         Args:
             epoch: Epoch number, starting from one.
             train_loss: Sample-weighted mean training loss of the epoch.
-            val_miou: Pooled validation mIoU after the epoch.
+            val_metric: Record key of the validation score, such as ``val_miou`` or
+                ``val_rmse``.
+            val_value: The validation score after the epoch.
             lr: Learning rate used during the epoch.
         """
         self._write(
-            "epoch", {"epoch": epoch, "train_loss": train_loss, "val_miou": val_miou, "lr": lr}
+            "epoch", {"epoch": epoch, "train_loss": train_loss, val_metric: val_value, "lr": lr}
         )
 
     def selected(
         self,
         best_epoch: int | None,
-        best_val_miou: float | None,
+        best_value: float | None,
         *,
+        val_metric: str = "val_miou",
         lr: float | None = None,
         weight_decay: float | None = None,
     ) -> None:
-        """Append the epoch restored for test evaluation and the probe's lr and weight decay."""
+        """Append the epoch restored for test evaluation and the probe's lr and weight decay.
+
+        ``best_value`` is the validation score ``val_metric`` of that epoch, recorded as
+        ``best_<val_metric>``.
+        """
         self._write(
             "selected",
             {
                 "best_epoch": best_epoch,
-                "best_val_miou": best_val_miou,
+                f"best_{val_metric}": best_value,
                 "lr": lr,
                 "weight_decay": weight_decay,
             },

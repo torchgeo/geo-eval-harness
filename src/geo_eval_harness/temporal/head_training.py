@@ -1,21 +1,28 @@
 """Train a temporal aggregator and an embedding decoder on stored embeddings.
 
-The head is trained with AdamW and cross-entropy, validated every epoch with the pooled mIoU of
-the whole validation split, and restored to its best validation epoch. One seed drives the head
-initialization, dropout, batch order, and augmentation without changing the caller's global RNG
-state.
+A segmentation head is trained with AdamW and cross-entropy, validated every epoch with the pooled
+mIoU of the whole validation split, and restored to its best validation epoch. A dense-regression
+head (``HeadRecipe.task == "regression"``) predicts one channel in standardized target units,
+is trained with the mean squared error over valid (finite) target pixels, and is restored to the
+epoch with the lowest per-sample validation RMSE. One seed drives the head initialization,
+dropout, batch order, and augmentation without changing the caller's global RNG state.
 """
 
 import math
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, cast, override
 
 import torch
 from torch import nn
 
 from geo_eval_harness.config.schema import SegmentationConfig
-from geo_eval_harness.temporal.metrics import confusion_matrix, pooled_miou
+from geo_eval_harness.temporal.metrics import (
+    confusion_matrix,
+    per_sample_rmse,
+    pooled_miou,
+    squared_errors,
+)
 from geo_eval_harness.temporal.registry import EmbeddingDecoder, TemporalAggregator
 
 #: Learning rate the cosine schedule anneals to.
@@ -24,14 +31,14 @@ _MIN_LR = 1e-6
 
 @dataclass(frozen=True)
 class EmbeddingSample:
-    """One sample's stored embeddings and label map.
+    """One sample's stored embeddings and label map or regression target.
 
     Attributes:
         features: ``(T, C, h, w)`` per-frame embeddings, or ``(C, h, w)`` for an embedding that is
             already aggregated (a backbone that reads the series natively).
         doy: ``(T,)`` long day of year per frame, or ``None`` for aggregated features.
         frame_valid: ``(T,)`` bool frame validity, or ``None`` for aggregated features.
-        mask: ``(H, W)`` long label map.
+        mask: ``(H, W)`` long label map, or float regression target with NaN for nodata.
     """
 
     features: torch.Tensor
@@ -41,8 +48,13 @@ class EmbeddingSample:
 
     def __post_init__(self) -> None:
         """Reject tensors whose shapes or dtypes disagree with the contract."""
-        if self.mask.ndim != 2 or self.mask.dtype != torch.long:
-            raise ValueError(f"mask must be a long (H, W) tensor, got {tuple(self.mask.shape)}")
+        if self.mask.ndim != 2 or not (
+            self.mask.dtype == torch.long or self.mask.is_floating_point()
+        ):
+            raise ValueError(
+                f"mask must be a long or float (H, W) tensor, got {self.mask.dtype} "
+                f"{tuple(self.mask.shape)}"
+            )
         if self.features.ndim == 3:
             if self.doy is not None or self.frame_valid is not None:
                 raise ValueError("aggregated (C, h, w) features take no doy or frame_valid")
@@ -77,7 +89,7 @@ class HeadRecipe:
         epochs: Training epochs; validation runs after each one.
         batch_size: Samples per optimizer step and per validation batch.
         scheduler: ``"cosine"`` anneals the learning rate per epoch to 1e-6; ``"none"`` keeps it.
-        ignore_index: Label excluded from the loss and the confusion.
+        ignore_index: Label excluded from the loss and the confusion; unused by regression.
         exclude_labels: Classes left out of the validation mIoU average (e.g. a void class).
         amp: Train and validate under float16 autocast on CUDA; ignored on other devices.
         augment_dihedral: Apply one random flip and quarter rotation per training batch to the
@@ -87,6 +99,8 @@ class HeadRecipe:
             of the rate up to the full rate, before ``scheduler`` takes over the remaining epochs.
         grad_clip_norm: Clip the global gradient norm to this value before each step; ``None``
             disables clipping.
+        task: ``"segmentation"`` trains class logits on long label maps; ``"regression"`` trains
+            one output channel on float targets.
     """
 
     learning_rate: float
@@ -100,6 +114,7 @@ class HeadRecipe:
     augment_dihedral: bool = False
     warmup_epochs: int = 0
     grad_clip_norm: float | None = None
+    task: Literal["segmentation", "regression"] = "segmentation"
 
     def __post_init__(self) -> None:
         """Reject a warm-up that leaves no epochs or a non-positive clipping norm."""
@@ -156,6 +171,66 @@ class TemporalHead(nn.Module):
                 raise ValueError("an aggregator needs doy and frame_valid")
             features = self.aggregator(features, doy=doy, frame_valid=frame_valid)
         return self.decoder(features, output_size)
+
+
+class RegressionHead(TemporalHead):
+    """A temporal head whose single output is mapped from standardized to target units.
+
+    The decoder predicts ``(target - shift) / scale``, so its output stays near unit scale
+    whatever the target's units; :meth:`forward` returns predictions in target units.
+
+    Args:
+        head: The built head; its aggregator and decoder are reused.
+        shift: Training-target mean.
+        scale: Training-target standard deviation; must be positive.
+    """
+
+    shift: torch.Tensor
+    scale: torch.Tensor
+
+    def __init__(self, head: TemporalHead, *, shift: float, scale: float) -> None:
+        super().__init__(head.aggregator, head.decoder)
+        if not scale > 0:
+            raise ValueError(f"scale must be positive, got {scale}")
+        self.register_buffer("shift", torch.tensor(shift, dtype=torch.float32))
+        self.register_buffer("scale", torch.tensor(scale, dtype=torch.float32))
+
+    @override
+    def forward(
+        self,
+        features: torch.Tensor,
+        *,
+        doy: torch.Tensor | None,
+        frame_valid: torch.Tensor | None,
+        output_size: tuple[int, int],
+    ) -> torch.Tensor:
+        """Return ``(B, 1, *output_size)`` predictions in target units."""
+        out = super().forward(features, doy=doy, frame_valid=frame_valid, output_size=output_size)
+        if out.shape[1] != 1:
+            raise ValueError(f"a regression decoder must output one channel, got {out.shape[1]}")
+        return out * self.scale + self.shift
+
+
+def target_statistics(samples: Sequence[EmbeddingSample]) -> tuple[float, float]:
+    """Return the mean and standard deviation of the finite target pixels of ``samples``.
+
+    Raises:
+        ValueError: If no target pixel is finite.
+    """
+    total = torch.zeros((), dtype=torch.float64)
+    total_sq = torch.zeros((), dtype=torch.float64)
+    count = 0
+    for sample in samples:
+        target = sample.mask.double()
+        valid = target[torch.isfinite(target)]
+        total += valid.sum()
+        total_sq += (valid**2).sum()
+        count += valid.numel()
+    if not count:
+        raise ValueError("The training split has no valid target pixels.")
+    mean = float(total) / count
+    variance = max(float(total_sq) / count - mean**2, 0.0)
+    return mean, math.sqrt(variance) or 1.0
 
 
 @dataclass(frozen=True)
@@ -254,6 +329,13 @@ def _check_samples(head: TemporalHead, samples: Sequence[EmbeddingSample], split
         )
 
 
+def _check_targets(samples: Sequence[EmbeddingSample], task: str, split: str) -> None:
+    """Require float targets for regression and long label maps for segmentation."""
+    if samples[0].mask.is_floating_point() != (task == "regression"):
+        kind = "float targets" if task == "regression" else "long label maps"
+        raise ValueError(f"{task} needs {kind}; the {split} split holds {samples[0].mask.dtype}.")
+
+
 @torch.no_grad()
 def sample_confusions(
     head: TemporalHead,
@@ -280,22 +362,49 @@ def sample_confusions(
     return torch.cat(confusions)
 
 
+@torch.no_grad()
+def sample_squared_errors(
+    head: TemporalHead, samples: Sequence[EmbeddingSample], *, batch_size: int, device: torch.device
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return each sample's squared-error sum and valid-pixel count of a regression head.
+
+    Non-finite target pixels are excluded (see
+    :func:`~geo_eval_harness.temporal.metrics.squared_errors`). The head is evaluated in eval
+    mode and left in eval mode.
+
+    Returns:
+        Float64 sums and int64 counts, each of shape (N,).
+    """
+    if not samples:
+        raise ValueError("Cannot score an empty split.")
+    head.eval()
+    sums, counts = [], []
+    for batch in _batches(samples, batch_size, device):
+        sse, pixels = squared_errors(batch.logits(head)[:, 0].float(), batch.mask)
+        sums.append(sse)
+        counts.append(pixels)
+    return torch.cat(sums), torch.cat(counts)
+
+
 @dataclass(frozen=True)
 class HeadTrainingResult:
     """A trained head restored to its best validation epoch, with per-epoch curves.
 
     Attributes:
         head: The head holding the best epoch's weights, in eval mode.
-        best_epoch: The epoch (starting from one) with the highest validation mIoU; ties keep the
-            earliest.
-        train_loss: Sample-weighted mean training loss of each epoch.
-        val_miou: Pooled validation mIoU after each epoch.
+        best_epoch: The epoch (starting from one) with the highest validation mIoU, or the
+            lowest validation RMSE for regression; ties keep the earliest.
+        train_loss: Sample-weighted mean training loss of each epoch; for regression, the mean
+            squared error in standardized target units.
+        val_miou: Pooled validation mIoU after each epoch; empty for regression.
+        val_rmse: Per-sample validation RMSE after each epoch; empty for segmentation.
     """
 
     head: TemporalHead
     best_epoch: int
     train_loss: list[float]
     val_miou: list[float]
+    val_rmse: list[float] = field(default_factory=list)
 
 
 def _seed_global(seed: int, device: torch.device) -> None:
@@ -352,13 +461,15 @@ def train_head(  # noqa: PLR0913 -- the data splits, recipe, seed, and device ar
     Args:
         build_head: Constructs the untrained head on the CPU.
         train: Training samples.
-        val: Validation samples; selection uses the pooled mIoU over the whole split.
+        val: Validation samples; selection uses the pooled mIoU over the whole split, or the
+            per-sample RMSE for regression.
         recipe: Optimization settings.
         seed: Seed for initialization, dropout, batch order, and augmentation.
         device: Device to train on.
 
     Returns:
-        The best-epoch head and the per-epoch training loss and validation mIoU.
+        The best-epoch head and its per-epoch curves. A regression head is a
+        :class:`RegressionHead` standardized with :func:`target_statistics` of ``train``.
 
     Raises:
         ValueError: If a split is empty, its features do not match the head, dihedral
@@ -368,9 +479,15 @@ def train_head(  # noqa: PLR0913 -- the data splits, recipe, seed, and device ar
     cuda_devices = [device.index or torch.cuda.current_device()] if device.type == "cuda" else []
     with torch.random.fork_rng(devices=cuda_devices):
         _seed_global(seed, device)
-        head = build_head().to(device)
+        head = build_head()
         _check_samples(head, train, "train")
         _check_samples(head, val, "validation")
+        _check_targets(train, recipe.task, "train")
+        _check_targets(val, recipe.task, "validation")
+        if recipe.task == "regression":
+            shift, scale = target_statistics(train)
+            head = RegressionHead(head, shift=shift, scale=scale)
+        head = head.to(device)
         if recipe.augment_dihedral:
             _check_label_grid(train)
         head.eval()
@@ -395,11 +512,17 @@ def _fit(  # noqa: PLR0913 -- private continuation of train_head with the same i
     scheduler = _scheduler(optimizer, recipe)
     use_amp = recipe.amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-    criterion = nn.CrossEntropyLoss(ignore_index=recipe.ignore_index)
+    regression = recipe.task == "regression"
+    criterion = (
+        _StandardizedMSE(head.scale)
+        if isinstance(head, RegressionHead)
+        else nn.CrossEntropyLoss(ignore_index=recipe.ignore_index)
+    )
     order = torch.Generator().manual_seed(seed)
     augmentation = torch.Generator().manual_seed(seed)
     train_loss: list[float] = []
     val_miou: list[float] = []
+    val_rmse: list[float] = []
     best_state: dict[str, torch.Tensor] = {}
     best_epoch = 0
     for epoch in range(1, recipe.epochs + 1):
@@ -422,21 +545,70 @@ def _fit(  # noqa: PLR0913 -- private continuation of train_head with the same i
         if scheduler is not None:
             scheduler.step()
         train_loss.append(float(loss_sum) / len(train))
-        with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
-            confusions = sample_confusions(
-                head,
-                val,
-                batch_size=recipe.batch_size,
-                ignore_index=recipe.ignore_index,
-                device=device,
-            )
-        miou = pooled_miou(confusions, exclude_labels=recipe.exclude_labels)
-        if math.isnan(miou):
-            raise ValueError("The validation split has no labeled pixels.")
-        val_miou.append(miou)
-        if not best_state or miou > val_miou[best_epoch - 1]:
+        if regression:
+            rmse = _validation_rmse(head, val, recipe=recipe, device=device)
+            val_rmse.append(rmse)
+            improved = not best_state or rmse < val_rmse[best_epoch - 1]
+        else:
+            miou = _validation_miou(head, val, recipe=recipe, device=device)
+            val_miou.append(miou)
+            improved = not best_state or miou > val_miou[best_epoch - 1]
+        if improved:
             best_epoch = epoch
             best_state = {k: v.detach().clone() for k, v in head.state_dict().items()}
     head.load_state_dict(best_state)
     head.eval()
-    return HeadTrainingResult(head, best_epoch, train_loss, val_miou)
+    return HeadTrainingResult(head, best_epoch, train_loss, val_miou, val_rmse)
+
+
+def _validation_miou(
+    head: TemporalHead, val: Sequence[EmbeddingSample], *, recipe: HeadRecipe, device: torch.device
+) -> float:
+    """Return the pooled validation mIoU of a segmentation head."""
+    use_amp = recipe.amp and device.type == "cuda"
+    with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
+        confusions = sample_confusions(
+            head,
+            val,
+            batch_size=recipe.batch_size,
+            ignore_index=recipe.ignore_index,
+            device=device,
+        )
+    miou = pooled_miou(confusions, exclude_labels=recipe.exclude_labels)
+    if math.isnan(miou):
+        raise ValueError("The validation split has no labeled pixels.")
+    return miou
+
+
+def _validation_rmse(
+    head: TemporalHead, val: Sequence[EmbeddingSample], *, recipe: HeadRecipe, device: torch.device
+) -> float:
+    """Return the per-sample validation RMSE of a regression head."""
+    use_amp = recipe.amp and device.type == "cuda"
+    with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
+        sse, pixels = sample_squared_errors(head, val, batch_size=recipe.batch_size, device=device)
+    rmse = per_sample_rmse(sse, pixels)
+    if math.isnan(rmse):
+        raise ValueError("The validation split has no valid target pixels.")
+    return rmse
+
+
+class _StandardizedMSE(nn.Module):
+    """Mean squared error over finite target pixels, in standardized target units.
+
+    Args:
+        scale: The :class:`RegressionHead` scale that standardizes errors.
+    """
+
+    def __init__(self, scale: torch.Tensor) -> None:
+        super().__init__()
+        self.scale = scale
+
+    @override
+    def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """Return the loss of ``(B, 1, H, W)`` predictions for ``(B, H, W)`` targets."""
+        prediction = prediction[:, 0]
+        valid = torch.isfinite(target)
+        # Invalid pixels take the detached prediction as target, so they add no loss or gradient.
+        error = (prediction - torch.where(valid, target, prediction.detach())) / self.scale
+        return (error**2).sum() / valid.sum().clamp(min=1)

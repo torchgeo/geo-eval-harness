@@ -48,7 +48,7 @@ class BenchDataset(ABC):
     Attributes:
         name: Dataset identifier used on the command line (e.g. ``"m-eurosat"``).
         data_dir: Directory under ``data/`` holding the files, for wrappers outside V1/V2.
-        task: ``"classification"`` or ``"segmentation"``.
+        task: ``"classification"``, ``"segmentation"``, or ``"regression"``.
         num_classes: Number of output classes.
         class_names: Class names indexed by label, declared by classification datasets.
         bands: Ordered list of all available spectral bands with statistics.
@@ -63,11 +63,13 @@ class BenchDataset(ABC):
             (``cloud_mask=True``).
         void_class: Label of unannotated pixels that is neither trained on nor scored, or
             ``None`` when every label is a scored class.
+        has_dates: Whether series frames carry calendar dates; ``False`` means ``doy`` holds the
+            frame position, so date encodings are rejected.
     """
 
     name: str
     data_dir: ClassVar[str]
-    task: Literal["classification", "segmentation"]
+    task: Literal["classification", "segmentation", "regression"]
     num_classes: int
     class_names: ClassVar[tuple[str, ...]]
     bands: ClassVar[list[BandSpec]]
@@ -78,6 +80,7 @@ class BenchDataset(ABC):
     supports_series: ClassVar[bool] = False
     supports_cloud_mask: ClassVar[bool] = False
     void_class: ClassVar[int | None] = None
+    has_dates: ClassVar[bool] = True
 
     @property
     def rgb_indices(self) -> list[int]:
