@@ -32,6 +32,7 @@ from .segmentation_probe import (
     SegmentationProbe,
     check_finite_features,
 )
+from .temporal.metrics import confusion_matrix
 
 if TYPE_CHECKING:
     from .datasets.sample_cache import BatchLoader
@@ -666,14 +667,7 @@ class SegmentationSolver:
 
     def _per_image_confusions(self, predictions: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
         """Return one confusion matrix per image, excluding ignored labels."""
-        predictions = predictions.reshape(len(predictions), -1)
-        masks = masks.reshape(len(masks), -1)
-        valid = masks != self.ignore_index
-        offsets = torch.arange(len(masks), device=masks.device).unsqueeze(1)
-        indices = offsets * self.num_classes**2 + masks * self.num_classes + predictions
-        indices = indices[valid]
-        counts = torch.bincount(indices, minlength=len(masks) * self.num_classes**2)
-        return counts.reshape(len(masks), self.num_classes, self.num_classes)
+        return confusion_matrix(predictions, masks, self.num_classes, self.ignore_index)
 
     def _loss_weight(self, masks: torch.Tensor) -> torch.Tensor:
         """Return the denominator of the criterion's batch mean, so batch means combine exactly.
