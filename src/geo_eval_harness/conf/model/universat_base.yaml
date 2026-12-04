@@ -41,3 +41,5 @@ dataset_overrides:
     kwargs: {input_res: 2.6786, patch_px: 4}
   resisc45:  # aerial ~1 m, 256 px
     kwargs: {input_res: 1.1429, patch_px: 4}
+  cloudsen12:  # S2 10 m, 512 px; matches universat_base_seg
+    kwargs: {input_res: 22.8571, patch_px: 4}

@@ -26,8 +26,8 @@
     "unsupported_bands": 156,
     "unsupported_modality": 24
   },
-  "combined_data_sha256": "1b87a34cd8e451b052ca36f685fc6826889cb68a4dc924f3ac85a0bacbf2b334",
-  "combined_rows": 3920,
+  "combined_data_sha256": "fb894d6800de9825f4aff78cb317fd0c4e7c4b9682f0c3ce2161baa5e6bc9d6e",
+  "combined_rows": 3942,
   "data_sha256": "da95509a4a277a5a0e11f87c94a8fc79c42aead34331b29bddbfec5f519a1232",
   "flops_convention": "One multiply-add is two operations; registered PyTorch operators only; coverage unverified.",
   "generated_at": "2026-11-12T19:32:02.836292+00:00",

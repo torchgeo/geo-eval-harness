@@ -167,10 +167,15 @@ def test_synthetic_sweep_uses_native_sensor_gsd_instead_of_fixed_tile_resize(
     universat = sweep.job_config(
         sweep.Job("universat_base_seg", 512, "all", "cloudsen12", ("linear",)), args
     )
+    universat_cls = sweep.job_config(
+        sweep.Job("universat_base", 224, "all", "cloudsen12", ()), args
+    )
     assert anysat.resolve()[1].kwargs["input_gsd"] is None
     assert anysat.resolve()[1].kwargs["patch_size"] == 80
     assert universat.resolve()[1].kwargs["input_res"] is None
     assert universat.resolve()[1].kwargs["patch_px"] == 4
+    assert universat_cls.resolve()[1].kwargs["input_res"] is None
+    assert universat_cls.resolve()[1].kwargs["patch_px"] == 4
 
 
 def test_sweep_labels_panopticon_with_its_actual_patch_aligned_image_sizes(tmp_path: Path) -> None:
