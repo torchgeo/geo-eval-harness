@@ -30,6 +30,7 @@ class OutputConfig(OutputPaths):
     # JSON Lines file for per-epoch segmentation records; output-only, so not in the resume hash.
     epoch_metrics: OutputPath | None = None
     per_class_iou: StrictBool = False
+    error_ranking: StrictBool = False
 
 
 class CPUThroughputConfig(StrictModel):

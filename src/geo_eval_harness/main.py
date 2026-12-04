@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader, Dataset, Subset
 from tqdm.auto import tqdm
 
 from geo_eval_harness.calibration import (
+    ERROR_RANKING_METRICS,
     apply_temperature,
     compute_calibration_metrics,
     fit_temperature,
@@ -1002,6 +1003,36 @@ def run_few_shot_on_episode_samples(  # noqa: PLR0913 - keep the CLI failure pol
         yield "few_shot", [row]
 
 
+def _probe_rows(
+    row: EvaluationResult, calibration: Mapping[str, float], cfg: RunConfig
+) -> list[dict[str, Any]]:
+    """Return a probe's row, then its error-ranking rows when ``output.error_ranking`` is set.
+
+    Multi-label calibration has no error-ranking metrics, so those probes add no rows.
+    """
+    names = ERROR_RANKING_METRICS if cfg.output.error_ranking else ()
+    ranking_rows = [
+        replace(
+            row,
+            metric_name=name,
+            metric_value=calibration[name],
+            ci_lower=float("nan"),
+            ci_upper=float("nan"),
+            ece=None,
+            rms_ce=None,
+            mce=None,
+            ece_ts=None,
+            rms_ce_ts=None,
+            mce_ts=None,
+            temperature=None,
+            calibration_n_bins=None,
+        )
+        for name in names
+        if name in calibration
+    ]
+    return [result.to_row() for result in (row, *ranking_rows)]
+
+
 def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     cfg: RunConfig,
     plan: DatasetRunPlan,
@@ -1048,8 +1079,8 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
             rms_ce=knn_cal["rms_ce"],
             mce=knn_cal["mce"],
             calibration_n_bins=knn_n_bins,
-        ).to_row()
-        yield "models", [row]
+        )
+        yield "models", _probe_rows(row, knn_cal, cfg)
 
     if not plan.skip_linear:
         try:
@@ -1084,8 +1115,8 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 mce_ts=lin_cal_ts["mce_ts"],
                 temperature=lin_cal_ts["temperature"],
                 calibration_n_bins=cfg.classification.calibration.n_bins_linear,
-            ).to_row()
-            yield "models", [row]
+            )
+            yield "models", _probe_rows(row, lin_cal, cfg)
     for row in evaluate_few_shot(
         FeatureSplit(x_train, y_train),
         FeatureSplit(x_test, y_test),

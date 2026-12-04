@@ -572,3 +572,36 @@ def test_few_shot_divergence_skips_one_episode_unless_strict(
         main(cfg)
 
     assert pd.read_csv(out)["episode_seed"].tolist() == [1]
+
+
+@pytest.mark.parametrize("error_ranking", [False, True])
+def test_error_ranking_rows_follow_the_probe_row_only_when_enabled(
+    tmp_path: Path, runner: RunnerMocks, *, error_ranking: bool
+) -> None:
+    out = tmp_path / "out.csv"
+    cfg = _compose_cfg(
+        out,
+        overrides={
+            "classification": {"methods": ["knn", "linear"]},
+            "output": {"error_ranking": error_ranking},
+        },
+    )
+    calibration = {"ece": 0.1, "rms_ce": 0.2, "mce": 0.3, "error_auroc": 0.75, "augrc": 0.05}
+    no_scaling = {"ece_ts": None, "rms_ce_ts": None, "mce_ts": None, "temperature": None}
+    fit = (0.9, 0.8, 1.0, 0.01, calibration, no_scaling)
+
+    with mock.patch("geo_eval_harness.main.evaluate_logistic", return_value=fit):
+        main(cfg)
+
+    rows = pd.read_csv(out)
+    linear = rows[rows["method"] == "linear"]
+    # The mocked KNN calibration has no error-ranking metrics, as for multi-label datasets.
+    assert rows.loc[rows["method"] == "knn5", "metric_name"].tolist() == ["accuracy"]
+    if not error_ranking:
+        assert linear["metric_name"].tolist() == ["accuracy"]
+        return
+    assert linear["metric_name"].tolist() == ["accuracy", "error_auroc", "augrc"]
+    assert linear["metric_value"].tolist() == pytest.approx([0.9, 0.75, 0.05])
+    assert linear["best_c"].tolist() == [0.01, 0.01, 0.01]
+    emptied = ["ci_lower", "ci_upper", "ece", "calibration_n_bins"]
+    assert linear.iloc[1:][emptied].isna().all(axis=None)

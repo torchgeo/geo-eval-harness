@@ -1,6 +1,7 @@
 """Calibration metrics for classification probes.
 
 Report ECE (L1), RMS calibration error (L2), and maximum calibration error (MCE).
+Single-label probes also report how well low confidence ranks their errors.
 Linear probes also support single-parameter temperature scaling (Guo et al., 2017).
 """
 
@@ -12,6 +13,9 @@ from torchmetrics.classification import BinaryCalibrationError
 
 _NORMS: tuple[Literal["l1", "l2", "max"], ...] = ("l1", "l2", "max")
 _KEYS: dict[str, str] = {"l1": "ece", "l2": "rms_ce", "max": "mce"}
+
+#: Keys of :func:`error_ranking_metrics`, each written as its own result row.
+ERROR_RANKING_METRICS = ("error_auroc", "augrc")
 
 
 def compute_calibration_metrics(
@@ -38,6 +42,7 @@ def compute_calibration_metrics(
     Returns:
         Dict with keys ``ece`` (L1), ``rms_ce`` (L2), ``mce`` (max).
         Multi-label values are macro-averaged over labels with both positive and negative examples.
+        Single-label results add the keys of :func:`error_ranking_metrics`.
     """
     probs = torch.as_tensor(y_proba, dtype=torch.float32)
     targets = torch.as_tensor(y_true, dtype=torch.long)
@@ -69,7 +74,7 @@ def compute_calibration_metrics(
     for norm in _NORMS:
         metric = BinaryCalibrationError(n_bins=n_bins, norm=norm)
         out[_KEYS[norm]] = float(metric(confidence, correct).item())
-    return out
+    return out | error_ranking_metrics(confidence.numpy(), correct.bool().numpy())
 
 
 def fit_temperature(
@@ -136,3 +141,45 @@ def apply_temperature(logits: np.ndarray, temperature: float, *, multi_label: bo
     if multi_label:
         return torch.sigmoid(z).numpy()
     return torch.softmax(z, dim=1).numpy()
+
+
+def error_ranking_metrics(confidence: np.ndarray, correct: np.ndarray) -> dict[str, float]:
+    """Measure how well low confidence ranks a probe's misclassified samples.
+
+    Unlike calibration error, both values depend only on the order of the confidences. Tied
+    confidences share their average rank.
+
+    Args:
+        confidence: Probability of the predicted class, shape ``(N,)``.
+        correct: Whether each prediction is correct, shape ``(N,)``.
+
+    Returns:
+        Dict with keys ``error_auroc`` and ``augrc``. ``error_auroc`` is the AUROC of
+        ``1 - confidence`` for detecting misclassified samples (Hendrycks & Gimpel, 2017): 0.5 is a
+        random order, 1.0 ranks every error below every correct prediction, and it is NaN when
+        the predictions are all correct or all wrong. ``augrc`` is the area under the generalized
+        risk-coverage curve (Traub et al., 2024), the mean over coverage of the share of all
+        samples that are both kept and misclassified; lower is better. With error rate ``e`` it
+        equals ``(1 - error_auroc) * e * (1 - e) + e**2 / 2 + e / (2 * N)``.
+
+    Raises:
+        ValueError: If the inputs are not 1-D arrays of one non-zero length.
+    """
+    if confidence.ndim != 1 or confidence.shape != correct.shape or not confidence.size:
+        raise ValueError(
+            "confidence and correct must be 1-D arrays of one non-zero length; "
+            f"got shapes {confidence.shape} and {correct.shape}"
+        )
+    wrong = ~correct.astype(bool)
+    n, n_wrong = len(wrong), int(wrong.sum())
+    # Rank 1 is the most confident sample; a tie group shares the mean of its ranks.
+    _, group, counts = np.unique(-confidence, return_inverse=True, return_counts=True)
+    rank = (np.cumsum(counts) - (counts - 1) / 2)[group]
+    wrong_rank_sum = float(rank[wrong].sum())
+    error_auroc = float("nan")
+    if 0 < n_wrong < n:
+        error_auroc = (wrong_rank_sum - n_wrong * (n_wrong + 1) / 2) / (n_wrong * (n - n_wrong))
+    return {
+        "error_auroc": error_auroc,
+        "augrc": (n_wrong * (n + 1) - wrong_rank_sum) / n**2,
+    }
