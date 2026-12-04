@@ -335,6 +335,27 @@ class TestSideMeasurements:
         assert len(pd.read_csv(few_shot_path)) == 2
         assert "shots" not in pd.read_csv(metrics_path).columns
 
+    def test_resample_rows_go_to_their_own_file_and_resume_from_it(self, tmp_path: Path) -> None:
+        classification = {"methods": ["knn", "resample"], "resample": {"seeds": [0, 1]}}
+        cfg = _compose_default_routing_cfg(
+            tmp_path, overrides={"output": {"resume": True}, "classification": classification}
+        )
+        metrics_path, resample_path = (
+            model_results_path(tmp_path / directory, "rcf") for directory in ("models", "resample")
+        )
+
+        main(cfg)
+        assert set(pd.read_csv(metrics_path)["method"]) == {"knn5"}
+        metric_names = pd.read_csv(resample_path)["metric_name"].tolist()
+        assert metric_names == ["accuracy", "accuracy", "accuracy_mean", "accuracy_std"]
+
+        with mock.patch("geo_eval_harness.main.evaluate_resample") as resample:
+            main(cfg)
+
+        resample.assert_not_called()
+        assert len(pd.read_csv(resample_path)) == 4
+        assert "resample_seed" not in pd.read_csv(metrics_path).columns
+
     def test_profile_resume_partial_does_not_skip(self, tmp_path: Path) -> None:
         out = tmp_path / "out.csv"
         cfg = _compose_cfg(

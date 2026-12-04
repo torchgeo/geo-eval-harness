@@ -9,6 +9,7 @@ Metrics go to ``results/models/<model name>.csv``, so rerunning a model touches 
 Profiles go to ``results/profiles/<model name>.csv``.
 Intrinsic-dimension results go to ``results/intrinsic_dim/<model name>.csv``.
 Few-shot probe rows (:class:`FewShotResult`) go to ``results/few_shot/<model name>.csv``.
+Resample rows (:class:`ResampleResult` and summaries) go to ``results/resample/<model name>.csv``.
 Routine metric runs leave these files untouched.
 :func:`load_results` combines a directory into one DataFrame.
 """
@@ -30,7 +31,7 @@ import torch
 
 from geo_eval_harness.config.schema import Adaptation, SegmentationConfig
 from geo_eval_harness.devices import float64_device
-from geo_eval_harness.resume import EPISODE_COLS, KEY_COLS, _canonical_key_cell
+from geo_eval_harness.resume import EPISODE_COLS, KEY_COLS, RESAMPLE_COLS, _canonical_key_cell
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ NUMERIC_SETUP_COLS = frozenset(
 #: is restored. The ``config_hash`` payload names the same protocol ``best-validation-miou``.
 SELECTION_METRIC = "val_miou"
 
-DEDUP_KEY_COLS = (*_BASE_DEDUP_KEY_COLS, *EPISODE_COLS, *SETUP_COLS)
+DEDUP_KEY_COLS = (*_BASE_DEDUP_KEY_COLS, *EPISODE_COLS, *RESAMPLE_COLS, *SETUP_COLS)
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
@@ -229,7 +230,7 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
     """Keep one row per measurement group in :data:`DEDUP_KEY_COLS`.
 
     A hashed row wins over an unhashed one; among hashed rows the last appended wins.
-    Files without the episode or setup columns key them as empty.
+    Files without the episode, resample, or setup columns key them as empty.
     A train-only linear probe and one refit on train plus validation are separate groups.
     """
     missing = [c for c in _BASE_DEDUP_KEY_COLS if c not in df.columns]
@@ -241,7 +242,7 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
         _canonical_setup_cell if c in NUMERIC_SETUP_COLS else _canonical_key_cell
         for c in DEDUP_KEY_COLS
     ]
-    optional = [*EPISODE_COLS, *SETUP_COLS]
+    optional = [*EPISODE_COLS, *RESAMPLE_COLS, *SETUP_COLS]
     key_df[optional] = key_df[optional].astype(object).fillna("")
     key = key_df.apply(
         lambda row: tuple(fn(v) for fn, v in zip(cell_fns, row, strict=True)), axis=1
@@ -439,6 +440,13 @@ class FewShotResult(EvaluationResult):
 
     shots: int
     episode_seed: int
+
+
+@dataclass(kw_only=True)
+class ResampleResult(EvaluationResult):
+    """A linear probe refit on one stratified bootstrap resample of the training split."""
+
+    resample_seed: int
 
 
 def _replace_csv(path: str, contents: str) -> None:

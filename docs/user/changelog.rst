@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* ``--methods resample`` refits the linear probe on stratified bootstrap resamples of the training split, one per seed in ``classification.resample.seeds``, and adds the mean and standard deviation over seeds. Rows go to ``results/resample/<model name>.csv``.
+
 * ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
 
 * Runs with only few-shot episodes pending embed just the episodes' training samples and the test split on datasets that list their labels without reading images: the single-label GeoBench V1 sets, So2Sat and ForestNet from GeoBench V2, EuroSAT, EuroSAT-SAR, EuroSAT-L, RESISC45, UC Merced, AID, and Infra-Bench CLS.
