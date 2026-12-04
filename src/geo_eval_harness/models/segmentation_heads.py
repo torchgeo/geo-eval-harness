@@ -707,14 +707,15 @@ class ViTNeck(nn.Module):
     With ``native_finest=True`` (neck ``vit_fine``) the last, finest input is a map the backbone
     already produces at its own resolution (e.g. UniverSat's block-14 output on a finer output
     grid). It replaces the two transposed convs: after its input norm it is bilinearly resized to
-    4x the grid of the other three inputs, unless already there.
+    4x the grid of the other three inputs, unless already there. If its channel count differs from
+    theirs (e.g. AnySat's 1536-channel dense output), a 1x1 conv projects it to theirs.
 
     A single input (``channels_list`` of length 1) builds all four levels from that one map, the
     ViTDet simple feature pyramid (e.g. from UniverSat's block-14 output alone).
 
     Args:
-        channels_list: Channel count for each of the four layers (coarse-to-fine, all equal), or
-            one entry for a single-map pyramid.
+        channels_list: Channel count for each of the four layers (coarse-to-fine; all equal, but a
+            ``native_finest`` last layer may be wider), or one entry for a single-map pyramid.
         input_norm: ``"layernorm"`` (default) or ``"none"``.
         native_finest: Take the finest level from the last input instead of upsampling a trunk
             block.
@@ -733,7 +734,8 @@ class ViTNeck(nn.Module):
             raise ValueError("native_finest needs 4 inputs; a single-map pyramid has none finer.")
         if self.single_input:
             channels_list = list(channels_list) * 4
-        if len(channels_list) != 4 or len(set(channels_list)) != 1:
+        trunk_channels = channels_list[:3] if native_finest else channels_list
+        if len(channels_list) != 4 or len(set(trunk_channels)) != 1:
             raise ValueError(
                 f"ViTNeck needs 1 or 4 layers with one channel count, got {list(channels_list)}."
             )
@@ -747,8 +749,11 @@ class ViTNeck(nn.Module):
         )
         self.fpn = BeitFPNNeck(BeitConfig(hidden_size=channels_list[0]))
         self.native_finest = native_finest
+        self.finest_proj: nn.Module = nn.Identity()
         if native_finest:
             self.fpn.add_module("fpn1", nn.Identity())
+            if channels_list[-1] != channels_list[0]:
+                self.finest_proj = nn.Conv2d(channels_list[-1], channels_list[0], kernel_size=1)
 
     @override
     def forward(self, features: list[torch.Tensor]) -> list[torch.Tensor]:
@@ -759,7 +764,7 @@ class ViTNeck(nn.Module):
         if self.native_finest:
             grid = normed[0].shape[-2:]
             finest_size = (4 * grid[0], 4 * grid[1])
-            normed[-1] = _resize_bilinear(normed[-1], finest_size)
+            normed[-1] = _resize_bilinear(self.finest_proj(normed[-1]), finest_size)
         return list(reversed(self.fpn(normed[::-1])))
 
 
