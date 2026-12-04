@@ -13,9 +13,15 @@ from geo_eval_harness.temporal.embedding_store import (
     StoreKey,
     ensure_store,
     load_split,
+    preload_split,
     store_dir,
 )
-from geo_eval_harness.temporal.head_training import HeadRecipe, TemporalHead, train_head
+from geo_eval_harness.temporal.head_training import (
+    HeadRecipe,
+    TemporalHead,
+    _collate,
+    train_head,
+)
 from geo_eval_harness.temporal.series import TemporalBatch, TemporalSeries
 from tests.support.models import DatedBenchModel, bands
 
@@ -341,3 +347,29 @@ def test_stored_split_trains_a_head(tmp_path) -> None:
     )
 
     assert len(result.val_miou) == 2
+
+
+@pytest.mark.parametrize("fused", [False, True])
+def test_preloaded_split_serves_the_stored_batches(tmp_path, *, fused: bool) -> None:
+    directory = ensure_store(
+        tmp_path,
+        _native_key(),
+        {"train": _dataset()},
+        NativeEncoder(FakeSeriesEncoder(fused=fused), device=CPU),
+        batch_size=2,
+    )
+    split = load_split(directory, "train", indices=np.array([2, 0]))
+
+    preloaded = preload_split(split, CPU)
+
+    lazy, batch = _collate([split[1], split[0]], CPU), preloaded.batch([1, 0])
+    assert (lazy.doy is None) == fused
+    for name in ("features", "doy", "frame_valid", "mask"):
+        expected, value = getattr(lazy, name), getattr(batch, name)
+        if expected is None:
+            assert value is None
+            continue
+        assert value.dtype == expected.dtype
+        assert torch.equal(value, expected)
+    tensors = (preloaded.features, preloaded.doy, preloaded.frame_valid, preloaded.mask)
+    assert split.nbytes == sum(t.nbytes for t in tensors if t is not None)

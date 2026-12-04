@@ -10,8 +10,10 @@ For each dataset, the runner:
    encoder; a complete store is reused without building the model;
 3. keeps the ``temporal.label_ratio`` subset of training samples drawn with ``runtime.seed`` and
    records it under ``<results dir>/label_subsets/``;
-4. trains the aggregator and decoder on the stored embeddings and restores the best
-   validation epoch;
+4. trains the aggregator and decoder on the stored embeddings, for ``segmentation.epochs``
+   epochs or ``temporal.train_steps`` optimizer steps, and restores the best validation;
+   with ``temporal.preload: auto`` the training and validation embeddings are first copied to
+   the CUDA device when they fit in :data:`PRELOAD_MEMORY_FRACTION` of its free memory;
 5. scores the test split with pooled mIoU (the headline) and per-sample mIoU, leaving the
    dataset's void class out of the loss and the metrics, and appends a
    :class:`~geo_eval_harness.results.TemporalResult` row with its sidecar.
@@ -74,15 +76,18 @@ from geo_eval_harness.temporal.embedding_store import (
     BatchEncoder,
     NativeEncoder,
     PerFrameEncoder,
+    StoredSplit,
     StoreKey,
     TimeAxis,
     ensure_store,
     load_split,
+    preload_split,
 )
 from geo_eval_harness.temporal.head_training import (
     EmbeddingSample,
     HeadRecipe,
     HeadTrainingResult,
+    Split,
     TemporalHead,
     _scheduler,
     sample_confusions,
@@ -113,6 +118,9 @@ POOLED_REGRESSION_METRIC = f"{REGRESSION_METRIC}_pooled"
 REGRESSION_SELECTION_METRIC = "val_rmse"
 #: ``temporal.aggregator`` value that trains the decoder on fused (already aggregated) embeddings.
 NO_AGGREGATOR = "none"
+#: Fraction of a CUDA device's free memory the preloaded training and validation embeddings may
+#: fill; the rest stays free for head activations and other jobs on a shared device.
+PRELOAD_MEMORY_FRACTION = 0.5
 _SPLITS = ("train", "val", "test")
 
 
@@ -478,6 +486,8 @@ def head_recipe(
 ) -> HeadRecipe:
     """Return the head recipe of the ``segmentation`` and ``temporal`` sections.
 
+    ``temporal.train_steps`` and ``temporal.val_every_steps`` set the recipe's step budget.
+
     A dataset's void class replaces ``segmentation.ignore_index`` in the loss. A void label that
     is also a class index is left out of the mIoU average; one outside the classes (such as 255)
     never appears in a confusion matrix. ``task`` is the dataset's task.
@@ -493,6 +503,8 @@ def head_recipe(
         grad_clip_norm=temporal.grad_clip_norm,
         augment_dihedral=temporal.augment_dihedral,
         task=task,
+        train_steps=temporal.train_steps,
+        val_every_steps=temporal.val_every_steps,
     )
 
 
@@ -509,10 +521,39 @@ class _FittedHead:
     n_val: int
 
 
+def _free_device_memory(device: torch.device) -> int | None:
+    """Return the free bytes of a CUDA ``device``, or ``None`` for other devices."""
+    if device.type != "cuda":
+        return None
+    return torch.cuda.mem_get_info(device)[0]
+
+
+def preloaded_splits(
+    splits: Sequence[StoredSplit], device: torch.device, mode: Literal["auto", "none"]
+) -> list[Split]:
+    """Return ``splits`` copied to ``device`` if ``mode`` is ``auto`` and they fit, else as is.
+
+    They fit when their bytes stay within :data:`PRELOAD_MEMORY_FRACTION` of the device's free
+    memory; only CUDA devices report it. Both forms give identical training batches.
+    """
+    if mode == "none":
+        return list(splits)
+    free = _free_device_memory(device)
+    needed = sum(split.nbytes for split in splits)
+    if free is None or needed > PRELOAD_MEMORY_FRACTION * free:
+        logger.info("Reading head-training embeddings from disk per batch (%d bytes)", needed)
+        return list(splits)
+    logger.info("Preloading %d bytes of head-training embeddings onto %s", needed, device)
+    return [preload_split(split, device) for split in splits]
+
+
 def _fit_head(
     cfg: RunConfig, directory: Path, subset: np.ndarray, dataset: type[BenchDataset]
 ) -> _FittedHead:
     """Train the head on the stored embeddings of the training subset."""
+    temporal = cfg.temporal
+    assert temporal is not None
+    device = torch.device(cfg.runtime.device)
     recipe = head_recipe(cfg, dataset, task=_task(dataset))
     train = load_split(directory, "train", indices=subset)
     val, test = load_split(directory, "val"), load_split(directory, "test")
@@ -524,13 +565,9 @@ def _fit_head(
         steps=max(array.shape[1] for array in features),
         num_classes=dataset.num_classes,
     )
+    train_data, val_data = preloaded_splits([train, val], device, temporal.preload)
     training = train_head(
-        build,
-        train,
-        val,
-        recipe=recipe,
-        seed=cfg.runtime.seed,
-        device=torch.device(cfg.runtime.device),
+        build, train_data, val_data, recipe=recipe, seed=cfg.runtime.seed, device=device
     )
     return _FittedHead(training, test, features[0].shape[2], len(train), len(val))
 
@@ -658,13 +695,16 @@ def fit_and_score_regression(
     )
 
 
-def _epoch_learning_rates(recipe: HeadRecipe) -> list[float]:
-    """Return the learning rate of each epoch by replaying the head-training schedule."""
+def _scheduled_learning_rates(recipe: HeadRecipe) -> list[float]:
+    """Return the learning rate of each epoch, or each step under a step budget.
+
+    The head-training schedule is replayed on a dummy parameter.
+    """
     parameter = torch.zeros(1, requires_grad=True)
     optimizer = torch.optim.AdamW([parameter], lr=recipe.learning_rate)
     scheduler = _scheduler(optimizer, recipe)
     rates = []
-    for _ in range(recipe.epochs):
+    for _ in range(recipe.schedule_length):
         rates.append(float(optimizer.param_groups[0]["lr"]))
         optimizer.step()
         if scheduler is not None:
@@ -675,9 +715,13 @@ def _epoch_learning_rates(recipe: HeadRecipe) -> list[float]:
 def _record_curves(
     cfg: RunConfig, meta: dict[str, object], recipe: HeadRecipe, training: HeadTrainingResult
 ) -> None:
-    """Append the per-epoch curves to ``output.epoch_metrics`` when it is set.
+    """Append one curve line per validation to ``output.epoch_metrics`` when it is set.
 
-    Segmentation heads record ``val_miou`` and regression heads ``val_rmse``.
+    Segmentation heads record ``val_miou`` and regression heads ``val_rmse``. Under an epoch
+    budget each line is an epoch with that epoch's learning rate. Under a step budget, ``epoch``
+    counts validations from one, ``step`` holds the optimizer steps completed, ``train_loss``
+    averages the steps since the previous validation, and ``lr`` is the rate of the last of
+    them; the ``selected`` line also carries the restored ``step``.
     """
     if cfg.output.epoch_metrics is None:
         return
@@ -688,16 +732,47 @@ def _record_curves(
     writer = EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
     val_metric = REGRESSION_SELECTION_METRIC if regression else "val_miou"
     scores = training.val_rmse if regression else training.val_miou
-    curves = zip(training.train_loss, scores, _epoch_learning_rates(recipe), strict=True)
+    rates = _scheduled_learning_rates(recipe)
+    if training.val_steps:
+        rates = [rates[step - 1] for step in training.val_steps]
+    curves = zip(training.train_loss, scores, rates, strict=True)
     for epoch, (loss, score, lr) in enumerate(curves, start=1):
-        writer.head_epoch(epoch, train_loss=loss, val_metric=val_metric, val_value=score, lr=lr)
-    writer.selected(
+        _at_step(writer, training, epoch).head_epoch(
+            epoch, train_loss=loss, val_metric=val_metric, val_value=score, lr=lr
+        )
+    _at_step(writer, training, training.best_epoch).selected(
         training.best_epoch,
         scores[training.best_epoch - 1],
         val_metric=val_metric,
         lr=recipe.learning_rate,
         weight_decay=recipe.weight_decay,
     )
+
+
+def _at_step(
+    writer: EpochMetricsWriter, training: HeadTrainingResult, validation: int
+) -> EpochMetricsWriter:
+    """Return ``writer`` adding the ``step`` of a validation (from one) under a step budget.
+
+    The returned writer keeps the ``run_id``, so all lines of one fit stay joined.
+    """
+    if not training.val_steps:
+        return writer
+    identity = {**writer.identity, "step": training.val_steps[validation - 1]}
+    return dataclasses.replace(writer, identity=identity)
+
+
+def _budget_cells(cfg: RunConfig, training: HeadTrainingResult) -> dict[str, str | None]:
+    """Return the ``epochs`` and ``best_val_epoch`` cells of a temporal row.
+
+    Under a step budget ``epochs`` stays empty and ``best_val_epoch`` is the restored step.
+    """
+    if training.best_step is None:
+        return {
+            "epochs": format_setup_value(cfg.segmentation.epochs),
+            "best_val_epoch": format_setup_value(training.best_epoch),
+        }
+    return {"epochs": None, "best_val_epoch": format_setup_value(training.best_step)}
 
 
 def temporal_result(
@@ -707,7 +782,11 @@ def temporal_result(
     temporal = cfg.temporal
     assert temporal is not None
     training = outcome.training
-    setup = segmentation_setup_columns(cfg.segmentation) | {"decoder": temporal.decoder}
+    budget = _budget_cells(cfg, training)
+    setup = segmentation_setup_columns(cfg.segmentation) | {
+        "decoder": temporal.decoder,
+        "epochs": budget["epochs"],
+    }
     columns: dict[str, Any] = {**meta, **setup, **temporal_setup_columns(temporal)}
     return TemporalResult(
         **columns,
@@ -722,7 +801,7 @@ def temporal_result(
         n_train=outcome.n_train,
         n_val=outcome.n_val,
         n_test=outcome.n_test,
-        best_val_epoch=format_setup_value(training.best_epoch),
+        best_val_epoch=budget["best_val_epoch"],
         best_val_miou=format_setup_value(training.val_miou[training.best_epoch - 1]),
     )
 
@@ -736,9 +815,11 @@ def regression_results(
     """
     temporal = cfg.temporal
     assert temporal is not None
+    budget = _budget_cells(cfg, outcome.training)
     setup = segmentation_setup_columns(cfg.segmentation) | {
         "decoder": temporal.decoder,
         "selection_metric": REGRESSION_SELECTION_METRIC,
+        "epochs": budget["epochs"],
     }
     scores = (
         (REGRESSION_METRIC, outcome.rmse, outcome.ci),
@@ -759,7 +840,7 @@ def regression_results(
             n_train=outcome.n_train,
             n_val=outcome.n_val,
             n_test=outcome.n_test,
-            best_val_epoch=format_setup_value(outcome.training.best_epoch),
+            best_val_epoch=budget["best_val_epoch"],
         )
         for metric_name, value, ci in scores
     ]

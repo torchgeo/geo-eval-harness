@@ -21,6 +21,7 @@ import dataclasses
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import subprocess
@@ -38,7 +39,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from geo_eval_harness.segmentation_probe import SegmentationProbe
 from geo_eval_harness.temporal.encoding import SeriesEncoder
-from geo_eval_harness.temporal.head_training import EmbeddingSample
+from geo_eval_harness.temporal.head_training import EmbeddingSample, PreloadedSplit
 from geo_eval_harness.temporal.series import TemporalBatch, TemporalSeries, collate_series
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,8 @@ _STORAGE_DTYPES = {"float16": np.float16, "float32": np.float32}
 _ARRAYS = ("features", "doy", "frame_valid", "mask")
 #: Stored dtype of label maps and of regression targets.
 _MASK_DTYPES = {False: np.int64, True: np.float32}
+#: Samples copied to the device at a time by :func:`preload_split`, which bounds host memory.
+_PRELOAD_CHUNK = 256
 
 type TimeAxis = Literal["per_frame", "fused"]
 
@@ -500,6 +503,15 @@ class StoredSplit(Sequence[EmbeddingSample]):
         """Return the dataset positions of the served samples."""
         return np.asarray(self.arrays["sample_ids"][self.indices])
 
+    @property
+    def nbytes(self) -> int:
+        """Return the bytes the served samples' features, dates, validity, and masks occupy."""
+        names = ("features", "mask") if self.fused else _ARRAYS
+        return sum(
+            len(self.indices) * self.arrays[name].itemsize * math.prod(self.arrays[name].shape[1:])
+            for name in names
+        )
+
     @override
     def __len__(self) -> int:
         return len(self.indices)
@@ -559,3 +571,34 @@ def load_split(
         for name in (*_ARRAYS, "sample_ids")
     }
     return StoredSplit(arrays, fused=manifest["time_axis"] == "fused", indices=rows)
+
+
+def _copy_rows(array: np.ndarray, rows: np.ndarray, device: torch.device) -> torch.Tensor:
+    """Copy ``array[rows]`` to ``device`` in its dtype, :data:`_PRELOAD_CHUNK` rows at a time."""
+    first = torch.from_numpy(np.asarray(array[rows[:1]]))
+    out = torch.empty((len(rows), *first.shape[1:]), dtype=first.dtype, device=device)
+    for start in range(0, len(rows), _PRELOAD_CHUNK):
+        chunk = np.asarray(array[rows[start : start + _PRELOAD_CHUNK]])
+        out[start : start + len(chunk)] = torch.from_numpy(chunk).to(device)
+    return out
+
+
+def preload_split(split: StoredSplit, device: torch.device) -> PreloadedSplit:
+    """Copy the served samples of ``split`` to ``device`` for head training.
+
+    Features keep the storage dtype; batches drawn from the result equal those collated from
+    ``split`` sample by sample.
+    """
+    rows = split.indices
+    features = _copy_rows(split.arrays["features"], rows, device)
+    mask = _copy_rows(split.arrays["mask"], rows, device)
+    if split.fused:
+        return PreloadedSplit(features[:, 0], None, None, mask, None)
+    lengths = torch.full((len(rows),), features.shape[1], dtype=torch.long)
+    return PreloadedSplit(
+        features,
+        _copy_rows(split.arrays["doy"], rows, device),
+        _copy_rows(split.arrays["frame_valid"], rows, device),
+        mask,
+        lengths,
+    )
