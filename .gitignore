@@ -70,6 +70,7 @@ data/
 # Keep the result and metadata files needed by the benchmark and docs.
 !results/README.md
 !results/compute_cost.csv
+!results/eval_compute_cost.csv
 !results/compute_cost.md
 !results/compute_cost_coverage.csv
 !results/compute_cost_provenance.json
