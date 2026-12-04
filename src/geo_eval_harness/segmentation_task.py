@@ -1077,6 +1077,7 @@ def build_seg_probe_and_solver(
         sweep_heads=len(config.sweep_grid),
         feature_standardize=config.feature_standardize,
         amp=config.amp == "fp16",
+        backbone_batch_size=config.backbone_batch_size,
     )
     if config.sweep_grid:
         sweep_solver = SweepSegmentationSolver(
