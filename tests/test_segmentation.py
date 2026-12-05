@@ -1322,19 +1322,32 @@ def test_gpu_tensor_cache_from_cached_cpu(mock_backbone, dummy_data, monkeypatch
     assert gpu_cache.masks.shape == (len(cache), 64, 64)
 
 
+@pytest.mark.parametrize("cache_dtype", [torch.float16, torch.float32])
 @pytest.mark.parametrize("amp", [True, False])
 def test_host_feature_cache_trains_and_evaluates_without_cuda(
-    mock_backbone, dummy_data, monkeypatch: pytest.MonkeyPatch, *, amp: bool
+    mock_backbone,
+    dummy_data,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    cache_dtype: torch.dtype,
+    amp: bool,
 ) -> None:
     cache = _make_cpu_cache(mock_backbone, dummy_data)
+    if cache_dtype == torch.float32:
+        # Exceed fp16 max (65504) so any silent downcast under amp=True would overflow to inf.
+        cache = CachedFeaturesDataset(
+            [tensor.float() + 1e5 for tensor in cache.layer_tensors], cache.masks
+        )
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (0, 8 * 2**30))
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
 
     staged = GPUTensorCache.from_cached(cache, "cuda:0", amp=amp)
-    dtype = torch.float16 if amp else torch.float32
+    dtype = cache_dtype if amp else torch.float32
     assert staged.device == torch.device("cpu")
     for actual, expected in zip(staged.layer_tensors, cache.layer_tensors, strict=True):
+        assert actual.dtype == dtype
+        assert bool(torch.isfinite(actual).all())
         torch.testing.assert_close(actual, expected.to(dtype=dtype))
     torch.testing.assert_close(staged.masks, cache.masks)
 
