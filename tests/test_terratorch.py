@@ -1,6 +1,7 @@
 """Unit tests for TerraTorch model wrappers with mocked registry backbones."""
 
 import sys
+import types
 from importlib.util import find_spec
 from typing import Any
 
@@ -307,6 +308,55 @@ def test_terramind_duplicate_canonical_names_prefer_s2(mock_registry: dict[str, 
     model.forward_patch_features(x)
     payload = mock_registry["instances"][-1].last_forward_input["S2L2A"]
     assert torch.equal(payload, x[:, [4, 5, 6, 7]])
+
+
+def test_terratorch_model_native_ignores_unselected_sensor_units(
+    mock_registry: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s2 = [
+        BandSpec("s2", n, n.upper(), mean=1000.0, std=500.0, min=0.0, max=10000.0)
+        for n in ("blue", "green", "red", "nir", "nir_narrow", "swir1", "swir2")
+    ]
+    sar = [
+        BandSpec("s1", n, n.upper(), mean=-12.0, std=5.0, min=-50.0, max=10.0, unit="db")
+        for n in ("vv", "vh")
+    ]
+    mixed = s2 + sar
+
+    prithvi = TerraTorchPrithviBench(bands=mixed, normalization="model_native")
+    clay = TerraTorchClayBench(bands=mixed, normalization="model_native")
+    assert prithvi.normalize_inputs(torch.full((1, len(mixed), 4, 4), 1000.0)).shape == (
+        1,
+        len(mixed),
+        4,
+        4,
+    )
+    assert clay.normalize_inputs(torch.full((1, len(mixed), 4, 4), 1000.0)).shape == (
+        1,
+        len(mixed),
+        4,
+        4,
+    )
+
+    reg: Any = types.ModuleType("terratorch.models.backbones.terramind.model.terramind_register")
+    reg.v1_pretraining_mean = {"untok_sen2l2a@224": [1000.0] * 12}
+    reg.v1_pretraining_std = {"untok_sen2l2a@224": [500.0] * 12}
+    parts = reg.__name__.split(".")
+    parent: types.ModuleType | None = None
+    for i in range(1, len(parts)):
+        name = ".".join(parts[:i])
+        mod = types.ModuleType(name)
+        monkeypatch.setitem(sys.modules, name, mod)
+        if parent is not None:
+            setattr(parent, parts[i - 1], mod)
+        parent = mod
+    assert parent is not None
+    setattr(parent, parts[-1], reg)
+    monkeypatch.setitem(sys.modules, reg.__name__, reg)
+
+    terramind = TerraTorchTerraMindBench(bands=mixed, normalization="model_native")
+    out = terramind.normalize_inputs(torch.full((1, len(mixed), 4, 4), 1000.0))
+    torch.testing.assert_close(out[:, : len(s2)], torch.zeros(1, len(s2), 4, 4))
 
 
 @requires_terratorch
