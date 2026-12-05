@@ -154,6 +154,17 @@ def test_m_eurosat_band_labels_match_raw_eurosat_statistics() -> None:
         assert subset_band.mean == pytest.approx(raw_band.mean, rel=0.1), subset_band.name
 
 
+def test_m_brick_kiln_maps_swir_keys_and_omits_8bit_tci() -> None:
+    """m-brick-kiln must map keys 08A/09 to SWIR-1/SWIR-2 and exclude the 8-bit TCI channels."""
+    bands = get_bench_dataset_class("m-brick-kiln").bands
+    assert [(b.name, b.source_name, b.wavelength_um) for b in bands[-2:]] == [
+        ("swir_1", "08A - Vegetation Red Edge", 1.61),
+        ("swir_2", "09 - Water vapour", 2.19),
+    ]
+    assert len(bands) == 10
+    assert all(b.max > 255 for b in bands)
+
+
 def test_unknown_dataset_task_raises() -> None:
     with pytest.raises(KeyError, match="unregistered-dataset"):
         get_dataset_task("unregistered-dataset")
