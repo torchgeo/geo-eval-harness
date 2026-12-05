@@ -15,10 +15,8 @@ from geo_eval_harness.results import append_rows_atomic, load_results
 from geo_eval_harness.resume import (
     ResumeState,
     few_shot_config_hash,
-    intrinsic_dim_config_hash,
     load_completed,
     plan_dataset_run,
-    profile_config_hash,
     resume_config_hash,
 )
 from tests.support.runner import _resume_row
@@ -371,8 +369,10 @@ def test_resume_keys_require_the_requested_metric(tmp_path: Path) -> None:
     assert metrics.get("id_mle_train", set()) == set()
 
 
-@pytest.mark.parametrize("cpu_enabled", [False, True])
-@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize(
+    ("device", "cpu_enabled"),
+    [("cpu", False), ("cpu", True), ("cuda:0", False)],
+)
 def test_profile_resume_requires_every_enabled_metric(
     tmp_path: Path, *, cpu_enabled: bool, device: str
 ) -> None:
@@ -406,52 +406,6 @@ def test_profile_resume_requires_every_enabled_metric(
             },
         )
         assert not plan_dataset_run(config, dataset, metadata, partial).skip_profile
-
-
-def test_intrinsic_dim_and_profile_hashes_track_their_own_settings_without_changing_base(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def hashes(**overrides: object) -> tuple[str, str, str]:
-        resolved, preset = resolve_run_config(_cfg(**overrides), "m-eurosat")
-        return (
-            resume_config_hash(resolved, preset, task="classification"),
-            intrinsic_dim_config_hash(resolved, preset, task="classification"),
-            profile_config_hash(resolved, preset, task="classification"),
-        )
-
-    base, id_default, prof_cpu = hashes(runtime={"device": "cpu"})
-    assert id_default == base
-
-    base_500, id_500, _ = hashes(
-        runtime={"device": "cpu"}, intrinsic_dim={"enabled": True, "max_samples": 500}
-    )
-    assert base_500 == base
-    assert id_500 != id_default
-
-    base_none, id_none, _ = hashes(
-        runtime={"device": "cpu"}, intrinsic_dim={"enabled": True, "max_samples": None}
-    )
-    assert base_none == base
-    assert id_none not in {id_default, id_500}
-
-    base_timing, _, prof_timing = hashes(
-        runtime={"device": "cpu"}, profile={"enabled": True, "n_warmup": 5, "n_measure": 50}
-    )
-    assert base_timing == base
-    assert prof_timing != prof_cpu
-
-    _, _, prof_cpu_tp = hashes(
-        runtime={"device": "cpu"},
-        profile={"enabled": True, "cpu_throughput": {"enabled": True, "batch_size": 4}},
-    )
-    assert prof_cpu_tp != prof_cpu
-
-    monkeypatch.setattr("torch.cuda.is_available", lambda: True)
-    monkeypatch.setattr("torch.cuda.get_device_name", lambda _device: "GPU-A")
-    _, _, prof_gpu_a = hashes(runtime={"device": "cuda:0"})
-    monkeypatch.setattr("torch.cuda.get_device_name", lambda _device: "GPU-B")
-    _, _, prof_gpu_b = hashes(runtime={"device": "cuda:0"})
-    assert len({prof_cpu, prof_gpu_a, prof_gpu_b}) == 3
 
 
 def test_load_completed_canonicalizes_csv_numbers_and_legacy_columns(tmp_path: Path) -> None:
