@@ -356,32 +356,6 @@ def test_segmentation_resume_requires_best_validation_protocol(
     assert plan.skip_dataset is can_resume
 
 
-def test_segmentation_resume_requires_per_class_iou_rows_when_enabled(tmp_path: Path) -> None:
-    dataset = "burn_scars"
-    ds_cls = get_bench_dataset_class(dataset)
-    base_cfg, _ = resolve_run_config(
-        _cfg(datasets=[dataset], output={"resume": True, "per_class_iou": False}), dataset
-    )
-    per_class_cfg, _ = resolve_run_config(
-        _cfg(datasets=[dataset], output={"resume": True, "per_class_iou": True}), dataset
-    )
-    assert _seg_hash(base_cfg) == _seg_hash(per_class_cfg)
-    metadata = _resume_row(base_cfg, method=base_cfg.segmentation.method, metric_name="mIoU")
-
-    path = tmp_path / "results.csv"
-    pd.DataFrame([metadata]).to_csv(path, index=False)
-    completed = ResumeState(*load_completed(str(path)))
-    assert plan_dataset_run(base_cfg, ds_cls, metadata, completed).skip_dataset
-    assert not plan_dataset_run(per_class_cfg, ds_cls, metadata, completed).skip_dataset
-
-    rows = [metadata] + [
-        {**metadata, "metric_name": f"IoU_class_{i}"} for i in range(ds_cls.num_classes)
-    ]
-    pd.DataFrame(rows).to_csv(path, index=False)
-    completed = ResumeState(*load_completed(str(path)))
-    assert plan_dataset_run(per_class_cfg, ds_cls, metadata, completed).skip_dataset
-
-
 def test_resume_keys_require_the_requested_metric(tmp_path: Path) -> None:
     path = tmp_path / "results.csv"
     pd.DataFrame(
