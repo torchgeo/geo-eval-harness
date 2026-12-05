@@ -169,7 +169,7 @@ _TERRAMIND_MODALITY_KEYS = {
     "S1GRD": "untok_sen1grd@224",
     "S1RTC": "untok_sen1rtc@224",
 }
-_TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.UINT8}
+_TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.S2_TCI}
 # Sentinel-1 modalities are pretrained on sigma0 in dB.  ``InputUnit`` has no SAR scale,
 # so these inputs are converted per band from the declared ``BandSpec.unit``.
 _TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
