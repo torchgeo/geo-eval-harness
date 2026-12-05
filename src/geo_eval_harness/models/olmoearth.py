@@ -422,7 +422,8 @@ class OlmoEarthBenchModel(BenchModel):
               ``NORM_NO_CLIP_2_STD`` and supersedes ``landsat_scale_factor``
               (the DN rescale is skipped).
             * ``"auto"`` — decide per sensor group: dataset stats for sensors
-              in ``_DATASET_STATS_SENSORS`` (Landsat) and for SAR whose bands do
+              in ``_DATASET_STATS_SENSORS`` (Landsat, unless
+              ``landsat_scale_factor`` is set) and for SAR whose bands do
               not all declare unit ``db`` or ``linear_power`` (unless
               ``sar_log_scale`` is set), pretrained for the rest.
         sensor_remap: Optional dict mapping sensor names to alternate routing
@@ -505,7 +506,9 @@ class OlmoEarthBenchModel(BenchModel):
                 if sar_log_scale is not None
                 else all(self.bands[i].unit == "linear_power" for i in g["src_indices"])
             )
-            g["dataset_stats"] = g["sensor"] in _DATASET_STATS_SENSORS or (
+            g["dataset_stats"] = (
+                g["sensor"] in _DATASET_STATS_SENSORS and landsat_scale_factor is None
+            ) or (
                 g["sensor"] in SAR_SENSORS
                 and sar_log_scale is None
                 and not {self.bands[i].unit for i in g["src_indices"]} <= _PRETRAINED_SAR_UNITS
