@@ -322,14 +322,17 @@ def test_s2_l1c_feeds_the_13_band_specialists_in_their_own_order() -> None:
     assert routes["kenya-croptype"][-1] == "coastal_aerosol"
 
 
-@pytest.mark.parametrize("dataset", ["benv2", "treesatai"])
-def test_sar_and_optical_specialists_get_their_own_sensor(dataset: str) -> None:
+@pytest.mark.parametrize(
+    ("dataset", "vv", "vh"),
+    [("benv2", "vv", "vh"), ("treesatai", "vv", "vh"), ("pastis", "vv_asc", "vh_asc")],
+)
+def test_sar_and_optical_specialists_get_their_own_sensor(dataset: str, vv: str, vh: str) -> None:
     bands = get_bench_dataset_class(dataset).resolve_band_specs("all")
     routes = _routes(bands)
-    assert routes["bigearthnet"][:2] == ["vh", "vv"]
-    assert routes["bigearthnet-S1"] == ["vh", "vv", ("-", "vh", "vv")]
-    assert routes["sen12ms-s1"] == ["vv", "vh", ("-", "vv", "vh")]
-    assert routes["caffe"] == ["vv"] * 3
+    assert routes["bigearthnet"][:2] == [vh, vv]
+    assert routes["bigearthnet-S1"] == [vh, vv, ("-", vh, vv)]
+    assert routes["sen12ms-s1"] == [vv, vh, ("-", vv, vh)]
+    assert routes["caffe"] == [vv] * 3
 
 
 def test_unnamed_sar_channels_are_reached_only_by_the_fallback() -> None:
