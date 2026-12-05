@@ -1,12 +1,15 @@
 """Balanced few-shot training sets and C selection inside an episode."""
 
 from typing import cast
+from unittest import mock
 
 import numpy as np
 import pytest
+from sklearn.model_selection import StratifiedKFold
 
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.few_shot import few_shot_indices
+from geo_eval_harness.linear import LogisticRegression
 from geo_eval_harness.main import (
     ResultMetadata,
     evaluate_few_shot_episode,
@@ -82,6 +85,49 @@ def test_episode_results_do_not_depend_on_the_feature_scale(shots: int) -> None:
         return metric, c, calibration["ece"]
 
     assert run(1e3) == pytest.approx(run(1.0))
+
+
+@pytest.mark.parametrize("feature_standardize", [False, True])
+def test_few_shot_cv_fits_preprocessing_inside_each_fold(*, feature_standardize: bool) -> None:
+    """Perturbing a fold's held-out features must not alter that fold's training features."""
+    cfg = RunConfig.model_validate(
+        {
+            "model": {"name": "rcf"},
+            "datasets": ["m-eurosat"],
+            "runtime": {"device": "cpu"},
+            "classification": {"feature_standardize": feature_standardize},
+        }
+    )
+    train, test = _separable(2, seed=0), _separable(4, seed=1)
+    _, held_idx = next(
+        StratifiedKFold(n_splits=2, shuffle=True, random_state=0).split(
+            train.features, train.labels
+        )
+    )
+
+    def first_fold_fit_features(features: np.ndarray) -> np.ndarray:
+        seen: list[np.ndarray] = []
+        orig_fit = LogisticRegression.fit
+
+        def record_fit(self, X, y):
+            seen.append(X.numpy().copy())
+            return orig_fit(self, X, y)
+
+        episode = FeatureSplits(
+            FeatureSplit(features, train.labels),
+            FeatureSplit(test.features[:0], test.labels[:0]),
+            test,
+        )
+        with mock.patch.object(LogisticRegression, "fit", record_fit):
+            evaluate_few_shot_episode(episode, [1.0], cfg, shots=2, episode_seed=0)
+        return seen[0]
+
+    perturbed = train.features.copy()
+    perturbed[held_idx] = perturbed[held_idx] * 100.0 + 500.0
+    np.testing.assert_array_equal(
+        first_fold_fit_features(train.features),
+        first_fold_fit_features(perturbed),
+    )
 
 
 def test_runs_without_few_shot_episodes_never_read_the_labels() -> None:
