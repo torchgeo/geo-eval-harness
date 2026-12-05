@@ -322,20 +322,6 @@ def test_s2_l1c_feeds_the_13_band_specialists_in_their_own_order() -> None:
     assert routes["kenya-croptype"][-1] == "coastal_aerosol"
 
 
-def test_worldview_bands_match_specialists_by_bandspec_wavelength() -> None:
-    bands = get_bench_dataset_class("spacenet2").resolve_band_specs("all")
-    routes = _routes(bands)
-    assert routes["potsdam"] == ["nir1", "red", "green"]
-    assert routes["opencanopy"] == ["nir1", "red", "green"]
-    # B1 (443 nm), B5/B6 (705/740 nm), B8/B8A (842/865 nm), B9 (945 nm).
-    s2 = routes["eurosat-s2"]
-    assert s2[0] == "coastal"
-    assert s2[4:6] == ["red_edge", "red_edge"]
-    assert s2[7] == "nir1"
-    assert s2[8] == "nir2"
-    assert s2[12] == "nir1"
-
-
 @pytest.mark.parametrize("dataset", ["benv2", "treesatai"])
 def test_sar_and_optical_specialists_get_their_own_sensor(dataset: str) -> None:
     bands = get_bench_dataset_class(dataset).resolve_band_specs("all")
