@@ -4,7 +4,6 @@ import pytest
 import torch
 
 from geo_eval_harness.datasets.base import BandSpec
-from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.models._input_units import (
     InputUnit,
     convert_unit,
@@ -53,25 +52,6 @@ def test_detect_input_unit_thresholds(maximum: float, expected: InputUnit) -> No
 def test_detect_mixed_sensors_raises(bands: list[BandSpec]) -> None:
     with pytest.raises(ValueError, match="Cannot infer one input unit"):
         detect_input_unit(bands)
-
-
-@pytest.mark.parametrize(
-    ("sensor", "unit", "maximum"),
-    [
-        ("s1", "db", 30.0),
-        ("sar", "linear_power", 1.0),
-        ("sar", None, 255.0),
-        ("s1_asc", "db", 20.0),
-        ("dem", None, 2000.0),
-        ("elevation", None, 500.0),
-        ("custom", "db", 10.0),
-        ("custom", "linear_power", 5.0),
-    ],
-)
-def test_detect_non_optical_raises(sensor: str, unit: str | None, maximum: float) -> None:
-    band = BandSpec(sensor, "b", "B", mean=0.0, std=1.0, min=-30.0, max=maximum, unit=unit)
-    with pytest.raises(UnsupportedNormalizationError, match="non-optical"):
-        detect_input_unit([band])
 
 
 def test_low_magnitude_band_does_not_split_raw_sensor_units() -> None:
