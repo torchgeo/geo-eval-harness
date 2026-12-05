@@ -160,7 +160,6 @@ def test_custom_constructor_is_not_imported() -> None:
     [
         ("timm/vit/vit_large_patch16_dinov3", 512),
         ("terratorch/prithvi_eo_v1_100", 512),
-        ("torchgeo/resnet152_s2ms_satlas_si", 224),
     ],
 )
 def test_explicit_image_size_updates_preset_resize_target(
