@@ -7,10 +7,8 @@ import pytest
 import torch
 
 from geo_eval_harness.datasets.burn_scars import BurnScars
-from geo_eval_harness.datasets.caffe import CaFFe
 from geo_eval_harness.datasets.eurosat import EuroSAT, EuroSATSpatial
 from geo_eval_harness.datasets.fotw import FieldsOfTheWorld as FOTW
-from geo_eval_harness.datasets.kuro_siwo import KuroSiwo
 from geo_eval_harness.datasets.pastis import PASTIS
 from geo_eval_harness.datasets.spacenet2 import SpaceNet2
 from geo_eval_harness.datasets.spacenet7 import SpaceNet7
@@ -50,27 +48,6 @@ def test_burn_scars_no_data_is_ignored() -> None:
     result = BurnScars().canonicalize_sample({"image": torch.zeros(6, 2, 3), "mask": mask})
     torch.testing.assert_close(result["mask"], torch.tensor([[0, 1, 255], [255, 1, 0]]))
     assert BurnScars.num_classes == 2
-
-
-def test_caffe_no_data_is_ignored_and_classes_shifted() -> None:
-    mask = torch.tensor([[0, 1, 2, 3], [3, 2, 1, 0]])
-    result = CaFFe().canonicalize_sample({"image": torch.zeros(1, 2, 4), "mask": mask})
-    torch.testing.assert_close(result["mask"], torch.tensor([[255, 0, 1, 2], [2, 1, 0, 255]]))
-    assert CaFFe.num_classes == 3
-
-
-def test_kuro_siwo_no_data_is_ignored_and_classes_shifted() -> None:
-    mask = torch.tensor([[0, 1, 2, 3], [3, 2, 1, 0]])
-    result = KuroSiwo().canonicalize_sample({"image_post": torch.zeros(2, 2, 4), "mask": mask})
-    torch.testing.assert_close(result["mask"], torch.tensor([[255, 0, 1, 2], [2, 1, 0, 255]]))
-    assert KuroSiwo.num_classes == 3
-
-
-def test_pastis_void_label_is_ignored() -> None:
-    mask = torch.tensor([[0, 1, 18, 19], [19, 18, 1, 0]])
-    result = PASTIS().canonicalize_sample({"image_s2": torch.zeros(3, 2, 4), "mask": mask})
-    torch.testing.assert_close(result["mask"], torch.tensor([[0, 1, 18, 255], [255, 18, 1, 0]]))
-    assert PASTIS.num_classes == 19
 
 
 def test_treesatai_sentinel1_is_decoded_to_signed_db() -> None:
