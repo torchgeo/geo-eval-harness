@@ -300,6 +300,20 @@ class TestProfileCommand:
         assert record["model_config"]["kwargs"] == profile_config.model.kwargs
         assert record["model_config"]["input"]["normalization"] == normalization
 
+    def test_profile_records_model_effective_normalization(
+        self, profile_config: ProfileConfig, profile_runtime: _Runtime
+    ) -> None:
+        profile_config.model = ModelConfig(
+            name="imagestats", target="geo_eval_harness.models.ImageStatsBench"
+        )
+        profile_config.input = profile_config.input.model_copy(update={"normalization": "dataset"})
+        profile_runtime.build.side_effect = build_model
+
+        record = profile_runtime.record(profile_config)
+
+        assert record["normalization"] == "identity"
+        assert record["input_normalization"] == "identity"
+
     @pytest.mark.parametrize("bands", ["all", ["nir", "red"]])
     def test_profile_passes_input_options_and_band_order(
         self, profile_config: ProfileConfig, profile_runtime: _Runtime, bands: str | list[str]
