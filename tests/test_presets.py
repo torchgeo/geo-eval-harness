@@ -197,6 +197,21 @@ def test_scalemae_constructor_uses_resolved_dataset_grid(
     assert received["res"] == 3.5
 
 
+def test_scalemae_presets_share_dataset_res_and_image_size_overrides() -> None:
+    base = load_model_preset(ModelConfig(name="torchgeo/scalemae_large_fmow"))
+    cls = load_model_preset(ModelConfig(name="torchgeo/scalemae_large_fmow_cls"))
+    assert set(base.dataset_overrides) == set(cls.dataset_overrides)
+    assert "eurosat" in base.dataset_overrides
+    for dataset in base.dataset_overrides:
+        base_ds = base.for_dataset(dataset)
+        cls_ds = cls.for_dataset(dataset)
+        assert cls_ds.kwargs["res"] == base_ds.kwargs["res"]
+        assert cls_ds.input.image_size == base_ds.input.image_size
+        assert cls_ds.kwargs["pool"] == "cls"
+    assert base.for_dataset("eurosat").kwargs["res"] == 3.5
+    assert base.for_dataset("eurosat").input.image_size == 64
+
+
 @pytest.mark.parametrize(
     ("resized_from", "message"),
     [(None, "size before the resize"), ((512, 256), "512x256")],
