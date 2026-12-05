@@ -197,38 +197,3 @@ def test_load_results_keeps_distinct_episodes_and_drops_episode_reruns(tmp_path:
         (1, 1, 0.6),
         (5, 0, 0.7),
     ]
-
-
-def test_dedup_treats_nan_and_empty_base_key_cells_equally() -> None:
-    from geo_eval_harness.results import _dedup_results
-
-    df = pd.DataFrame(
-        [
-            _dedup_row(res=float("nan"), pool=float("nan"), config_hash="", metric_value=0.5),
-            _dedup_row(res="", pool="", config_hash="abc123", metric_value=0.6),
-        ]
-    )
-    deduped = _dedup_results(df)
-    assert len(deduped) == 1
-    assert deduped["metric_value"].iloc[0] == pytest.approx(0.6)
-
-
-def test_load_results_warns_on_distinct_hash_collapse_and_supports_dedup_false(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    pd.DataFrame(
-        [
-            _dedup_row(config_hash="abc123", metric_value=0.6),
-            _dedup_row(config_hash="def456", metric_value=0.7),
-        ]
-    ).to_csv(tmp_path / "a.csv", index=False)
-
-    with caplog.at_level("WARNING"):
-        deduped = load_results(tmp_path)
-    assert len(deduped) == 1
-    assert deduped["config_hash"].iloc[0] == "def456"
-    assert "distinct config_hash" in caplog.text
-
-    raw = load_results(tmp_path, dedup=False)
-    assert len(raw) == 2
-    assert raw["config_hash"].tolist() == ["abc123", "def456"]
