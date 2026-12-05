@@ -596,6 +596,23 @@ def test_clay_gsd_accounts_for_the_pipelines_resize(mock_registry: dict[str, Any
     assert TerraTorchClayBench.wants_gsd_scale
 
 
+def test_clay_gsd_accounts_for_internal_target_size_resize(mock_registry: dict[str, Any]) -> None:
+    """Internal resize to target_size scales the GSD passed to the Clay backbone."""
+    bands = _bands(["b02", "b03", "b04"])
+    model = TerraTorchClayBench(
+        bands=bands, normalization="identity", target_size=256, gsd_scale=64 / 224
+    )
+    model.forward_patch_features(torch.zeros(1, 3, 224, 224))
+    assert float(mock_registry["instances"][-1].last_forward_kwargs["gsd"]) == pytest.approx(2.5)
+
+    unresized = TerraTorchClayBench(bands=bands, normalization="identity", target_size=256)
+    unresized.forward_patch_features(torch.zeros(1, 3, 64, 64))
+    assert float(mock_registry["instances"][-1].last_forward_kwargs["gsd"]) == pytest.approx(2.5)
+
+    with pytest.raises(ValueError, match="one ground resolution"):
+        unresized.forward_patch_features(torch.zeros(1, 3, 64, 128))
+
+
 def test_clay_preset_receives_gsd_scale_from_the_resize(mock_registry: dict[str, Any]) -> None:
     from geo_eval_harness.config.presets import build_model, load_model_preset
     from geo_eval_harness.config.schema import ModelConfig
@@ -605,6 +622,19 @@ def test_clay_preset_receives_gsd_scale_from_the_resize(mock_registry: dict[str,
         preset, bands=_bands(["b02", "b03", "b04"]), normalization="identity", resized_from=(64, 64)
     )
     assert model.gsd == pytest.approx(2.5)
+
+
+@pytest.mark.parametrize(
+    "preset_name",
+    ["terratorch/clay_v1", "terratorch/clay_v1_cls", "terratorch/clay_v1_5_cls"],
+)
+def test_all_clay_presets_share_clay_v15_dataset_gsd_overrides(preset_name: str) -> None:
+    from geo_eval_harness.config.presets import load_model_preset
+    from geo_eval_harness.config.schema import ModelConfig
+
+    reference = load_model_preset(ModelConfig(name="terratorch/clay_v1_5")).dataset_overrides
+    overrides = load_model_preset(ModelConfig(name=preset_name)).dataset_overrides
+    assert overrides == reference
 
 
 def test_clay_v15_preset_uses_native_gsd_of_sub_metre_datasets(
