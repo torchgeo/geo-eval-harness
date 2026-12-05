@@ -59,6 +59,18 @@ def test_catalog_covers_new_models_and_declared_sar_input() -> None:
     assert all((job.source, job.bands) == ("kuro_siwo", "all") for job in sar)
 
 
+def test_terramind_s2_presets_schedule_only_multispectral_jobs() -> None:
+    jobs = sweep.build_jobs(
+        ["terratorch/terramind_v1_base", "terratorch/terramind_v1_large"],
+        [224],
+        [],
+    )
+    assert [(job.preset, job.source, job.bands) for job in jobs] == [
+        ("terratorch/terramind_v1_base", "cloudsen12", "all"),
+        ("terratorch/terramind_v1_large", "cloudsen12", "all"),
+    ]
+
+
 def test_sweep_changes_wrapper_resolution_without_changing_encoder_patch_stride(
     tmp_path: Path,
 ) -> None:

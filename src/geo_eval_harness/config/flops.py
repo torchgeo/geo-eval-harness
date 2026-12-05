@@ -41,8 +41,10 @@ def flops_band_inputs(
         if order:
             return ("kuro_siwo" if order == S1_BANDS else "cloudsen12"), ["all"]
     modality = kwargs.get("modality")
-    if modality in ("s1", "S1GRD"):
+    if modality in ("s1", "S1GRD", "S1RTC"):
         return "kuro_siwo", ["all"]
+    if modality == "S2L2A":
+        return "cloudsen12", [multispectral]
     if preset.flops_band_config == "sar":
         return "kuro_siwo", ["all"]
     if preset.flops_band_config is not None:

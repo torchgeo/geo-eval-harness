@@ -48,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 # TerraMind's modality selects its tokenizer, band table, and normalization.
 _MODALITY_FOR_BAND_CONFIG = {"rgb": "RGB", "s2": "S2L2A"}
+_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
+_SAR_ONLY_SENSORS = frozenset({"s1", "sar", "dem"})
 
 # Appending rows with other names or another order rewrites an existing compute_cost.csv.
 _COLUMNS = (
@@ -117,6 +119,17 @@ def _is_terramind(preset: ModelPreset) -> bool:
     return "TerraMind" in preset.target
 
 
+def _expected_terramind_modality(
+    band_config: str, band_specs: list[BandSpec], declared: str
+) -> str:
+    """Return the TerraMind modality compatible with ``band_config`` and ``band_specs``."""
+    if band_config in _MODALITY_FOR_BAND_CONFIG:
+        return _MODALITY_FOR_BAND_CONFIG[band_config]
+    if band_specs and all(spec.sensor in _SAR_ONLY_SENSORS for spec in band_specs):
+        return declared if declared in _SAR_MODALITIES else "S1GRD"
+    return "S2L2A"
+
+
 def _build_model(
     preset: ModelPreset,
     band_specs: list[BandSpec],
@@ -127,7 +140,7 @@ def _build_model(
     if _is_terramind(preset):
         # A modality/channel mismatch can silently select the wrong band table.
         declared = str(preset.kwargs.get("modality", "S2L2A"))
-        expected = _MODALITY_FOR_BAND_CONFIG.get(band_config, declared)
+        expected = _expected_terramind_modality(band_config, band_specs, declared)
         if declared != expected:
             raise ValueError(
                 f"TerraMind modality {declared!r} does not match band config "
@@ -449,12 +462,12 @@ def main(config: FlopsConfig) -> None:
     resumed = False
 
     for band_config in cfg.input.band_configs:
+        band_specs = band_specs_for[band_config]
         if _is_terramind(preset):
             declared = str(preset.kwargs.get("modality", "S2L2A"))
-            if declared != _MODALITY_FOR_BAND_CONFIG.get(band_config, declared):
+            if declared != _expected_terramind_modality(band_config, band_specs, declared):
                 continue
 
-        band_specs = band_specs_for[band_config]
         n_channels = len(band_specs)
 
         model = _build_model(preset, band_specs, normalization, band_config)

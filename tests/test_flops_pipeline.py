@@ -349,10 +349,23 @@ def test_build_model_propagates_real_failures(error, monkeypatch):
     assert exc.value is error
 
 
-def test_terramind_modality_mismatch_is_rejected():
-    cfg = ModelPreset(target="example.TerraMind", name="example", kwargs={"modality": "S2L2A"})
+@pytest.mark.parametrize(
+    ("modality", "band_config", "band_source"),
+    [
+        ("S2L2A", "rgb", "cloudsen12"),
+        ("RGB", "all", "cloudsen12"),
+        ("S1GRD", "all", "cloudsen12"),
+        ("S2L2A", "all", "kuro_siwo"),
+    ],
+)
+def test_terramind_modality_mismatch_is_rejected(
+    modality: str, band_config: str, band_source: str
+) -> None:
+    bench = get_bench_dataset_class(band_source)()
+    bands = bench.select_band_specs(bench.rgb_bands if band_config == "rgb" else None)
+    cfg = ModelPreset(target="example.TerraMind", name="example", kwargs={"modality": modality})
     with pytest.raises(ValueError, match="does not match band config"):
-        _build_model(cfg, [], "identity", "rgb")
+        _build_model(cfg, bands, "identity", band_config)
 
 
 @pytest.fixture
@@ -735,14 +748,28 @@ def test_measure_backbone_propagates_oom_at_batch_one(monkeypatch: pytest.Monkey
         )
 
 
-@pytest.mark.parametrize(("modality", "expected_band"), [("RGB", "rgb"), ("S2L2A", "s2")])
+@pytest.mark.parametrize(
+    ("modality", "band_configs", "band_source", "expected_band"),
+    [
+        ("RGB", ["rgb", "all"], "cloudsen12", "rgb"),
+        ("S2L2A", ["rgb", "s2"], "cloudsen12", "s2"),
+        ("S2L2A", ["rgb", "all"], "cloudsen12", "all"),
+        ("S1GRD", ["all"], "kuro_siwo", "all"),
+    ],
+)
 def test_terramind_pipeline_preserves_name_and_measures_only_its_modality(
-    flops_run: FlopsRun, modality: str, expected_band: str
+    flops_run: FlopsRun,
+    modality: str,
+    band_configs: list[str],
+    band_source: str,
+    expected_band: str,
 ) -> None:
     config, rows, _ = flops_run
     config.model = ModelConfig(
         name="tt_terramind_v1_base_rgb", target="example.TerraMind", kwargs={"modality": modality}
     )
+    config.input.band_source = band_source
+    config.input.band_configs = band_configs
     main(config)
     assert {row["band_config"] for row in rows} == {expected_band}
     assert {row["name"] for row in rows} == {"tt_terramind_v1_base_rgb"}
