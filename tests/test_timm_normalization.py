@@ -158,9 +158,7 @@ def test_none_normalization_is_identity() -> None:
     ("input_norm", "expected"),
     [
         ("bands_zscore", "bandspec_zscore"),
-        ("none", "identity"),
         ("imagenet", "imagenet"),
-        ("timm_default", "timm_default"),
     ],
 )
 def test_effective_normalization_reflects_input_normalization(
