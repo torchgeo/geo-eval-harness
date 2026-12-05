@@ -43,13 +43,15 @@ def build_jobs() -> list[Job]:
                 if size is None and interp != "bilinear":
                     continue
 
+                input_norm: Literal["dataset", "none"] = "none" if norm == "none" else "dataset"
+                kwargs = {} if norm in ("bands_zscore", "none") else {"input_normalization": norm}
                 config, preset = resolve_run_config(
                     RunConfig(
-                        model=ModelConfig(
-                            name="timm/resnet18", kwargs={"input_normalization": norm}
-                        ),
+                        model=ModelConfig(name="timm/resnet18", kwargs=kwargs),
                         datasets=["m-eurosat"],
-                        input=InputConfig(image_size=size, interpolation=interp),
+                        input=InputConfig(
+                            image_size=size, interpolation=interp, normalization=input_norm
+                        ),
                         classification=ClassificationConfig(
                             linear=LinearConfig(refit_train_val=False)
                         ),
