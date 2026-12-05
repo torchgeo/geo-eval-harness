@@ -200,6 +200,45 @@ def test_narrow_nir_and_landsat_without_wavelength_metadata():
     assert record["sources"][0]["channel"] == 1
 
 
+def test_landsat_c2_l2_dn_indices_remove_additive_offset():
+    bands = [
+        BandSpec(
+            "landsat",
+            name,
+            name.upper(),
+            mean=10000.0,
+            std=4000.0,
+            min=0.0,
+            max=65454.0,
+            unit="landsat_c2_l2_dn",
+        )
+        for name in ("red", "green", "nir", "swir1", "swir2")
+    ]
+    # DN 10000 -> 0.075, 12000 -> 0.130, 18000 -> 0.295, 14000 -> 0.185, 8000 -> 0.020
+    images = torch.tensor([10000.0, 12000.0, 18000.0, 14000.0, 8000.0]).reshape(1, 5, 1, 1)
+    model = HandcraftedBench(bands, level=1)
+    values = model(images)
+    assert _column(model, values, "landsat.index.ndvi.mean").item() == pytest.approx(
+        (0.295 - 0.075) / (0.295 + 0.075)
+    )
+    assert _column(model, values, "landsat.index.ndwi.mean").item() == pytest.approx(
+        (0.130 - 0.295) / (0.130 + 0.295)
+    )
+    assert _column(model, values, "landsat.index.ndbi.mean").item() == pytest.approx(
+        (0.185 - 0.295) / (0.185 + 0.295)
+    )
+    assert _column(model, values, "landsat.index.nbr.mean").item() == pytest.approx(
+        (0.295 - 0.020) / (0.295 + 0.020)
+    )
+    # Non-identity normalization already transformed inputs out of raw Landsat DN.
+    zscored = HandcraftedBench(bands, level=1, normalization="bandspec_zscore")
+    zvalues = zscored(images)
+    z_red, z_nir = (10000.0 - 10000.0) / 4000.0, (18000.0 - 10000.0) / 4000.0
+    assert _column(zscored, zvalues, "landsat.index.ndvi.mean").item() == pytest.approx(
+        (z_nir - z_red) / (z_nir + z_red)
+    )
+
+
 @pytest.mark.parametrize("device", DEVICES)
 def test_ratios_zero_cancellation_and_scale_invariance(device):
     first = torch.tensor([0.0, 2, 2, 1e-20, 1e30, 1], device=device)
