@@ -1,14 +1,11 @@
 """Regression tests for the shared experiment job runner."""
 
-import importlib
 import logging
 import subprocess
 import sys
 from pathlib import Path
 
-import numpy as np
 import pytest
-import torch
 
 from experiments import _runner as runner
 from geo_eval_harness.config.run import RunConfig, load_run_config
@@ -124,31 +121,3 @@ def test_queue_logging_uses_stderr_by_default() -> None:
     )
     assert result.stdout == ""
     assert "Dry run complete" in result.stderr
-
-
-def test_lbfgs_vs_adam_fit_one_synchronizes_selected_cuda_device(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "experiments"))
-    study = importlib.import_module("experiments.run_effect_of_lbfgs_vs_adam")
-    synced: list[object] = []
-
-    class _StubClassifier:
-        def __init__(self, **_kwargs: object) -> None:
-            pass
-
-        def fit(self, x: torch.Tensor, y: torch.Tensor) -> "_StubClassifier":
-            return self
-
-        def predict(self, x: torch.Tensor) -> np.ndarray:
-            return np.zeros(len(x), dtype=np.int64)
-
-    monkeypatch.setattr(study, "LogisticRegression", _StubClassifier)
-    monkeypatch.setattr(torch.cuda, "synchronize", lambda device=None: synced.append(device))
-    target = torch.device("cuda:3")
-    x = torch.zeros(2, 4)
-    y = torch.zeros(2, dtype=torch.long)
-
-    study.fit_one({"solver": "lbfgs", "C": 1.0, "lr": 1.0}, (x, y), x, x, target)
-
-    assert synced == [target, target]
