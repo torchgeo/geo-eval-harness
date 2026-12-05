@@ -88,9 +88,20 @@ def test_convert_unit_pairs(src: InputUnit, dst: InputUnit, value: float, expect
     assert torch.allclose(result, torch.tensor([expected]))
 
 
-def test_rgb_display_scale_stretches_reflectance_like_s2_dn() -> None:
-    display = to_rgb_display_scale(torch.tensor([0.1779]), InputUnit.REFLECTANCE_0_1)
-    assert torch.allclose(display, torch.tensor([0.5]))
+@pytest.mark.parametrize(
+    ("src", "value", "expected"),
+    [
+        (InputUnit.REFLECTANCE_0_1, 0.1779, 0.5),
+        (InputUnit.S2_DN, 1779.0, 0.5),
+        (InputUnit.LANDSAT_C2_L2_DN, 10000.0, 750.0 / 3558.0),
+        (InputUnit.UINT8, 127.5, 0.5),
+    ],
+)
+def test_rgb_display_scale_stretches_reflectance_like_s2_dn(
+    src: InputUnit, value: float, expected: float
+) -> None:
+    display = to_rgb_display_scale(torch.tensor([value]), src)
+    assert torch.allclose(display, torch.tensor([expected]))
 
 
 def test_detect_landsat_c2_l2_dn_from_declared_unit() -> None:
