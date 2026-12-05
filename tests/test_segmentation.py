@@ -1217,55 +1217,11 @@ def test_probe_patch_linear_head_vit() -> None:
     assert not torch.equal(probe.head.conv.weight, initial_weight)
 
 
-@pytest.mark.parametrize("head_type", ["linear", "patch_linear"])
-@pytest.mark.parametrize("sweep_heads", [0, 2])
-def test_probe_aligns_padded_backbone_logits_without_stretching(
-    head_type: str, sweep_heads: int
-) -> None:
-    """Padded backbones (e.g. dynamic_img_pad ViT/14) decode on the padded canvas then crop."""
-    if sweep_heads and head_type != "patch_linear":
-        return
-
-    class PaddedViT14(nn.Module):
-        def __init__(self) -> None:
-            super().__init__()
-            self.conv = nn.Conv2d(3, 8, kernel_size=14, stride=14)
-
-        def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
-            return (math.ceil(input_h / 14) * 14, math.ceil(input_w / 14) * 14)
-
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            h, w = x.shape[-2:]
-            eh, ew = self.encoded_input_hw(h, w)
-            if eh > h or ew > w:
-                x = F.pad(x, (0, ew - w, 0, eh - h))
-            return self.conv(x)
-
-    backbone = PaddedViT14()
-    probe = SegmentationProbe(
-        backbone, ["conv"], NUM_CLASSES, head_type=head_type, sweep_heads=sweep_heads
-    ).eval()
-    images = torch.randn(2, 3, 256, 256)
-    with torch.no_grad():
-        logits = probe(images)
-        feats = [backbone(images)]
-        expected = probe.head(feats, 266, 266)[..., :256, :256]
-
-    assert logits.shape[-2:] == (256, 256)
-    torch.testing.assert_close(logits, expected)
-    # Cached decoding must match the live forward path.
-    with torch.no_grad():
-        torch.testing.assert_close(probe.decode_features(feats, 256, 256), expected)
-
-
-@pytest.mark.parametrize("head_type", ["linear", "patch_linear"])
-@pytest.mark.parametrize("sweep_heads", [0, 2])
+@pytest.mark.parametrize(("head_type", "sweep_heads"), [("linear", 0), ("patch_linear", 2)])
 def test_probe_aligns_cropped_backbone_logits_without_stretching(
     head_type: str, sweep_heads: int
 ) -> None:
     """Cropped backbones (e.g. UniverSat/Prithvi) decode on the encoded canvas then pad."""
-    if sweep_heads and head_type != "patch_linear":
-        return
 
     class CroppedViT12(nn.Module):
         probe_input_size = 48

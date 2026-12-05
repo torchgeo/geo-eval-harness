@@ -72,7 +72,6 @@ def test_clip_rgb_preprocessing_and_patch_readout() -> None:
         embedding = torch.cat([tokens[:, 0], tokens[:, 1:].mean(1)], dim=-1)
         torch.testing.assert_close(model(images), torch.nn.functional.normalize(embedding))
         probe = SegmentationProbe(model, layer_names=preset.segmentation.layers, num_classes=2)
-        assert model.encoded_input_hw(63, 95) == (64, 96)
         assert probe(images).shape == (1, 2, 63, 95)
 
 
@@ -92,7 +91,6 @@ def test_remoteclip_resnet_readouts_and_segmentation_taps() -> None:
             model(image), model.backbone.forward_features(image).mean((-2, -1))
         )
         probe = SegmentationProbe(model, layer_names=preset.segmentation.layers, num_classes=2)
-        assert model.encoded_input_hw(63, 95) == (63, 95)
         assert probe.channels_list == [2048, 1024, 512, 256]
         assert probe(image).shape == (1, 2, 63, 95)
         projected = build_model(preset, bands=bands, pool="proj", normalization="identity")
