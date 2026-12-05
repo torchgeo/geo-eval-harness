@@ -66,3 +66,24 @@ def test_compute_reference_keeps_the_cohort_covering_the_most_models() -> None:
     selected = classification_compute_reference(pd.DataFrame(rows))
     assert selected.name.tolist() == ["first", "second", "third"]
     assert selected.timing_batch_size.eq(1).all()
+
+
+def test_compute_reference_retains_undated_models_alongside_dated_models() -> None:
+    shared = {
+        "band_config": "rgb",
+        "image_size": 224,
+        "task": "classification",
+        "head_type": "",
+        "config_hash": "measured",
+        "gpu_name": "RTX",
+        "precision": "float32",
+        "timing_batch_size": 1,
+    }
+    rows = [
+        {**shared, "name": "dated", "measured_at": "2026-11-12T12:00:00Z", "gflops_backbone": 10},
+        {**shared, "name": "dated", "measured_at": "", "gflops_backbone": 5},
+        {**shared, "name": "undated", "measured_at": "", "gflops_backbone": 7},
+    ]
+    selected = classification_compute_reference(pd.DataFrame(rows))
+    assert selected.name.tolist() == ["dated", "undated"]
+    assert selected.gflops_backbone.tolist() == [10, 7]
