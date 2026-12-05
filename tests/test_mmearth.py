@@ -71,6 +71,26 @@ def test_preset_embedding_and_segmentation_taps() -> None:
     assert len(apply_lora(model, preset.segmentation.lora_target_modules, rank=2, alpha=4.0)) == 24
 
 
+@pytest.mark.parametrize(
+    ("dataset", "expected"),
+    [
+        ("m-eurosat", "l1c"),
+        ("eurosat", "l1c"),
+        ("eurosat-spatial", "l1c"),
+        ("m-brick-kiln", "l1c"),
+        ("m-so2sat", "l1c"),
+        ("so2sat", "l1c"),
+        ("sen1floods11-s2", "l1c"),
+        ("oscd-post", "l1c"),
+        ("benv2", None),
+        ("cloudsen12", None),
+    ],
+)
+def test_preset_selects_l1c_stats_for_l1c_datasets(dataset: str, expected: str | None) -> None:
+    preset = load_model_preset(ModelConfig(name="mmearth/convnextv2_atto")).for_dataset(dataset)
+    assert preset.kwargs.get("s2_level") == expected
+
+
 def test_local_checkpoint_is_verified_before_loading(tmp_path: Path) -> None:
     path = tmp_path / "checkpoint.pth"
     path.write_bytes(b"incomplete checkpoint")

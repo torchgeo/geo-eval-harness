@@ -11,3 +11,13 @@ segmentation:
     - stages.2
     - stages.1
     - stages.0
+dataset_overrides:
+  # Sentinel-2 L1C datasets use MMEarth's L1C pretraining statistics under model normalization.
+  m-eurosat: {kwargs: {s2_level: l1c}}
+  eurosat: {kwargs: {s2_level: l1c}}
+  eurosat-spatial: {kwargs: {s2_level: l1c}}
+  m-brick-kiln: {kwargs: {s2_level: l1c}}
+  m-so2sat: {kwargs: {s2_level: l1c}}
+  so2sat: {kwargs: {s2_level: l1c}}
+  sen1floods11-s2: {kwargs: {s2_level: l1c}}
+  oscd-post: {kwargs: {s2_level: l1c}}
