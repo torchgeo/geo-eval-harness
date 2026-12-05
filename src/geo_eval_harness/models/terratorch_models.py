@@ -311,6 +311,19 @@ class TerraTorchPrithviBench(_TerraTorchBench):
         )
         self.model_bands = selected
 
+    @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the pixel canvas covered by Prithvi's non-overlapping patch embedding."""
+        if self.target_size is not None:
+            return (input_h, input_w)
+        patch_size = getattr(getattr(self.backbone, "patch_embed", None), "patch_size", None)
+        if patch_size is None:
+            return (input_h, input_w)
+        ph, pw = int(patch_size[-2]), int(patch_size[-1])
+        if input_h < ph or input_w < pw:
+            return (input_h, input_w)
+        return ((input_h // ph) * ph, (input_w // pw) * pw)
+
 
 class TerraTorchClayBench(_TerraTorchBench):
     """Clay v1 Base or v1.5 Large, conditioned on per-band ``waves`` (µm) and ``gsd``.

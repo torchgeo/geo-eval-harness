@@ -1217,6 +1217,109 @@ def test_probe_patch_linear_head_vit() -> None:
     assert not torch.equal(probe.head.conv.weight, initial_weight)
 
 
+@pytest.mark.parametrize("head_type", ["linear", "patch_linear"])
+@pytest.mark.parametrize("sweep_heads", [0, 2])
+def test_probe_aligns_padded_backbone_logits_without_stretching(
+    head_type: str, sweep_heads: int
+) -> None:
+    """Padded backbones (e.g. dynamic_img_pad ViT/14) decode on the padded canvas then crop."""
+    if sweep_heads and head_type != "patch_linear":
+        return
+
+    class PaddedViT14(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.conv = nn.Conv2d(3, 8, kernel_size=14, stride=14)
+
+        def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+            return (math.ceil(input_h / 14) * 14, math.ceil(input_w / 14) * 14)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            h, w = x.shape[-2:]
+            eh, ew = self.encoded_input_hw(h, w)
+            if eh > h or ew > w:
+                x = F.pad(x, (0, ew - w, 0, eh - h))
+            return self.conv(x)
+
+    backbone = PaddedViT14()
+    probe = SegmentationProbe(
+        backbone, ["conv"], NUM_CLASSES, head_type=head_type, sweep_heads=sweep_heads
+    ).eval()
+    images = torch.randn(2, 3, 256, 256)
+    with torch.no_grad():
+        logits = probe(images)
+        feats = [backbone(images)]
+        expected = probe.head(feats, 266, 266)[..., :256, :256]
+
+    assert logits.shape[-2:] == (256, 256)
+    torch.testing.assert_close(logits, expected)
+    # Cached decoding must match the live forward path.
+    with torch.no_grad():
+        torch.testing.assert_close(probe.decode_features(feats, 256, 256), expected)
+
+
+@pytest.mark.parametrize("head_type", ["linear", "patch_linear"])
+@pytest.mark.parametrize("sweep_heads", [0, 2])
+def test_probe_aligns_cropped_backbone_logits_without_stretching(
+    head_type: str, sweep_heads: int
+) -> None:
+    """Cropped backbones (e.g. UniverSat/Prithvi) decode on the encoded canvas then pad."""
+    if sweep_heads and head_type != "patch_linear":
+        return
+
+    class CroppedViT12(nn.Module):
+        probe_input_size = 48
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.conv = nn.Conv2d(3, 8, kernel_size=12, stride=12)
+
+        def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+            return ((input_h // 12) * 12, (input_w // 12) * 12)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return self.conv(x)
+
+    backbone = CroppedViT12()
+    probe = SegmentationProbe(
+        backbone, ["conv"], NUM_CLASSES, head_type=head_type, sweep_heads=sweep_heads
+    ).eval()
+    images = torch.randn(2, 3, 64, 64)
+    with torch.no_grad():
+        logits = probe(images)
+        feats = [backbone(images)]
+        encoded_logits = probe.head(feats, 60, 60)
+
+    assert logits.shape[-2:] == (64, 64)
+    torch.testing.assert_close(logits[..., :60, :60], encoded_logits)
+    torch.testing.assert_close(
+        logits[..., 60:, :60], encoded_logits[..., 59:60, :].expand_as(logits[..., 60:, :60])
+    )
+    torch.testing.assert_close(
+        logits[..., :60, 60:], encoded_logits[..., :, 59:60].expand_as(logits[..., :60, 60:])
+    )
+
+
+def test_timm_dynamic_img_pad_backbone_decodes_non_multiple_size_with_patch_linear() -> None:
+    """TimmPatchBenchModel with dynamic_img_pad=True declares its padded canvas."""
+    from geo_eval_harness.models.timm import TimmPatchBenchModel
+    from tests.support.models import bands
+
+    model = TimmPatchBenchModel(
+        bands(3),
+        model_name="vit_tiny_patch16_224",
+        pretrained=False,
+        auto_resize=False,
+        dynamic_img_size=True,
+        dynamic_img_pad=True,
+    )
+    assert model.encoded_input_hw(250, 250) == (256, 256)
+    probe = SegmentationProbe(model, ["blocks.11"], NUM_CLASSES, head_type="patch_linear").eval()
+    with torch.no_grad():
+        logits = probe(torch.randn(1, 3, 250, 250))
+    assert logits.shape == (1, NUM_CLASSES, 250, 250)
+
+
 def test_probe_patch_linear_cached_features():
     images = torch.randn(2, 3, 64, 64)
     masks = torch.randint(0, NUM_CLASSES, (2, 64, 64))
