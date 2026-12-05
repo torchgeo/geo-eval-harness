@@ -1,5 +1,6 @@
 """Remote-sensing CLIP image encoders."""
 
+import math
 from typing import Any, override
 
 import timm
@@ -91,6 +92,14 @@ class CLIPVisionBench(BenchModel):
                 tokens, self.pool, num_prefix_tokens=self.backbone.num_prefix_tokens
             )
         return F.normalize(features, dim=-1) if self.normalize else features
+
+    @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the padded pixel canvas encoded by the ViT patch embedding."""
+        if not self._is_vit:
+            return (input_h, input_w)
+        ph, pw = self.backbone.patch_embed.patch_size
+        return (math.ceil(input_h / ph) * ph, math.ceil(input_w / pw) * pw)
 
     def tokens_to_grid(self, tokens: torch.Tensor) -> torch.Tensor:
         """Restore the actual patch grid for segmentation, including rectangular inputs."""

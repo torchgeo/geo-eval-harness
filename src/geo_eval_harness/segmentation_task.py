@@ -614,7 +614,7 @@ class SegmentationSolver:
                     continue
                 self.optimizer.zero_grad()
                 with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                    logits = self.model.head(features, *input_hw)
+                    logits = self.model.decode_features(features, *input_hw)
                     loss: torch.Tensor = self.criterion(logits, masks)
 
                 self.scaler.scale(loss).backward()
@@ -732,7 +732,7 @@ class SegmentationSolver:
             for features, masks in self._cached_batches(data, batch_size):
                 check_finite_features(features)
                 with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                    logits = self.model.head(features, *input_hw)
+                    logits = self.model.decode_features(features, *input_hw)
                 yield logits, masks
             return
 
