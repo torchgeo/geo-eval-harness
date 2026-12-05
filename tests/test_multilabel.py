@@ -99,6 +99,28 @@ def test_chunked_search_matches_exact_neighbors(monkeypatch: pytest.MonkeyPatch)
     np.testing.assert_array_equal(np.sort(found, axis=1), np.sort(expected, axis=1))
 
 
+@pytest.mark.parametrize("case", ["offset", "bimodal"])
+def test_knn_avoids_cancellation_on_large_norm_features(case: str) -> None:
+    """Large shared offsets and zero-mean large-norm clusters must match exact Euclidean KNN."""
+    rng = np.random.default_rng(7)
+    if case == "offset":
+        train = (1e5 + rng.standard_normal((100, 32))).astype(np.float32)
+        queries = (1e5 + rng.standard_normal((20, 32))).astype(np.float32)
+    else:
+        half = rng.standard_normal((50, 32)) * 1e-2
+        train = np.vstack([1e4 + half, -1e4 - half]).astype(np.float32)
+        queries = (1e4 + rng.standard_normal((20, 32)) * 1e-2).astype(np.float32)
+
+    found = (
+        KNNClassifier(n_neighbors=5)
+        .fit(train, np.zeros(len(train), dtype=np.int64))
+        ._search(queries)
+    )
+    diff = queries[:, None].astype(np.float64) - train[None].astype(np.float64)
+    expected = np.argsort((diff * diff).sum(axis=2), axis=1)[:, :5]
+    np.testing.assert_array_equal(np.sort(found, axis=1), np.sort(expected, axis=1))
+
+
 class TestKNNClassifier:
     def test_k_clamped_to_train_size(self):
         rng = np.random.default_rng(0)
