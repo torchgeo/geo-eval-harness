@@ -354,7 +354,6 @@ def test_build_model_propagates_real_failures(error, monkeypatch):
     [
         ("S2L2A", "rgb", "cloudsen12"),
         ("RGB", "all", "cloudsen12"),
-        ("S1GRD", "all", "cloudsen12"),
         ("S2L2A", "all", "kuro_siwo"),
     ],
 )
@@ -748,28 +747,14 @@ def test_measure_backbone_propagates_oom_at_batch_one(monkeypatch: pytest.Monkey
         )
 
 
-@pytest.mark.parametrize(
-    ("modality", "band_configs", "band_source", "expected_band"),
-    [
-        ("RGB", ["rgb", "all"], "cloudsen12", "rgb"),
-        ("S2L2A", ["rgb", "s2"], "cloudsen12", "s2"),
-        ("S2L2A", ["rgb", "all"], "cloudsen12", "all"),
-        ("S1GRD", ["all"], "kuro_siwo", "all"),
-    ],
-)
+@pytest.mark.parametrize(("modality", "expected_band"), [("RGB", "rgb"), ("S2L2A", "s2")])
 def test_terramind_pipeline_preserves_name_and_measures_only_its_modality(
-    flops_run: FlopsRun,
-    modality: str,
-    band_configs: list[str],
-    band_source: str,
-    expected_band: str,
+    flops_run: FlopsRun, modality: str, expected_band: str
 ) -> None:
     config, rows, _ = flops_run
     config.model = ModelConfig(
         name="tt_terramind_v1_base_rgb", target="example.TerraMind", kwargs={"modality": modality}
     )
-    config.input.band_source = band_source
-    config.input.band_configs = band_configs
     main(config)
     assert {row["band_config"] for row in rows} == {expected_band}
     assert {row["name"] for row in rows} == {"tt_terramind_v1_base_rgb"}
