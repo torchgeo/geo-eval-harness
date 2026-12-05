@@ -34,6 +34,7 @@ from geo_eval_harness.config.schema import ModelConfig
         {"segmentation": {"heads": None}},
         {"segmentation": {"neck_policy": "other"}},
         {"segmentation": {"band_configs": ["s2", "s2"]}},
+        {"input": {"band_configs": ["rgb"]}, "segmentation": {"band_configs": ["s2"]}},
         {"segmentation": {"probe": {"layers": None}}},
         {"segmentation": {"probe": {"learning_rate": float("inf")}}},
         {"timing": {"batch_size": 0}},
@@ -113,6 +114,14 @@ def test_sar_band_defaults_and_explicit_overrides() -> None:
     assert explicit.input.band_source == "cloudsen12"
     assert explicit.input.band_configs == ["rgb"]
     assert explicit.segmentation.band_configs == []
+    sar_seg, _ = FlopsConfig.model_validate(
+        {"model": model, "segmentation": {"band_configs": ["all"]}}
+    ).resolve()
+    assert sar_seg.segmentation.band_configs == ["all"]
+    with pytest.raises(ValidationError, match=r"segmentation\.band_configs"):
+        FlopsConfig.model_validate(
+            {"model": model, "segmentation": {"band_configs": ["rgb"]}}
+        ).resolve()
 
 
 def test_explicit_null_target_and_empty_kwargs_preserve_selection() -> None:

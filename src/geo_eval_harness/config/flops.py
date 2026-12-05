@@ -2,7 +2,7 @@
 
 from typing import Literal, Self
 
-from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator
+from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 
 from ..datasets import list_datasets
 from .presets import ModelPreset, load_model_preset, merge_settings
@@ -149,6 +149,24 @@ class FlopsConfig(StrictModel):
     segmentation: FlopsSegmentationConfig = Field(default_factory=FlopsSegmentationConfig)
     timing: FlopsTimingConfig = Field(default_factory=FlopsTimingConfig)
     output: FlopsOutputConfig = Field(default_factory=FlopsOutputConfig)
+
+    @model_validator(mode="after")
+    def validate_segmentation_band_configs(self) -> Self:
+        """Require segmentation band configs to be a subset of input band configs."""
+        if (
+            "band_configs" not in self.input.model_fields_set
+            or "band_configs" not in self.segmentation.model_fields_set
+        ):
+            return self
+        extra = [
+            band for band in self.segmentation.band_configs if band not in self.input.band_configs
+        ]
+        if extra:
+            raise ValueError(
+                f"segmentation.band_configs {extra} must be a subset of "
+                f"input.band_configs {self.input.band_configs}"
+            )
+        return self
 
     def resolve(self) -> tuple[Self, ModelPreset]:
         """Apply model/dataset defaults beneath explicit YAML or CLI settings."""
