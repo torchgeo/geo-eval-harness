@@ -172,6 +172,24 @@ def test_model_native_uses_timm_pretrained_stats() -> None:
     assert torch.allclose(out, expected.expand_as(out), atol=1e-5)
 
 
+def test_model_native_rejects_three_non_optical_bands() -> None:
+    from geo_eval_harness.errors import UnsupportedNormalizationError
+    from geo_eval_harness.models.timm import TimmPatchBenchModel
+
+    sar_dem = [
+        BandSpec("sar", "vv", "VV", mean=0.1, std=0.1, min=0.0, max=1.0, unit="linear_power"),
+        BandSpec("sar", "vh", "VH", mean=0.05, std=0.05, min=0.0, max=1.0, unit="linear_power"),
+        BandSpec("dem", "dem", "DEM", mean=200.0, std=100.0, min=0.0, max=2000.0),
+    ]
+    model = TimmPatchBenchModel(bands=sar_dem, model_name="resnet18", pretrained=False)
+    assert model.expected_input_unit is None
+    assert model.pretrain_mean is None
+    with pytest.raises(UnsupportedNormalizationError):
+        TimmPatchBenchModel(
+            bands=sar_dem, model_name="resnet18", pretrained=False, normalization="model_native"
+        )
+
+
 def _band(name: str, wavelength_um: float | None) -> BandSpec:
     return BandSpec(
         sensor="s2",
