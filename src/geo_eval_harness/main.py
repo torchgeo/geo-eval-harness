@@ -241,7 +241,7 @@ def select_logistic_c(
         )
         model.fit(x_train, y_train)
 
-        val_scores = model.predict_proba(x_val)
+        val_scores = model.decision_function(x_val) if multi_label else model.predict_proba(x_val)
         if not np.all(np.isfinite(val_scores)):
             val_metric = float("-inf")
         elif multi_label:
@@ -325,18 +325,23 @@ def fit_and_score_logistic(
 
     x_test, y_test = torch.from_numpy(test.features), test.labels
     n_bootstrap = cfg.classification.bootstrap_samples
-    test_scores = model.predict_proba(x_test)
-    if not np.all(np.isfinite(test_scores)):
+    test_probs = model.predict_proba(x_test)
+    if not np.all(np.isfinite(test_probs)):
         raise LinearProbeDivergedError("The refitted linear probe produced non-finite test scores.")
     if multi_label:
-        metric, lo, hi = bootstrap_map(y_test, test_scores, n_boot=n_bootstrap, seed=seed)
+        test_logits = model.decision_function(x_test)
+        if not np.all(np.isfinite(test_logits)):
+            raise LinearProbeDivergedError(
+                "The refitted linear probe produced non-finite test scores."
+            )
+        metric, lo, hi = bootstrap_map(y_test, test_logits, n_boot=n_bootstrap, seed=seed)
     else:
         test_preds = model.predict(x_test)
         metric, lo, hi = bootstrap_accuracy(y_test, test_preds, n_boot=n_bootstrap, seed=seed)
 
     calibration = compute_calibration_metrics(
         y_test,
-        test_scores,
+        test_probs,
         multi_label=multi_label,
         n_bins=cfg.classification.calibration.n_bins_linear,
         class_labels=None if multi_label else model.classes_,

@@ -4,8 +4,10 @@ from unittest import mock
 
 import numpy as np
 import pytest
+import torch
 from sklearn.metrics import average_precision_score
 
+from geo_eval_harness.calibration import compute_calibration_metrics
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.main import LinearProbeDivergedError, evaluate_logistic
 from geo_eval_harness.utils import FeatureSplit, FeatureSplits
@@ -59,6 +61,9 @@ class _StubModel:
             return np.full((n, self._n_classes), np.nan, dtype=np.float32)
         rng = np.random.default_rng(int(self._c * 1000) % 2**31)
         return rng.uniform(size=(n, self._n_classes)).astype(np.float32)
+
+    def decision_function(self, x):
+        return self.predict_proba(x)
 
     def predict(self, x):
         probs = self.predict_proba(x)
@@ -154,3 +159,46 @@ def test_refit_divergence_rejects_test_scores(
         pytest.raises(LinearProbeDivergedError, match="refitted"),
     ):
         evaluate_logistic(feature_splits, c_values=[0.1], cfg=probe_config)
+
+
+def test_multilabel_map_uses_logits_above_sigmoid_saturation(probe_config: RunConfig) -> None:
+    """Float32 sigmoid saturates to 1.0 above ~16.64; mAP must rank by raw logits instead."""
+    labels = np.array([[1, 0, 1], [0, 1, 0], [1, 1, 0], [0, 0, 1]], dtype=np.float32)
+    features = labels.copy()
+    splits = FeatureSplits(
+        FeatureSplit(features, labels),
+        FeatureSplit(features, labels),
+        FeatureSplit(features, labels),
+    )
+
+    class SaturatedLogitProbe(_StubModel):
+        def decision_function(self, x):
+            arr = x.numpy()
+            if self._c == 10.0:
+                return np.where(arr > 0.5, 20.0, 18.0).astype(np.float32)
+            # Unsaturated scores that outrank all-1.0 ties on val, but trail perfect ranking.
+            return np.where(arr > 0.5, 0.5, 0.0).astype(np.float32) - np.array(
+                [[0.0, 0.0, 0.6], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+                dtype=np.float32,
+            )
+
+        def predict_proba(self, x):
+            return torch.sigmoid(torch.from_numpy(self.decision_function(x))).numpy()
+
+    saturated_probs = SaturatedLogitProbe(10.0).predict_proba(torch.from_numpy(features))
+    assert np.all(saturated_probs == 1.0)
+
+    with mock.patch("geo_eval_harness.main.LogisticRegression", SaturatedLogitProbe):
+        metric, lo, hi, best_c, calibration, _ = evaluate_logistic(
+            splits, c_values=[0.1, 10.0], cfg=probe_config
+        )
+
+    assert best_c == 10.0
+    assert (metric, lo, hi) == pytest.approx((1.0, 1.0, 1.0))
+    expected_cal = compute_calibration_metrics(
+        labels,
+        saturated_probs,
+        multi_label=True,
+        n_bins=probe_config.classification.calibration.n_bins_linear,
+    )
+    assert calibration == pytest.approx(expected_cal)
