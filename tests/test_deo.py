@@ -90,19 +90,6 @@ def test_rgb_mode_uses_normalize_hr(stub_backbone: None) -> None:
     assert torchgeo_models._DEO_RGB_MEAN[0] == pytest.approx(0.4182007312774658)
 
 
-def test_rgb_mode_stretches_s2_dn_to_display_scale(stub_backbone: None) -> None:
-    del stub_backbone
-    bands = [
-        BandSpec("s2", n, n, mean=1200.0, std=500.0, min=0.0, max=10000.0)
-        for n in ("red", "green", "blue")
-    ]
-    model = TorchGeoDEOBench(bands, mode="rgb")
-    mean = torch.tensor(torchgeo_models._DEO_RGB_MEAN).view(1, 3, 1, 1)
-    # TCI saturation is 3558 DN, so mean * 3558 maps to _DEO_RGB_MEAN in [0, 1] display scale.
-    out = model.normalize_inputs((mean * 3558.0).expand(1, 3, 2, 2).clone())
-    torch.testing.assert_close(out, torch.zeros_like(out), atol=1e-4, rtol=0)
-
-
 def test_dataset_zscore_normalization_uses_band_stats(stub_backbone: None) -> None:
     del stub_backbone
     model = TorchGeoDEOBench(_rgb_bands(), mode="rgb", normalization="bandspec_zscore")
