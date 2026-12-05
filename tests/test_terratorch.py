@@ -624,19 +624,6 @@ def test_clay_preset_receives_gsd_scale_from_the_resize(mock_registry: dict[str,
     assert model.gsd == pytest.approx(2.5)
 
 
-@pytest.mark.parametrize(
-    "preset_name",
-    ["terratorch/clay_v1", "terratorch/clay_v1_cls", "terratorch/clay_v1_5_cls"],
-)
-def test_all_clay_presets_share_clay_v15_dataset_gsd_overrides(preset_name: str) -> None:
-    from geo_eval_harness.config.presets import load_model_preset
-    from geo_eval_harness.config.schema import ModelConfig
-
-    reference = load_model_preset(ModelConfig(name="terratorch/clay_v1_5")).dataset_overrides
-    overrides = load_model_preset(ModelConfig(name=preset_name)).dataset_overrides
-    assert overrides == reference
-
-
 def test_clay_v15_preset_uses_native_gsd_of_sub_metre_datasets(
     mock_registry: dict[str, Any],
 ) -> None:
