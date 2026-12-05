@@ -1,5 +1,7 @@
 """Regression tests for the shared experiment job runner."""
 
+import argparse
+import importlib
 import logging
 import subprocess
 import sys
@@ -8,6 +10,9 @@ from pathlib import Path
 import pytest
 
 from experiments import _runner as runner
+from geo_eval_harness.commands._run import load_config
+from geo_eval_harness.commands.run_arguments import add_run_arguments
+from geo_eval_harness.config.presets import NORMALIZATIONS, resolve_run_config
 from geo_eval_harness.config.run import RunConfig, load_run_config
 from geo_eval_harness.config.schema import ModelConfig
 
@@ -121,3 +126,66 @@ def test_queue_logging_uses_stderr_by_default() -> None:
     )
     assert result.stdout == ""
     assert "Dry run complete" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("module_name", "model_config"),
+    [
+        ("experiments.run_segmentation_protocol_study", "torchgeo/scalemae_large_fmow"),
+        ("experiments.run_segmentation_protocol_study", "torchgeo/swinv2b_s2rgb_satlas_mi"),
+        ("experiments.run_segmentation_representative_sweep", "torchgeo/scalemae_large_fmow"),
+        ("experiments.run_segmentation_representative_sweep", "torchgeo/swinv2b_s2rgb_satlas_mi"),
+    ],
+)
+def test_segmentation_sweep_commands_enforce_logged_input_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    module_name: str,
+    model_config: str,
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root / "experiments"))
+    module = importlib.import_module(module_name)
+    model = next(item for item in module.MODELS if item.config == model_config)
+    if module_name.endswith("protocol_study"):
+        runner_obj = module.StudyRunner(
+            module.StudyConfig(
+                root=root,
+                cli=Path("geo-eval-harness"),
+                state_dir=tmp_path / "state",
+                gpus=[0],
+                num_workers=0,
+                max_attempts=1,
+                raw_dir=tmp_path / "raw",
+                combined_output=tmp_path / "combined.csv",
+                seed=0,
+            )
+        )
+        job = module.Job(model, module.DATASETS[0], module.VARIANTS[0])
+        metadata = module.study_metadata(root, seed=0)
+    else:
+        runner_obj = module.SweepRunner(
+            module.SweepConfig(
+                root=root,
+                cli=Path("geo-eval-harness"),
+                state_dir=tmp_path / "state",
+                gpus=[0],
+                num_workers=0,
+                max_attempts=1,
+                output=tmp_path / "out.csv",
+                image_size=224,
+                seed=0,
+            )
+        )
+        job = module.Job(model, "cloudsen12", "fpn", "rgb")
+        metadata = module.sweep_metadata(root, image_size=224, seed=0)
+
+    command = runner_obj._command(job, gpu=0, attempt=1)
+    parser = argparse.ArgumentParser()
+    add_run_arguments(parser)
+    parsed = load_config(parser.parse_args(command[command.index("run") + 1 :]))
+    resolved, _ = resolve_run_config(parsed, parsed.datasets[0])
+
+    assert NORMALIZATIONS[resolved.input.normalization] == metadata["normalization"]
+    assert resolved.input.interpolation == metadata["interpolation"]
+    assert resolved.input.partition == metadata["partition"]
