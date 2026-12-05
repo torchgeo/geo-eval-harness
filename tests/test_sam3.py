@@ -105,9 +105,22 @@ def mock_sam3_pretrained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dic
     return state
 
 
-def test_rgb_only_enforcement() -> None:
+@pytest.mark.parametrize(
+    "bands",
+    [
+        _bands(4),
+        list(reversed(_rgb_bands())),
+        [
+            BandSpec("s1", "vv", "VV", mean=-10.0, std=4.0, min=-30.0, max=0.0, unit="db"),
+            BandSpec("s1", "vh", "VH", mean=-17.0, std=4.0, min=-35.0, max=0.0, unit="db"),
+            BandSpec("dem", "elevation", "DEM", mean=200.0, std=100.0, min=0.0, max=2000.0),
+        ],
+    ],
+    ids=["four-band", "bgr-order", "sar-plus-dem"],
+)
+def test_rgb_only_enforcement(bands: list[BandSpec]) -> None:
     with pytest.raises(ValueError, match="RGB"):
-        SAM3Encoder(bands=_bands(4), image_size=224)
+        SAM3Encoder(bands=bands, image_size=224)
 
 
 def test_missing_image_size_raises() -> None:
