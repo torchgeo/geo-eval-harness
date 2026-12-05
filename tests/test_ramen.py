@@ -110,6 +110,27 @@ def test_gsd_grid_bounds_and_resized_ground_extent() -> None:
     assert resized.grid_side(224) == 16
 
 
+@pytest.mark.parametrize(
+    ("dataset", "bands_sel", "native_side", "expected_input_gsd"),
+    [
+        ("resisc45", "rgb", 256, 1.0),
+        ("flair2", "rgb", 512, 0.2),
+        ("open_cities", "rgb", 512, 0.05),
+        ("spacenet2", "all", 650, 0.3),
+        ("spacenet7", "rgb", 512, 3.0),
+    ],
+)
+def test_non_10m_dataset_overrides_fit_token_budget(
+    dataset: str, bands_sel: str, native_side: int, expected_input_gsd: float
+) -> None:
+    preset = load_model_preset(ModelConfig(name="ramen_base", kwargs={"pretrained": False}))
+    ds_preset = preset.for_dataset(dataset)
+    bands = get_bench_dataset_class(dataset).resolve_band_specs(bands_sel)
+    model = build_model(ds_preset, bands=bands, normalization="identity")
+    assert model.input_gsd == pytest.approx(expected_input_gsd)
+    assert model.grid_side(native_side) == 32
+
+
 def test_preset_flops_segmentation_and_lora_gradients() -> None:
     flops_cfg, flops_preset = FlopsConfig(model=ModelConfig(name="ramen_base")).resolve()
     assert flops_cfg.input.band_source == "cloudsen12"
