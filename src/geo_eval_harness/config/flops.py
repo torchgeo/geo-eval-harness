@@ -175,5 +175,11 @@ class FlopsConfig(StrictModel):
             },
         }
         effective = self.model_validate(merge_settings(defaults, self.model_dump_yaml()))
+        probe = effective.segmentation.probe
+        if probe.lora_rank is not None and probe.lora_target_modules is None:
+            raise ValueError(
+                "segmentation.probe.lora_rank requires segmentation.probe.lora_target_modules; "
+                f"{preset.name!r} does not define LoRA target modules"
+            )
         preset_input = preset.input.model_copy(update={"image_size": effective.input.image_size})
         return effective, preset.model_copy(update={"input": preset_input})
