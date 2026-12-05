@@ -6,6 +6,7 @@ transfers, and automatic batch-size searches are outside its scope.
 
 import contextlib
 import logging
+import re
 import time
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -173,6 +174,12 @@ def _evaluation_mode(model: nn.Module) -> Generator[None, None, None]:
             module.train(training)
 
 
+def _torch_version_at_least(major: int, minor: int) -> bool:
+    """Return whether ``torch.__version__`` is at least ``(major, minor)``."""
+    match = re.match(r"(\d+)\.(\d+)", torch.__version__)
+    return match is not None and (int(match.group(1)), int(match.group(2))) >= (major, minor)
+
+
 def _synchronize(device: torch.device) -> None:
     """Wait for queued accelerator work at timing boundaries."""
     if device.type == "cuda":
@@ -243,7 +250,7 @@ def profile_inference(  # noqa: PLR0913 - public profiling options
     allocator = None
     if device.type == "cuda":
         allocator = torch.cuda
-    elif device.type == "mps" and torch.__version__ >= "2.13":
+    elif device.type == "mps" and _torch_version_at_least(2, 13):
         # MPS implements PyTorch's accelerator allocator statistics starting in 2.13.
         allocator = torch.accelerator
     with _evaluation_mode(model), torch.inference_mode(), _precision_context(device, precision):

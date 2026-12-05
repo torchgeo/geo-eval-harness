@@ -289,8 +289,13 @@ def test_mocked_cuda_timing_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.device == "cuda:1"
 
 
-@pytest.mark.parametrize("version", ["2.12", "2.13"])
-def test_mps_timing_boundaries(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+@pytest.mark.parametrize(
+    ("version", "has_stats"),
+    [("2.6.0", False), ("2.9.1+cpu", False), ("2.12", False), ("2.13", True), ("3.0.0", True)],
+)
+def test_mps_timing_boundaries(
+    monkeypatch: pytest.MonkeyPatch, version: str, *, has_stats: bool
+) -> None:
     events: list[str] = []
     model = nn.Identity()
     model.register_forward_hook(lambda *_: events.append("forward"))
@@ -308,7 +313,7 @@ def test_mps_timing_boundaries(monkeypatch: pytest.MonkeyPatch, version: str) ->
     )
     result = profile_inference(model, sample, device=torch.device("mps"), n_warmup=1, n_measure=2)
     expected = ["forward", "sync", "forward", "sync", "forward", "sync"]
-    if version == "2.13":
+    if has_stats:
         expected.insert(2, "reset")
         assert (result.peak_gpu_mem_gb, result.reserved_gpu_mem_gb) == (2, 3)
     else:
