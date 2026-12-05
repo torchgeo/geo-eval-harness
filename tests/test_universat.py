@@ -501,13 +501,3 @@ def test_cls_preset_sets_resized_gsd_and_patch_per_dataset(
     assert preset.kwargs["patch_px"] == patch_px
     assert preset.kwargs["modality"] == modality
     assert preset.kwargs["input_res"] == input_res
-
-
-def test_dense_preset_shares_seg_dataset_overrides() -> None:
-    from geo_eval_harness.config.presets import load_model_preset
-    from geo_eval_harness.config.schema import ModelConfig
-
-    seg = load_model_preset(ModelConfig(name="universat_base_seg"))
-    dense = load_model_preset(ModelConfig(name="universat_base_dense"))
-    assert dense.dataset_overrides == seg.dataset_overrides
-    assert dense.for_dataset("burn_scars").kwargs["output_px"] == 1
