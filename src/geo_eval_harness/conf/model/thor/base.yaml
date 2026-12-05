@@ -35,5 +35,5 @@ dataset_overrides:
     kwargs: {patch_size: 8}
   oscd-post:  # S2 10 m, 256 px
     kwargs: {patch_size: 8}
-  treesatai:  # aerial 0.2 m, 304 px; S1/S2 cover 60 m, 6 px at 10 m
-    kwargs: {input_gsd: 0.2, patch_size: 2}
+  treesatai:  # S1/S2 10 m, 6 px (60 m cover; THOR rejects aerial)
+    kwargs: {patch_size: 2}

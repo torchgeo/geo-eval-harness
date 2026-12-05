@@ -116,6 +116,25 @@ def test_presets_keep_the_native_ground_extent_of_resized_tiles(
     assert [next(iter(group.bands.values())).shape[-1] for group in groups] == [64, 32]
 
 
+@pytest.mark.parametrize("variant", ["tiny", "small", "base", "large"])
+def test_treesatai_presets_use_native_sentinel_gsd(
+    variant: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(THOR_VARIANTS, variant, TINY)
+    config = RunConfig.model_validate(
+        {
+            "model": {"name": f"thor/{variant}", "kwargs": {"pretrained": False}},
+            "datasets": ["treesatai"],
+            "input": {"bands": ["b02", "b03", "b04"]},
+        }
+    )
+    _, preset = resolve_run_config(config, "treesatai")
+    bands = get_bench_dataset_class("treesatai").resolve_band_specs(["b02", "b03", "b04"])
+    model = build_model(preset, bands=bands)
+    assert model.input_gsd == 10.0
+    assert model.ground_cover(6) == 60
+
+
 def test_mean_merge_keeps_the_token_width() -> None:
     model = _model(_bands(["b02", "b05"]), merge="mean")
     with torch.no_grad():
