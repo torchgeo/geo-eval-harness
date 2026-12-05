@@ -145,11 +145,20 @@ def _is_sar(name: str) -> bool:
     )
 
 
+def _band_wavelength_nm(band: BandSpec, upstream_name: str) -> float | None:
+    if band.sensor in SAR_ORBIT_SENSORS or _is_sar(upstream_name):
+        return None
+    if upstream_name in WAVELENGTH_NM:
+        return WAVELENGTH_NM[upstream_name]
+    return band.wavelength_um * 1000.0 if band.wavelength_um is not None else None
+
+
 class _Adapter:
     """Map one specialist's training bands onto the available bands, as upstream does."""
 
-    def __init__(self, available: list[str]) -> None:
+    def __init__(self, available: list[str], wavelengths: list[float | None]) -> None:
         self.available = available
+        self.wavelengths = wavelengths
         self.cursor = 0
         self.memo: dict[str, Channel] = {}
 
@@ -170,12 +179,11 @@ class _Adapter:
             return self.available.index(band)
         target = WAVELENGTH_NM.get(band)
         if target is not None:
-            wavelengths = [WAVELENGTH_NM.get(b) for b in self.available]
-            if target in wavelengths:
-                return wavelengths.index(target)
+            if target in self.wavelengths:
+                return self.wavelengths.index(target)
             same = [
                 (abs(wl - target), i)
-                for i, (b, wl) in enumerate(zip(self.available, wavelengths, strict=True))
+                for i, (b, wl) in enumerate(zip(self.available, self.wavelengths, strict=True))
                 if wl is not None and not _is_sar(b)
             ]
             if same:
@@ -201,6 +209,9 @@ def plan_views(bands: list[BandSpec], specialists: list[Specialist]) -> list[Vie
     # Upstream reads optical bands first, then SAR bands.
     order = sorted(used, key=lambda i: bands[i].sensor in SAR_ORBIT_SENSORS or _is_sar(names[i]))
     available = [canonical_upstream_band(names[i]) for i in order]
+    wavelengths = [
+        _band_wavelength_nm(bands[i], avail) for i, avail in zip(order, available, strict=True)
+    ]
 
     def to_input(channel: Channel) -> Channel:
         if isinstance(channel, int):
@@ -210,7 +221,7 @@ def plan_views(bands: list[BandSpec], specialists: list[Specialist]) -> list[Vie
 
     views = []
     for i, spec in enumerate(specialists):
-        adapter = _Adapter(available)
+        adapter = _Adapter(available, wavelengths)
         channels = [adapter.match(canonical_upstream_band(b)) for b in spec.bands]
         views.append(View(i, tuple(to_input(c) for c in channels)))
     return views
