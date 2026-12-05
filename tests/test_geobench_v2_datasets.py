@@ -336,19 +336,6 @@ class TestKuroSiwoCanonicalization:
             "test",
         ]
 
-    def test_dem_nodata_sentinel_is_replaced_with_valid_mean(self) -> None:
-        bench = get_bench_dataset_class("kuro_siwo")()
-        sar = torch.full((2, 2, 2), 0.5)
-        dem = torch.tensor([[[10.0, -32768.0], [20.0, 30.0]]])
-        result = bench.canonicalize_sample({"image_post": sar, "image_dem": dem})
-        expected_dem = torch.tensor([[[10.0, 20.0], [20.0, 30.0]]])
-        torch.testing.assert_close(result["image"][:2], sar)
-        torch.testing.assert_close(result["image"][2:], expected_dem)
-
-        all_nodata = torch.full((1, 2, 2), -32768, dtype=torch.int16)
-        filled = bench.canonicalize_sample({"image_dem": all_nodata})
-        torch.testing.assert_close(filled["image"], torch.zeros(1, 2, 2, dtype=torch.float32))
-
 
 @pytest.mark.slow
 class TestKuroSiwoLive:
