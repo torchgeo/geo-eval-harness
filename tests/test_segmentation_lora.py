@@ -113,6 +113,10 @@ def test_apply_lora_trains_every_adapter_and_no_base_weight(model_kind: str) -> 
         ("stages.3.blocks.26.mlp.fc1", "stages.3.blocks.26"),
         ("features.7.1.mlp.0", "features.7.1"),
         ("encoder.11.attn.proj", "encoder.11"),
+        ("clay_encoder.transformer.layers.11.0.to_qkv", "clay_encoder.transformer.layers.11"),
+        ("clay_encoder.transformer.layers.11.1.net.1", "clay_encoder.transformer.layers.11"),
+        ("s2_encoder.transformer.layers.5.0.to_out", "s2_encoder.transformer.layers.5"),
+        ("s2_encoder.transformer.layers.5.1.net.0", "s2_encoder.transformer.layers.5"),
         ("head.fc", None),
     ],
 )
@@ -155,6 +159,31 @@ def test_apply_lora_last_blocks_rejects_more_blocks_than_matched() -> None:
     model = TimmPatchBenchModel(bands(3), model_name="vit_tiny_patch16_224", pretrained=False)
     with pytest.raises(ValueError, match="exceeds the 12 matched blocks"):
         apply_lora(model, VIT_TARGETS, rank=4, alpha=8.0, last_blocks=13)
+
+
+def test_apply_lora_last_blocks_groups_transformer_layer_pairs() -> None:
+    from torchgeo.models import CROMA
+
+    model = CROMA(
+        patch_size=8,
+        encoder_dim=64,
+        encoder_depth=4,
+        num_heads=2,
+        image_size=64,
+        modalities=["optical"],
+    )
+    targets = r"s2_encoder\.transformer\.layers\.\d+\.\d+\.(to_qkv|to_out|net\.[03])"
+
+    with pytest.raises(ValueError, match="exceeds the 4 matched blocks"):
+        apply_lora(model, targets, rank=2, alpha=4.0, last_blocks=5)
+
+    adapted = apply_lora(model, targets, rank=2, alpha=4.0, last_blocks=2)
+
+    assert {lora_block_of(name) for name in adapted} == {
+        "s2_encoder.transformer.layers.2",
+        "s2_encoder.transformer.layers.3",
+    }
+    assert len(adapted) == 8
 
 
 @pytest.mark.parametrize(
