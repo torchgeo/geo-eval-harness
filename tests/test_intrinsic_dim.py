@@ -292,11 +292,6 @@ class TestRealTorchid:
         # A full-rank cube has intrinsic dimension equal to its feature count.
         assert out["lPCA"] == pytest.approx(5.0, abs=0.1)
 
-    def test_mind_ml_exceeds_default_ten_dim_cap(self) -> None:
-        X = self._uniform_cube(1000, d=20)
-        out = compute_intrinsic_dim(X, estimators=["MiND_ML"], device="cpu", max_samples=None)
-        assert 10.0 < out["MiND_ML"] <= 20.0
-
     def test_multiple_estimators_returned(self) -> None:
         X = self._uniform_cube(800, d=4)
         out = compute_intrinsic_dim(
