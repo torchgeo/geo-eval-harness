@@ -235,17 +235,23 @@ class TestDropZeroDistanceRows:
         out = _drop_zero_distance_rows(X)
         torch.testing.assert_close(out, X)
 
-    def test_duplicate_neighbors_are_removed_without_losing_unique_rows(
+    def test_duplicate_neighbors_keep_one_representative(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         X = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [3.0, 0.0], [7.0, 0.0]])
         with caplog.at_level(logging.INFO):
             out = _drop_zero_distance_rows(X)
-        torch.testing.assert_close(out, X[[0, 3, 4]])
-        distances = torch.cdist(out, out)
+        torch.testing.assert_close(out, X[[0, 1, 3, 4]])
+        distances = torch.cdist(out, out, compute_mode="donot_use_mm_for_euclid_dist")
         distances.fill_diagonal_(float("inf"))
         assert (distances.min(dim=1).values > 0).all()
-        assert "dropped 2 rows" in caplog.text
+        assert "dropped 1 rows" in caplog.text
+
+    def test_large_offset_distinct_rows_are_not_dropped(self) -> None:
+        rng = np.random.default_rng(0)
+        X = torch.from_numpy((1e5 + rng.standard_normal((30, 16))).astype(np.float32))
+        out = _drop_zero_distance_rows(X)
+        torch.testing.assert_close(out, X)
 
 
 class TestDegenerateManifoldError:
@@ -263,6 +269,34 @@ class TestDegenerateManifoldError:
         monkeypatch.setattr(intrinsic_dim, "_load_estimator", lambda name: _NaNEstimator)
         with pytest.raises(DegenerateManifoldError, match="non-finite"):
             compute_intrinsic_dim(X, estimators=["NaNEst"], device="cpu", max_samples=None)
+
+    @pytest.mark.parametrize("n_unique", [1, 2])
+    def test_too_few_unique_rows_raises_degenerate_manifold_error(self, n_unique: int) -> None:
+        base = np.eye(n_unique, 4, dtype=np.float32)
+        X = np.tile(base, (10, 1))
+        with pytest.raises(DegenerateManifoldError, match="distinct samples"):
+            compute_intrinsic_dim(X, estimators=["TwoNN"], device="cpu", max_samples=None)
+
+    @pytest.mark.parametrize("estimator", ["lPCA", "FisherS"])
+    def test_non_distance_estimators_skip_dedup(
+        self, monkeypatch: pytest.MonkeyPatch, estimator: str
+    ) -> None:
+        seen_rows: list[int] = []
+
+        class _RecordingEstimator:
+            dimension_ = 2.0
+
+            def fit(self, X: torch.Tensor) -> "_RecordingEstimator":
+                seen_rows.append(X.shape[0])
+                return self
+
+        X = np.vstack([np.ones((5, 4), dtype=np.float32), np.zeros((5, 4), dtype=np.float32)])
+        monkeypatch.setattr(intrinsic_dim, "_load_estimator", lambda name: _RecordingEstimator)
+        with mock.patch.object(intrinsic_dim, "_drop_zero_distance_rows") as drop:
+            out = compute_intrinsic_dim(X, estimators=[estimator], device="cpu", max_samples=None)
+        drop.assert_not_called()
+        assert seen_rows == [10]
+        assert out == {estimator: 2.0}
 
 
 class TestRealTorchid:
