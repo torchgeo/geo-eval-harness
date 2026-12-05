@@ -180,6 +180,31 @@ def test_n_tokens_is_none_for_cnns():
     assert _n_tokens(_TinyConvNet(), 224) is None
 
 
+@pytest.mark.parametrize(
+    ("auto_resize", "target_size", "expected"),
+    [
+        (True, 120, (120 // 8) ** 2),
+        (False, 120, (224 // 8) ** 2),
+        (None, 224, (224 // 8) ** 2),
+        (None, None, (512 // 8) ** 2),
+    ],
+)
+def test_n_tokens_uses_post_resize_encoder_size(
+    *, auto_resize: bool | None, target_size: int | None, expected: int
+) -> None:
+    class ResizingViT(nn.Module):
+        patch_size = 8
+
+        def __init__(self) -> None:
+            super().__init__()
+            if auto_resize is not None:
+                self.auto_resize = auto_resize
+            self.target_size = target_size
+
+    outer = 512 if auto_resize is None else 224
+    assert _n_tokens(ResizingViT(), outer) == expected
+
+
 class _TapModel(nn.Module):
     def __init__(self, in_ch: int = 12, tap_stride: int = 16) -> None:
         super().__init__()

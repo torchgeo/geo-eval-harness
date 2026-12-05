@@ -212,15 +212,29 @@ def _probe_gflops(
     return gflops, _count_params(probe), feature_dim
 
 
+def _encoder_image_size(model: nn.Module, image_size: int) -> int:
+    """Return the spatial size the encoder receives after any internal wrapper resize."""
+    target = getattr(model, "target_size", None)
+    if (
+        isinstance(target, int)
+        and not isinstance(target, bool)
+        and target > 0
+        and getattr(model, "auto_resize", True)
+    ):
+        return target
+    return image_size
+
+
 def _n_tokens(model: nn.Module, image_size: int) -> int | None:
     """Count patch tokens across spectral groups, including padded edge patches when enabled."""
     if getattr(model, "patch_size_unit", "pixels") != "pixels":
         return None
+    effective_size = _encoder_image_size(model, image_size)
     groups = getattr(model, "num_patch_groups", 1)
     patch: tuple[int, int] | None = None
     for module in model.modules():
         if isinstance(module, PatchEmbed):
-            height, width = module.dynamic_feat_size((image_size, image_size))
+            height, width = module.dynamic_feat_size((effective_size, effective_size))
             return groups * height * width
         p = getattr(module, "patch_size", None)
         if isinstance(p, (tuple, list)) and len(p) == 2:
@@ -232,8 +246,8 @@ def _n_tokens(model: nn.Module, image_size: int) -> int | None:
 
     if patch is None or patch[0] <= 0 or patch[1] <= 0:
         return None
-    # Use measured image_size, not grid_size: non-native resolutions change the attention cost.
-    return groups * (image_size // patch[0]) * (image_size // patch[1])
+    # Use measured encoder size, not grid_size: non-native resolutions change the attention cost.
+    return groups * (effective_size // patch[0]) * (effective_size // patch[1])
 
 
 def _flops_row(
