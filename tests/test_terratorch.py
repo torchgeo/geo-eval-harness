@@ -1,6 +1,7 @@
 """Unit tests for TerraTorch model wrappers with mocked registry backbones."""
 
 import sys
+import types
 from importlib.util import find_spec
 from typing import Any
 
@@ -323,6 +324,36 @@ def test_terramind_model_native_rgb_applies_pretraining_stats(
     # TerraMind v1 RGB pretraining stats: RED (87.271, 58.767), BLUE (66.667, 42.631)
     assert torch.allclose(out[:, 0], torch.full((1, 4, 4), (100.0 - 87.271) / 58.767), atol=1e-4)
     assert torch.allclose(out[:, 2], torch.full((1, 4, 4), (100.0 - 66.667) / 42.631), atol=1e-4)
+
+
+def test_terramind_model_native_rgb_stretches_s2_dn_to_tci(
+    mock_registry: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reg: Any = types.ModuleType("terratorch.models.backbones.terramind.model.terramind_register")
+    reg.v1_pretraining_mean = {"untok_sen2rgb@224": [87.271, 80.931, 66.667]}
+    reg.v1_pretraining_std = {"untok_sen2rgb@224": [58.767, 47.663, 42.631]}
+    parts = reg.__name__.split(".")
+    parent: types.ModuleType | None = None
+    for i in range(1, len(parts)):
+        name = ".".join(parts[:i])
+        mod = types.ModuleType(name)
+        monkeypatch.setitem(sys.modules, name, mod)
+        if parent is not None:
+            setattr(parent, parts[i - 1], mod)
+        parent = mod
+    assert parent is not None
+    setattr(parent, parts[-1], reg)
+    monkeypatch.setitem(sys.modules, reg.__name__, reg)
+
+    bands = [
+        BandSpec(sensor="s2", name=n, source_name=n, mean=1200.0, std=500.0, min=0.0, max=10000.0)
+        for n in ["red", "green", "blue"]
+    ]
+    model = TerraTorchTerraMindBench(bands=bands, normalization="model_native", modality="RGB")
+    # 1779 DN is half of ESA's 3558 TCI saturation -> 127.5 in TCI [0, 255] space.
+    out = model.normalize_inputs(torch.full((1, 3, 4, 4), 1779.0))
+    assert torch.allclose(out[:, 0], torch.full((1, 4, 4), (127.5 - 87.271) / 58.767), atol=1e-4)
+    assert torch.allclose(out[:, 2], torch.full((1, 4, 4), (127.5 - 66.667) / 42.631), atol=1e-4)
 
 
 @requires_terratorch
