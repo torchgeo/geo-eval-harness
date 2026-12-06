@@ -223,7 +223,9 @@ def compute_intrinsic_dim(
     out: dict[str, float] = {}
     for name in estimators:
         cls = _load_estimator(name)
-        est: Any = cls().fit(X_tensor)
+        # torchid's MiND_ML defaults to D=10, clamping estimates on higher-dimensional embeddings.
+        est_kwargs = {"D": X_tensor.shape[1]} if name == "MiND_ML" else {}
+        est: Any = cls(**est_kwargs).fit(X_tensor)
         value = float(est.dimension_)
         if not np.isfinite(value):
             d = _two_nearest_distances(X_tensor)
