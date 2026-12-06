@@ -423,6 +423,27 @@ def test_missing_bands_reach_the_upstream_normalizer_as_nan(
     assert tiny_olmoearth["model_type"] == model_type
 
 
+def test_landsat_scale_presets_use_pretrained_normalizer(
+    tiny_olmoearth: dict[str, Any],
+) -> None:
+    from geo_eval_harness.config.presets import load_model_preset
+    from geo_eval_harness.config.schema import ModelConfig
+
+    bands = [
+        BandSpec("landsat", name, name, 80.0, 20.0, 0.0, 255.0)
+        for name in ("blue", "green", "red", "nir", "swir_1", "swir_2")
+    ]
+    preset = load_model_preset(ModelConfig(name="olmoearth_nano_landsat_10m_x150"))
+    model = build_model(preset, bands=bands, normalization="identity")
+    assert model.norm_from_pretrained is True
+
+    images = torch.full((1, 6, 1, 1), 100.0)
+    model.normalize_sensor_group(images, model._sensor_groups[0])
+    received = tiny_olmoearth["normalizer_inputs"]["landsat"]
+    expected = 100.0 * (10000.0 / 255.0) * 3.825
+    np.testing.assert_allclose(received[..., [2, 3, 4, 5, 6, 7]], expected, rtol=1e-5)
+
+
 class _WeightFreeEncoder(torch.nn.Module):
     collapse_and_combine_hwtc = None
 
