@@ -129,11 +129,12 @@ def to_s2_tci(images: torch.Tensor, src: InputUnit) -> torch.Tensor:
 def to_rgb_display_scale(images: torch.Tensor, src: InputUnit) -> torch.Tensor:
     """Bring RGB values into the ``[0, 1]`` scale of 8-bit display imagery.
 
-    Sentinel-2 DN and reflectance are stretched like ESA's TCI, where reflectance 0.3558 maps
-    to 1, because plain reflectance (mean near 0.1) is much darker than the natural images that
-    RGB-pretrained models saw. Other units use :func:`to_reflectance`.
+    Sentinel-2 DN, Landsat C2 L2 DN, and reflectance are stretched like ESA's TCI, where
+    reflectance 0.3558 maps to 1, because plain reflectance (mean near 0.1) is much darker
+    than the natural images that RGB-pretrained models saw. Other units use
+    :func:`to_reflectance`.
     """
-    if src in (InputUnit.S2_DN, InputUnit.REFLECTANCE_0_1):
+    if src in (InputUnit.S2_DN, InputUnit.LANDSAT_C2_L2_DN, InputUnit.REFLECTANCE_0_1):
         return to_s2_tci(images, src) / 255.0
     return to_reflectance(images, src)
 
