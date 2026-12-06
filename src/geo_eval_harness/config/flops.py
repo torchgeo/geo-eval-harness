@@ -196,4 +196,15 @@ class FlopsConfig(StrictModel):
         }
         effective = self.model_validate(merge_settings(defaults, self.model_dump_yaml()))
         preset_input = preset.input.model_copy(update={"image_size": effective.input.image_size})
-        return effective, preset.model_copy(update={"input": preset_input})
+        kwargs = dict(preset.kwargs)
+        if (
+            "image_size" in explicit_input
+            and "target_size" not in self.model.kwargs
+            and "auto_resize" not in self.model.kwargs
+            and (
+                kwargs.get("auto_resize") is True
+                or (kwargs.get("auto_resize", True) and kwargs.get("target_size") is not None)
+            )
+        ):
+            kwargs["target_size"] = effective.input.image_size
+        return effective, preset.model_copy(update={"input": preset_input, "kwargs": kwargs})
