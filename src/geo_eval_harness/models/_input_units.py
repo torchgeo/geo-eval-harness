@@ -13,6 +13,8 @@ import torch
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
+from ._band_mapping import ELEVATION_SENSORS, SAR_ORBIT_SENSORS
+
 # ESA's L1C TCI saturates at 255 for DN 3558 (reflectance 0.3558):
 # https://sentinel.esa.int/web/sentinel/user-guides/sentinel-2-msi/definitions
 _S2_TCI_SATURATION_DN = 3558.0
@@ -21,6 +23,9 @@ _S2_TCI_SATURATION_DN = 3558.0
 # https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products
 _LANDSAT_C2_L2_SCALE = 0.0000275
 _LANDSAT_C2_L2_OFFSET = -0.2
+
+_NON_OPTICAL_SENSORS = SAR_ORBIT_SENSORS | ELEVATION_SENSORS
+_NON_OPTICAL_UNITS = frozenset({"db", "linear_power"})
 
 
 class InputUnit(StrEnum):
@@ -63,7 +68,18 @@ def detect_input_unit(bands: list[BandSpec]) -> InputUnit:
     return units.pop()
 
 
+def is_non_optical_band(band: BandSpec) -> bool:
+    """Whether ``band`` represents non-optical data (SAR or elevation)."""
+    return band.sensor.lower() in _NON_OPTICAL_SENSORS or band.unit in _NON_OPTICAL_UNITS
+
+
 def _detect_band_group_unit(bands: list[BandSpec]) -> InputUnit:
+    non_optical = [(b.sensor, b.name, b.unit) for b in bands if is_non_optical_band(b)]
+    if non_optical:
+        raise UnsupportedNormalizationError(
+            "Cannot infer one input unit for non-optical bands "
+            f"{non_optical}. Use --normalization dataset."
+        )
     declared = {b.unit for b in bands if b.unit is not None}
     if InputUnit.LANDSAT_C2_L2_DN.value in declared:
         return InputUnit.LANDSAT_C2_L2_DN
