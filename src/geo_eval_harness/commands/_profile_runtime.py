@@ -85,16 +85,17 @@ def _build_model(
     )
 
 
-def _record(
+def _record(  # noqa: PLR0913 - record captures resolved profile inputs and outputs
     config: ProfileConfig,
     preset: ModelPreset,
     selected_bands: list[BandSpec],
     sample: torch.Tensor,
     result: ProfileResult,
+    *,
+    normalization: str,
 ) -> dict[str, Any]:
     """Attach reproducibility metadata without serializing runtime objects."""
     device = sample.device
-    normalization = NORMALIZATIONS[config.input.normalization]
     resolved_model_config = {
         "name": preset.name,
         "target": preset.target,
@@ -157,7 +158,10 @@ def run(config: ProfileConfig) -> None:
             count_flops=config.count_flops,
             doy=batch.get("doy"),
         )
-    record = _record(config, preset, selected_bands, sample, result)
+    normalization = getattr(
+        model, "effective_normalization", NORMALIZATIONS[config.input.normalization]
+    )
+    record = _record(config, preset, selected_bands, sample, result, normalization=normalization)
     doy = batch.get("doy")
     if doy is not None:
         record["doy_sha256"] = hashlib.sha256(doy.detach().cpu().numpy().tobytes()).hexdigest()
