@@ -42,7 +42,12 @@ from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import verify_checksums
 
-from ._band_mapping import ELEVATION_SENSORS, SAR_ORBIT_SENSORS, canonical_band_name
+from ._band_mapping import (
+    ELEVATION_SENSORS,
+    SAR_ORBIT_SENSORS,
+    canonical_band_name,
+    sar_polarization,
+)
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
 
@@ -133,6 +138,10 @@ def upstream_band_name(band: BandSpec) -> str:
     name = canonical_band_name(band.name)
     if band.sensor == "s2" and name in _S2_CODES:
         return _S2_CODES[name]
+    if band.sensor in SAR_ORBIT_SENSORS:
+        pol = sar_polarization(band).upper()
+        if pol in _SAR_BANDS:
+            return pol
     return _OPTICAL_CODES.get(name, name).upper()
 
 
