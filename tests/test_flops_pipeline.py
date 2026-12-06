@@ -349,10 +349,22 @@ def test_build_model_propagates_real_failures(error, monkeypatch):
     assert exc.value is error
 
 
-def test_terramind_modality_mismatch_is_rejected():
-    cfg = ModelPreset(target="example.TerraMind", name="example", kwargs={"modality": "S2L2A"})
+@pytest.mark.parametrize(
+    ("modality", "band_config", "band_source"),
+    [
+        ("S2L2A", "rgb", "cloudsen12"),
+        ("RGB", "all", "cloudsen12"),
+        ("S2L2A", "all", "kuro_siwo"),
+    ],
+)
+def test_terramind_modality_mismatch_is_rejected(
+    modality: str, band_config: str, band_source: str
+) -> None:
+    bench = get_bench_dataset_class(band_source)()
+    bands = bench.select_band_specs(bench.rgb_bands if band_config == "rgb" else None)
+    cfg = ModelPreset(target="example.TerraMind", name="example", kwargs={"modality": modality})
     with pytest.raises(ValueError, match="does not match band config"):
-        _build_model(cfg, [], "identity", "rgb")
+        _build_model(cfg, bands, "identity", band_config)
 
 
 @pytest.fixture
