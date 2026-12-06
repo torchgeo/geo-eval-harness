@@ -58,4 +58,4 @@ def classification_compute_reference(raw: pd.DataFrame) -> pd.DataFrame:
         return frame
     bands = frame.band_config.replace({"s2": "all"})
     latest = times.groupby([frame["name"], bands]).transform("max")
-    return frame[times.eq(latest)]
+    return frame[times.eq(latest) | latest.isna()]
