@@ -1059,6 +1059,50 @@ def test_upernet_rejects_an_epoch_without_a_usable_training_batch(*, cached: boo
     assert not solver.optimizer.state
 
 
+@pytest.mark.parametrize("cached", [False, True])
+def test_solver_skips_all_ignore_training_batches(mock_backbone, *, cached: bool) -> None:
+    """All-ignore training batches must not poison train_loss or step AdamW."""
+    images = torch.randn(2, 3, 16, 16)
+    masks = torch.randint(0, NUM_CLASSES, (2, 16, 16))
+    masks[0] = 255
+    loader = DataLoader(TensorDataset(images, masks), batch_size=1, shuffle=False)
+    probe = make_probe(mock_backbone, ["layer1"], head_type="linear")
+    solver = SegmentationSolver(
+        probe, NUM_CLASSES, lr=1e-2, weight_decay=0.5, device="cpu", ignore_index=255
+    )
+
+    if cached:
+        cache = probe.extract_segmentation_features(loader, cache_dtype=torch.float32)
+        solver.fit_cached(cache, batch_size=1, epochs=1, verbose=False)
+    else:
+        solver.fit(loader, epochs=1, verbose=False)
+
+    record = solver.epoch_history[0]
+    assert math.isfinite(record.train_loss)
+    assert (record.train_steps, record.skipped_batches) == (1, 1)
+
+    all_ignore = DataLoader(
+        TensorDataset(images[:1], torch.full((1, 16, 16), 255, dtype=torch.long)), batch_size=1
+    )
+    fresh_probe = make_probe(mock_backbone, ["layer1"], head_type="linear")
+    fresh_solver = SegmentationSolver(
+        fresh_probe, NUM_CLASSES, lr=1e-2, weight_decay=0.5, device="cpu", ignore_index=255
+    )
+    initial_state = {name: tensor.clone() for name, tensor in fresh_probe.state_dict().items()}
+    if cached:
+        ignore_cache = fresh_probe.extract_segmentation_features(
+            all_ignore, cache_dtype=torch.float32
+        )
+        with pytest.raises(ValueError, match="epoch 1 had no usable training batch"):
+            fresh_solver.fit_cached(ignore_cache, batch_size=1, epochs=1, verbose=False)
+    else:
+        with pytest.raises(ValueError, match="epoch 1 had no usable training batch"):
+            fresh_solver.fit(all_ignore, epochs=1, verbose=False)
+    assert not fresh_solver.optimizer.state
+    for name, tensor in fresh_probe.state_dict().items():
+        torch.testing.assert_close(tensor, initial_state[name], rtol=0, atol=0)
+
+
 def test_upernet_head_decodes_same_scale_vit_features():
     from geo_eval_harness.models.segmentation_heads import UPerNetHead
 
