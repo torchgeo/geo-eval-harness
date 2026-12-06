@@ -424,6 +424,12 @@ def test_torchgeo_croma_sar_reads_vv_vh_into_the_radar_encoder(
     model(channel_index.expand(1, -1, 8, 8))
 
     assert [(specs[i].sensor, specs[i].name) for i in sources] == [("s1", "vv"), ("s1", "vh")]
+    for modality in ("optical", "sar"):
+        native = TorchGeoCromaBench(
+            bands=specs, normalization="model_native", auto_resize=False, modality=modality
+        )
+        out = native.normalize_inputs(torch.zeros(1, len(specs), 4, 4))
+        assert out.shape == (1, len(specs), 4, 4)
     with pytest.raises(UnsupportedNormalizationError, match="dB"):
         TorchGeoCromaBench(
             bands=KuroSiwo.resolve_band_specs("all"), normalization="model_native", modality="sar"

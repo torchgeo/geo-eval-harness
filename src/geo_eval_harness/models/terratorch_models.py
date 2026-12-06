@@ -13,7 +13,7 @@ from geo_eval_harness.datasets.base import BandSpec
 from ._band_mapping import hls_band_specs, select_src_bands
 from ._image_size import resize_to_square
 from ._input_units import InputUnit, convert_unit, detect_input_unit, sar_db_converter
-from ._normalization import NormalizationStrategy
+from ._normalization import NormalizationStrategy, build_model_native_normalizer
 from ._optional import TERRATORCH_INSTALL, require_package
 from ._pooling import VALID_MODES, pool_tokens
 from .interface import BenchModel
@@ -223,7 +223,23 @@ class _TerraTorchBench(BenchModel):
         pool: str = "mean",
         **kwargs: Any,
     ) -> None:
-        super().__init__(bands=bands, **kwargs)
+        normalization = NormalizationStrategy(
+            kwargs.get("normalization", NormalizationStrategy.BANDSPEC_ZSCORE)
+        )
+        if (
+            not self.handles_own_normalization
+            and normalization is NormalizationStrategy.MODEL_NATIVE
+        ):
+            self.handles_own_normalization = True
+            super().__init__(bands=bands, **kwargs)
+            self._normalizer = build_model_native_normalizer(
+                [bands[i] for i in band_indices],
+                self.expected_input_unit,
+                self.pretrain_mean,
+                self.pretrain_std,
+            )
+        else:
+            super().__init__(bands=bands, **kwargs)
         if pool not in VALID_MODES:
             raise ValueError(f"pool={pool!r} not in {VALID_MODES}")
         self._band_indices = band_indices
@@ -414,6 +430,8 @@ class TerraTorchClayBench(_TerraTorchBench):
                     f"Clay Sentinel-1 input needs VV/VH bands that all declare unit 'db' or "
                     f"'linear_power', or all no unit; got {sorted(map(str, units))}."
                 ) from None
+            if model_native:
+                self.handles_own_normalization = True
         self.backbone_name = backbone_name
         # model_native normalizes dataset channels before band selection.
         # Unused channels keep mean 0 / std 1 until selection drops them.
@@ -516,6 +534,13 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
         if len(selected) < len(modality_bands):
             backbone_kwargs["bands"] = {modality: [modality_bands[name] for name in selected]}
         self.backbone_name = backbone_name
+        if (
+            NormalizationStrategy(
+                kwargs.get("normalization", NormalizationStrategy.BANDSPEC_ZSCORE)
+            )
+            is NormalizationStrategy.MODEL_NATIVE
+        ):
+            self.handles_own_normalization = True
         super().__init__(
             bands=bands,
             band_indices=indices,
@@ -539,7 +564,7 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
         if self.modality in _TERRAMIND_SAR_MODALITIES:
             to_native = sar_db_converter(self.bands, self._band_indices)
         else:
-            src = detect_input_unit(self.bands)
+            src = detect_input_unit([self.bands[i] for i in self._band_indices])
             native = _TERRAMIND_NATIVE_UNITS[self.modality]
 
             def to_native(x: torch.Tensor) -> torch.Tensor:
