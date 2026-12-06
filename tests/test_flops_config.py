@@ -113,6 +113,10 @@ def test_sar_band_defaults_and_explicit_overrides() -> None:
     assert explicit.input.band_source == "cloudsen12"
     assert explicit.input.band_configs == ["rgb"]
     assert explicit.segmentation.band_configs == []
+    with pytest.raises(ValidationError, match=r"segmentation\.band_configs"):
+        FlopsConfig.model_validate(
+            {"model": model, "segmentation": {"band_configs": ["rgb"]}}
+        ).resolve()
 
 
 def test_explicit_null_target_and_empty_kwargs_preserve_selection() -> None:
