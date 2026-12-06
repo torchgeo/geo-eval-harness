@@ -465,9 +465,33 @@ class TerraTorchClayBench(_TerraTorchBench):
             ),
         )
 
+    def _effective_gsd(self, height: int, width: int) -> float:
+        if self.target_size is None or (height, width) == (self.target_size, self.target_size):
+            return self.gsd
+        if height != width:
+            raise ValueError(
+                f"TerraTorchClayBench cannot give {height}x{width} inputs resized to "
+                f"{self.target_size} px one ground resolution."
+            )
+        return self.gsd * (height / self.target_size)
+
     @override
-    def _encode(self, x: torch.Tensor) -> torch.Tensor:
-        return self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd)
+    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
+        if images.shape[1] != len(self.bands):
+            raise ValueError(
+                f"{type(self).__name__} received {images.shape[1]} channels for "
+                f"{len(self.bands)} bands."
+            )
+        height, width = images.shape[-2:]
+        x = resize_to_square(images[:, self._band_indices], self.target_size)
+        return _reduce_to_vec(
+            self.backbone(
+                x,
+                waves=self._clay_waves.to(x.device),
+                gsd=self._effective_gsd(height, width),
+            ),
+            pool=self.pool,
+        )
 
 
 class TerraTorchTerraMindBench(_TerraTorchBench):
