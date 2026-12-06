@@ -8,6 +8,7 @@ import torch
 from geo_eval_harness.bands import BandSpec
 
 from ._band_mapping import ELEVATION_SENSORS, SAR_SENSORS, canonical_band_name, resolve_src_indices
+from ._input_units import InputUnit, to_reflectance
 
 EPS = 1e-6
 INDEX_ROLES = {
@@ -28,6 +29,7 @@ class FeatureMap:
     sensor: str
     sources: tuple[int, ...]
     roles: tuple[str, ...]
+    source_unit: InputUnit | None = None
 
     def extract(self, images: torch.Tensor) -> torch.Tensor:
         """Extract this map without resampling or synthesizing source channels.
@@ -41,7 +43,11 @@ class FeatureMap:
         first = images[:, self.sources[0]]
         if len(self.sources) == 1:
             return first
-        return normalized_difference(first, images[:, self.sources[1]])
+        second = images[:, self.sources[1]]
+        if self.source_unit is InputUnit.LANDSAT_C2_L2_DN:
+            first = to_reflectance(first, InputUnit.LANDSAT_C2_L2_DN)
+            second = to_reflectance(second, InputUnit.LANDSAT_C2_L2_DN)
+        return normalized_difference(first, second)
 
     def metadata(self, bands: list[BandSpec]) -> dict[str, object]:
         """Return JSON-serializable source indices and original band identifiers.
@@ -105,7 +111,7 @@ def _identifier(value: str) -> str:
 
 
 def _sensor_maps(
-    bands: list[BandSpec], sensor: str, channels: list[int]
+    bands: list[BandSpec], sensor: str, channels: list[int], *, raw_inputs: bool = True
 ) -> tuple[list[FeatureMap], list[dict[str, object]]]:
     candidates = [channel for channel in channels if _optical(bands[channel])]
     resolved = resolve_src_indices([bands[channel] for channel in candidates])
@@ -130,15 +136,26 @@ def _sensor_maps(
                 }
             )
         else:
-            maps.append(FeatureMap(name, sensor, tuple(sources[role] for role in roles), roles))
+            src_channels = tuple(sources[role] for role in roles)
+            source_unit = (
+                InputUnit.LANDSAT_C2_L2_DN
+                if raw_inputs
+                and all(bands[c].unit == InputUnit.LANDSAT_C2_L2_DN.value for c in src_channels)
+                else None
+            )
+            maps.append(FeatureMap(name, sensor, src_channels, roles, source_unit=source_unit))
     return maps, skipped
 
 
-def build_maps(bands: list[BandSpec]) -> tuple[list[FeatureMap], list[dict[str, object]]]:
+def build_maps(
+    bands: list[BandSpec], *, raw_inputs: bool = True
+) -> tuple[list[FeatureMap], list[dict[str, object]]]:
     """Build raw maps followed by available sensor-local indices.
 
     Args:
         bands: Ordered input-channel metadata.
+        raw_inputs: Whether incoming tensors are in raw sensor units rather than
+            already normalized.
 
     Returns:
         Available map definitions and explicit skipped-index metadata.
@@ -156,7 +173,7 @@ def build_maps(bands: list[BandSpec]) -> tuple[list[FeatureMap], list[dict[str, 
         maps.append(FeatureMap(name, band.sensor, (channel,), (canonical_band_name(band.name),)))
     skipped: list[dict[str, object]] = []
     for sensor, channels in groups.items():
-        indices, missing = _sensor_maps(bands, sensor, channels)
+        indices, missing = _sensor_maps(bands, sensor, channels, raw_inputs=raw_inputs)
         maps.extend(indices)
         skipped.extend(missing)
     return maps, skipped
