@@ -3,15 +3,18 @@
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+import torch
 
 from geo_eval_harness.config.presets import ModelPreset
-from geo_eval_harness.config.run import FeatureProfileConfig, RunConfig
+from geo_eval_harness.config.run import FeatureProfileConfig, IntrinsicDimensionConfig, RunConfig
 from geo_eval_harness.config.schema import Adaptation, ClassificationConfig, SegmentationConfig
+from geo_eval_harness.devices import gpu_name
 from geo_eval_harness.intrinsic_dim import FEATURE_SPECTRUM_METRICS
 
 if TYPE_CHECKING:
@@ -140,6 +143,55 @@ def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
 
+def _intrinsic_dim_hash(base: str, id_cfg: IntrinsicDimensionConfig) -> str:
+    """Extend ``base`` when ``max_samples`` differs from the default."""
+    if id_cfg.max_samples == IntrinsicDimensionConfig().max_samples:
+        return base
+    encoded = json.dumps({"config_hash": base, "max_samples": id_cfg.max_samples}, sort_keys=True)
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
+
+
+def intrinsic_dim_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
+    """Fingerprint intrinsic-dimension rows, hashing ``max_samples`` when non-default."""
+    base = resume_config_hash(config, model_cfg, task=task)
+    return _intrinsic_dim_hash(base, config.intrinsic_dim)
+
+
+def _profile_hardware(device_str: str) -> dict[str, str]:
+    """Return hardware identity for profile resume without requiring a live GPU in unit tests."""
+    if device_str == "auto":
+        return {"device_type": "auto", "gpu_name": ""}
+    device = torch.device(device_str)
+    has_gpu = (device.type == "cuda" and torch.cuda.is_available()) or (
+        device.type == "mps" and torch.backends.mps.is_available()
+    )
+    hardware = gpu_name(device) if has_gpu else ""
+    return {"device_type": device.type, "gpu_name": hardware}
+
+
+def _profile_hash(base: str, config: RunConfig) -> str:
+    """Bind profile resume keys to base settings, hardware, and timing parameters."""
+    profile = config.profile
+    payload: dict[str, Any] = {
+        "config_hash": base,
+        "hardware": _profile_hardware(config.runtime.device),
+        "n_warmup": profile.n_warmup,
+        "n_measure": profile.n_measure,
+    }
+    if profile.cpu_throughput.enabled:
+        payload["cpu_throughput"] = profile.cpu_throughput.model_dump(
+            mode="json", exclude={"enabled"}
+        )
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
+
+
+def profile_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
+    """Fingerprint profile rows with hardware and timing settings."""
+    base = resume_config_hash(config, model_cfg, task=task)
+    return _profile_hash(base, config)
+
+
 def _unset_segmentation_fields(segmentation: SegmentationConfig) -> set[str]:
     """Return segmentation fields left out of the resume hash because they are unset."""
     segmentation_exclude = set(_UNHASHED_ADAPTATION_FIELDS[segmentation.adaptation])
@@ -228,13 +280,28 @@ def filter_completed_metric_rows(
     return filtered
 
 
-def _profile_metric_names(profile_cfg: FeatureProfileConfig | None) -> list[str]:
+def _profile_has_gpu_memory(device_str: str) -> bool:
+    """Return whether ``profile_inference`` reports GPU memory metrics on ``device_str``."""
+    if device_str.startswith("cuda"):
+        return True
+    if device_str.startswith("mps"):
+        match = re.match(r"(\d+)\.(\d+)", torch.__version__)
+        return match is not None and (int(match.group(1)), int(match.group(2))) >= (2, 13)
+    return False
+
+
+def _profile_metric_names(
+    profile_cfg: FeatureProfileConfig | None, device_str: str = "cpu"
+) -> list[str]:
     """Return the required profile metrics for resume completeness checks."""
     names = [
         "throughput_samples_per_sec",
         "latency_ms_per_batch_p50",
         "params_m",
+        "gflops",
     ]
+    if _profile_has_gpu_memory(device_str):
+        names.extend(["peak_gpu_mem_gb", "reserved_gpu_mem_gb"])
     if profile_cfg is not None and profile_cfg.cpu_throughput.enabled:
         names.extend(["throughput_samples_per_sec_cpu", "latency_ms_per_batch_p50_cpu"])
     return names
@@ -280,6 +347,8 @@ class DatasetRunPlan:
     id_missing_metrics: frozenset[str] = frozenset()
     few_shot_episodes: frozenset[tuple[int, int]] = frozenset()
     few_shot_hash: str = ""
+    id_hash: str = ""
+    profile_hash: str = ""
 
     @property
     def only_few_shot(self) -> bool:
@@ -320,8 +389,13 @@ def plan_dataset_run(
 
     knn_key = (ds_name, cfg.classification.knn_method, *model_key)
     linear_key = (ds_name, cfg.classification.linear_method, *model_key)
-    id_key = (ds_name, "intrinsic_dim", *model_key)
-    profile_key = (ds_name, "profile", *model_key)
+    base_hash = str(common_meta["config_hash"])
+    id_hash = _intrinsic_dim_hash(base_hash, cfg.intrinsic_dim) if cfg.intrinsic_dim.enabled else ""
+    profile_hash = _profile_hash(base_hash, cfg) if cfg.profile.enabled else ""
+    id_key = _row_key({**common_meta, "method": "intrinsic_dim", "config_hash": id_hash}, KEY_COLS)
+    profile_key = _row_key(
+        {**common_meta, "method": "profile", "config_hash": profile_hash}, KEY_COLS
+    )
 
     skip_knn = bool(
         "knn" not in cfg.classification.methods or (cfg.output.resume and knn_key in completed_runs)
@@ -355,7 +429,9 @@ def plan_dataset_run(
 
     profile_cfg = cfg.profile
     profile_enabled = profile_cfg.enabled
-    profile_metric_names = _profile_metric_names(profile_cfg) if profile_enabled else []
+    profile_metric_names = (
+        _profile_metric_names(profile_cfg, cfg.runtime.device) if profile_enabled else []
+    )
     skip_profile = (not profile_enabled) or bool(
         cfg.output.resume
         and profile_metric_names
@@ -376,6 +452,8 @@ def plan_dataset_run(
         id_missing_metrics=id_missing_metrics,
         few_shot_episodes=few_shot_episodes,
         few_shot_hash=few_shot_hash,
+        id_hash=id_hash,
+        profile_hash=profile_hash,
     )
 
 

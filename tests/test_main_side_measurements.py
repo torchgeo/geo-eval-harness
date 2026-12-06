@@ -25,6 +25,7 @@ PROFILE_METRICS = {
     "params_m": 0.01,
     "throughput_samples_per_sec": 100.0,
     "latency_ms_per_batch_p50": 5.0,
+    "gflops": 0.1,
 }
 SPECTRUM_ROWS = [
     "spectrum_effective_rank_train",
