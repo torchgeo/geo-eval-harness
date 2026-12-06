@@ -29,6 +29,7 @@ from ._band_mapping import (
     is_ordered_rgb,
     map_to_model_bands,
     resolve_src_indices,
+    rgb_first_permutation,
 )
 from ._fmow import FMOW_RGB_MEAN, FMOW_RGB_STD, FMOW_S2_DN_STATS
 from ._image_size import require_input_size, resize_to_square, validate_fixed_img_size
@@ -290,6 +291,7 @@ class _TorchGeoBackboneBench(BenchModel):
             if native and self._weights_target_unit is not None and not order
             else None
         )
+        self._channel_perm: list[int] | None = None
         if self.input_conv_path is not None and not order:
             if weights.meta.get("dataset") == "SatlasPretrain" and weights.meta["in_chans"] != 3:
                 raise ValueError(
@@ -297,6 +299,14 @@ class _TorchGeoBackboneBench(BenchModel):
                     "Satlas checkpoints are supported."
                 )
             _adapt_first_conv(self.backbone, self.input_conv_path, len(bands))
+            perm = rgb_first_permutation(self.bands)
+            if perm is not None and perm != list(range(len(self.bands))):
+                self._channel_perm = perm
+
+    def _permute_channels(self, images: torch.Tensor) -> torch.Tensor:
+        if self._channel_perm is None:
+            return images
+        return images[:, self._channel_perm, :, :]
 
     def _resize(self, images: torch.Tensor) -> torch.Tensor:
         """Bilinearly resize to ``target_size`` when ``auto_resize`` is enabled."""
@@ -319,14 +329,14 @@ class _TorchGeoBackboneBench(BenchModel):
                 super().normalize_inputs(images), self._weights_normalize
             )
         if self.normalization is not NormalizationStrategy.MODEL_NATIVE:
-            return super().normalize_inputs(images)
+            return self._permute_channels(super().normalize_inputs(images))
         if self._weights_target_unit is not None:
             images = convert_unit(
                 images, cast(InputUnit, self._dataset_input_unit), self._weights_target_unit
             )
         if self._weights_normalize is None:
-            return super().normalize_inputs(images)
-        return self._weights_normalize(images)
+            return self._permute_channels(super().normalize_inputs(images))
+        return self._weights_normalize(self._permute_channels(images))
 
 
 class TorchGeoResNetBench(_TorchGeoBackboneBench):
@@ -719,6 +729,7 @@ class TorchGeoEarthLocBench(_TorchGeoBackboneBench):
         **_kwargs: Additional keyword arguments forwarded to ``_TorchGeoBackboneBench``.
     """
 
+    input_conv_path = "backbone.conv1"
     weights_input_unit = "uint8_div255"
 
     def __init__(  # noqa: PLR0913 - public YAML options
@@ -741,8 +752,6 @@ class TorchGeoEarthLocBench(_TorchGeoBackboneBench):
             target_size=target_size,
             **_kwargs,
         )
-        # Non-RGB results are "adapted*": the ResNet50 input-convolution weights differ.
-        _adapt_first_conv(self.backbone, "backbone.conv1", len(bands))
 
     @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
