@@ -15,7 +15,8 @@ class KuroSiwo(_V2Dataset):
 
     Its stacked output fails when SAR and DEM have different channel counts.
 
-    Join post-event SAR and optional DEM as ``(C, H, W)`` instead.
+    Join post-event SAR and optional DEM as ``(C, H, W)`` instead, replacing
+    int16 ``-32768`` DEM no-data pixels with the sample's valid DEM mean.
     """
 
     band_order_strategy = "by_sensor"
@@ -25,6 +26,7 @@ class KuroSiwo(_V2Dataset):
     }
 
     name = "kuro_siwo"
+    dem_no_data = -32768
     task = "segmentation"
     num_classes = 4
     rgb_bands: ClassVar[list[str]] = ["vv", "vh"]
@@ -53,8 +55,17 @@ class KuroSiwo(_V2Dataset):
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Join post-event SAR and optional DEM into a ``(C, H, W)`` image.
 
-        Place ``image_post`` channels before ``image_dem`` and remove the original keys.
+        Place ``image_post`` channels before ``image_dem`` and remove the original keys. Replace
+        ``dem_no_data`` (-32768) pixels in ``image_dem`` with the mean of valid DEM pixels in the
+        sample.
         """
+        dem = sample.get("image_dem")
+        if dem is not None:
+            dem = torch.as_tensor(dem, dtype=torch.float32)
+            valid = dem != self.dem_no_data
+            total = (dem * valid).sum((-2, -1), keepdim=True)
+            fill = total / valid.sum((-2, -1), keepdim=True).clamp(min=1)
+            sample["image_dem"] = torch.where(valid, dem, fill)
         modalities: list[torch.Tensor] = [
             sample.pop(key) for key in ("image_post", "image_dem") if key in sample
         ]
