@@ -322,7 +322,7 @@ def write_caffe_files(root: Path, *, target_class: int | None = None) -> Path:
             if target_class is not None:
                 mask.fill(target_class)
             pixels = 20 + mask.astype(np.float32) * 55 + split_index * 0.5 + index * 0.02
-            mask[0, 0] = 255
+            mask[0, 0] = 0
             sample_id = f"{split}-{index}"
             assets = [
                 (
