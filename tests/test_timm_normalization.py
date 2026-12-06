@@ -151,6 +151,41 @@ def test_none_normalization_is_identity() -> None:
     raw = torch.tensor([[[[1234.0]], [[5678.0]], [[9012.0]]]])
     out = model.normalize_inputs(raw)
     assert torch.equal(out, raw)
+    assert model.effective_normalization == "identity"
+
+
+@pytest.mark.parametrize(
+    ("input_norm", "expected"),
+    [
+        ("bands_zscore", "bandspec_zscore"),
+        ("imagenet", "imagenet"),
+    ],
+)
+def test_effective_normalization_reflects_input_normalization(
+    input_norm: str, expected: str
+) -> None:
+    from geo_eval_harness.models.timm import TimmPatchBenchModel
+
+    model = TimmPatchBenchModel(
+        bands=_rgb_bands(),
+        model_name="resnet18",
+        pretrained=False,
+        input_normalization=input_norm,
+    )
+    assert model.effective_normalization == expected
+
+
+def test_conflicting_input_normalization_and_normalization_raises() -> None:
+    from geo_eval_harness.models.timm import TimmPatchBenchModel
+
+    with pytest.raises(ValueError, match="conflicts with"):
+        TimmPatchBenchModel(
+            bands=_rgb_bands(),
+            model_name="resnet18",
+            pretrained=False,
+            input_normalization="imagenet",
+            normalization="minmax",
+        )
 
 
 def test_model_native_uses_timm_pretrained_stats() -> None:

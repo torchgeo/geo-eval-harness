@@ -206,12 +206,6 @@ class TimmPatchBenchModel(BenchModel):
 
         super().__init__(bands=bands, normalization=normalization, **_kwargs)
 
-        if input_normalization not in _VALID_INPUT_NORMALIZATIONS:
-            raise ValueError(
-                f"input_normalization must be one of {_VALID_INPUT_NORMALIZATIONS}, "
-                f"got {input_normalization!r}."
-            )
-
         self.model_name = model_name
         self.pretrained = pretrained
         self.normalize = normalize
@@ -220,6 +214,7 @@ class TimmPatchBenchModel(BenchModel):
         self.probe_input_size = img_size
         self.use_cls_token = use_cls_token
         self.input_normalization = input_normalization
+        self._validate_input_normalization()
 
         if self.use_cls_token and global_pool != "":
             global_pool = ""
@@ -323,6 +318,36 @@ class TimmPatchBenchModel(BenchModel):
             spec_min, spec_range = bandspec_min_max(self.bands)
             self.register_buffer("_band_min", spec_min)
             self.register_buffer("_band_range", spec_range)
+
+    def _validate_input_normalization(self) -> None:
+        if self.input_normalization not in _VALID_INPUT_NORMALIZATIONS:
+            raise ValueError(
+                f"input_normalization must be one of {_VALID_INPUT_NORMALIZATIONS}, "
+                f"got {self.input_normalization!r}."
+            )
+        if (
+            self.input_normalization != "bands_zscore"
+            and self.normalization is not NormalizationStrategy.BANDSPEC_ZSCORE
+            and not (
+                self.input_normalization == "none"
+                and self.normalization is NormalizationStrategy.IDENTITY
+            )
+        ):
+            raise ValueError(
+                f"input_normalization={self.input_normalization!r} conflicts with "
+                f"normalization={self.normalization.value!r}; leave input_normalization at "
+                "'bands_zscore' to use BenchModel normalization strategies."
+            )
+
+    @property
+    @override
+    def effective_normalization(self) -> str:
+        """Return the normalization policy actually applied to inputs."""
+        if self.input_normalization == "bands_zscore":
+            return super().effective_normalization
+        if self.input_normalization == "none":
+            return NormalizationStrategy.IDENTITY.value
+        return self.input_normalization
 
     @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
