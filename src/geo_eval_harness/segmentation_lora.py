@@ -50,11 +50,23 @@ def lora_block_of(name: str) -> str | None:
     """Return the block containing a module: its path up to the last index followed by a name.
 
     ``blocks.11.attn.qkv`` -> ``blocks.11``; ``stages.3.blocks.26.mlp.fc1`` ->
-    ``stages.3.blocks.26``; ``features.7.1.mlp.0`` (Swin) -> ``features.7.1``.
+    ``stages.3.blocks.26``; ``features.7.1.mlp.0`` (Swin) -> ``features.7.1``;
+    ``clay_encoder.transformer.layers.11.0.to_qkv`` and ``...layers.11.1.net.1``
+    (Clay/CROMA ``[attn, ff]`` pairs) -> ``clay_encoder.transformer.layers.11``.
     """
     parts = name.split(".")
     ends = [i for i in range(len(parts) - 1) if parts[i].isdigit() and not parts[i + 1].isdigit()]
-    return ".".join(parts[: ends[-1] + 1]) if ends else None
+    if not ends:
+        return None
+    end = ends[-1]
+    # Clay and CROMA store each block as an [attn, ff] pair under transformer.layers.<k>.
+    if (
+        end >= 3
+        and parts[end - 3 : end - 1] == ["transformer", "layers"]
+        and parts[end - 1].isdigit()
+    ):
+        end -= 1
+    return ".".join(parts[: end + 1])
 
 
 def _keep_last_blocks(root: nn.Module, names: list[str], last_blocks: int) -> list[str]:
