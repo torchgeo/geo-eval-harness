@@ -29,8 +29,13 @@ dataset_overrides:
   forestnet: {kwargs: {input_gsd: 15.0, target_gsd: 160.0}}
   m-forestnet: {kwargs: {input_gsd: 15.0, target_gsd: 160.0}}
   aid: {kwargs: {input_gsd: 1.0, target_gsd: 20.0}}
+  resisc45: {kwargs: {input_gsd: 1.0, target_gsd: 8.0}}
   treesatai: {kwargs: {input_gsd: 0.2, target_gsd: 2.0}}
   m-pv4ger: {kwargs: {input_gsd: 0.1, target_gsd: 1.0}}
   ucmerced: {kwargs: {input_gsd: 0.3048, target_gsd: 3.0}}
   loveda: {kwargs: {input_gsd: 0.3, target_gsd: 10.0}}
   hotosm_buildings: {kwargs: {input_gsd: 0.3, target_gsd: 3.0}}
+  flair2: {kwargs: {input_gsd: 0.2, target_gsd: 3.2}}
+  open_cities: {kwargs: {input_gsd: 0.05, target_gsd: 0.8}}
+  spacenet2: {kwargs: {input_gsd: 0.3, target_gsd: 6.0}}
+  spacenet7: {kwargs: {input_gsd: 3.0, target_gsd: 48.0}}
