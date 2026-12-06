@@ -36,7 +36,7 @@ from ._input_units import (
     InputUnit,
     convert_unit,
     detect_input_unit,
-    to_reflectance,
+    to_rgb_display_scale,
     to_s2_dn,
 )
 from ._normalization import NormalizationStrategy, build_normalizer
@@ -885,7 +885,7 @@ class TorchGeoDEOBench(BenchModel):
             normalized = self._generic_normalizer(selected)
             return normalized if self._stack_index is None else normalized[:, self._stack_index]
         if self.mode == "rgb":
-            inputs = to_reflectance(selected, self._input_unit).clamp(0.0, 1.0)
+            inputs = to_rgb_display_scale(selected, self._input_unit).clamp(0.0, 1.0)
         else:
             # All ten channels, RGB included, are raw Sentinel-2 DN (normalize_s2).
             inputs = to_s2_dn(selected, self._input_unit)
