@@ -144,3 +144,77 @@ def test_rows_append_to_the_committed_compute_cost_columns(
     assert after.startswith(before)
     assert list(pd.read_csv(path).task) == ["classification", "segmentation"] * 2
     assert "schema drift" not in caplog.text
+
+
+class _LinearBackbone(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.num_channels = 3
+        self.proj = nn.Linear(3, 8)
+        self.conv = nn.Conv2d(8, 8, kernel_size=4, stride=4)
+
+    def forward(self, images: torch.Tensor) -> torch.Tensor:
+        x = self.proj(images.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+        return self.conv(x).mean((2, 3))
+
+
+def test_seg_probe_applies_lora_standardizer_and_sweep_heads() -> None:
+    from geo_eval_harness.models.segmentation_heads import StandardizedHead, SweepPatchLinearHead
+    from geo_eval_harness.segmentation_lora import has_lora_adapters
+
+    meta = {
+        "name": "toy",
+        "band_config": "rgb",
+        "n_channels": 3,
+        "image_size": 16,
+        "num_classes": 4,
+    }
+    timing = ProfileTiming(batch_size=1, n_warmup=0, n_measure=1)
+
+    frozen_model = _LinearBackbone().eval()
+    frozen_row = flops_pipeline._segmentation_row(
+        frozen_model,
+        SegmentationConfig(head="linear", layers=["conv"]),
+        meta,
+        torch.device("cpu"),
+        timing,
+    )
+
+    lora_model = _LinearBackbone().eval()
+    lora_settings = SegmentationConfig(
+        head="linear",
+        layers=["conv"],
+        lora_rank=2,
+        lora_target_modules="proj",
+        backbone_learning_rate=1e-4,
+    )
+    lora_row = flops_pipeline._segmentation_row(
+        lora_model, lora_settings, meta, torch.device("cpu"), timing
+    )
+    assert has_lora_adapters(lora_model)
+    assert lora_row["params_backbone_m"] > frozen_row["params_backbone_m"]
+    assert lora_row["gflops_backbone"] > frozen_row["gflops_backbone"]
+
+    sweep_settings = SegmentationConfig(
+        head="patch_linear",
+        layers=["conv"],
+        feature_standardize=True,
+        sweep_learning_rates=[1e-4, 1e-3, 1e-2],
+    )
+    probe = flops_pipeline._build_seg_probe(_LinearBackbone().eval(), 4, sweep_settings)
+    assert isinstance(probe.head, StandardizedHead)
+    assert isinstance(probe.head.head, SweepPatchLinearHead)
+    assert probe.head.head.n_heads == 3
+    assert probe.freeze_backbone is True
+    sweep_row = flops_pipeline._segmentation_row(
+        _LinearBackbone().eval(), sweep_settings, meta, torch.device("cpu"), timing
+    )
+    single_row = flops_pipeline._segmentation_row(
+        _LinearBackbone().eval(),
+        SegmentationConfig(head="patch_linear", layers=["conv"]),
+        meta,
+        torch.device("cpu"),
+        timing,
+    )
+    assert sweep_row["params_head_m"] > single_row["params_head_m"]
+    assert sweep_row["gflops_head"] > single_row["gflops_head"]
