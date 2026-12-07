@@ -1097,16 +1097,24 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
     ):
         yield "few_shot", [row]
     if not plan.skip_id:
+        id_meta: ResultMetadata = {
+            **common_meta,
+            "config_hash": plan.id_hash or common_meta["config_hash"],
+        }
         id_rows = evaluate_intrinsic_dim(
             {"train": x_train, "val": x_val, "test": x_test},
             cfg,
-            common_meta,
+            id_meta,
             only_metrics=plan.id_missing_metrics if cfg.output.resume else None,
         )
         yield "intrinsic_dim", id_rows
 
     if not plan.skip_profile:
-        profile_rows = evaluate_profile(model, train_loader, cfg, common_meta)
+        profile_meta: ResultMetadata = {
+            **common_meta,
+            "config_hash": plan.profile_hash or common_meta["config_hash"],
+        }
+        profile_rows = evaluate_profile(model, train_loader, cfg, profile_meta)
         yield "profiles", profile_rows
 
 

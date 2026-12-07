@@ -369,20 +369,28 @@ def test_resume_keys_require_the_requested_metric(tmp_path: Path) -> None:
     assert metrics.get("id_mle_train", set()) == set()
 
 
-@pytest.mark.parametrize("cpu_enabled", [False, True])
-def test_profile_resume_requires_every_enabled_metric(tmp_path: Path, *, cpu_enabled: bool) -> None:
+@pytest.mark.parametrize(
+    ("device", "cpu_enabled"),
+    [("cpu", False), ("cpu", True), ("cuda:0", False)],
+)
+def test_profile_resume_requires_every_enabled_metric(
+    tmp_path: Path, *, cpu_enabled: bool, device: str
+) -> None:
     config, _ = resolve_run_config(
         _cfg(
+            runtime={"device": device},
             output={"resume": True},
             profile={"enabled": True, "cpu_throughput": {"enabled": cpu_enabled}},
         ),
         "m-eurosat",
     )
-    expected = {"throughput_samples_per_sec", "latency_ms_per_batch_p50", "params_m"}
+    expected = {"throughput_samples_per_sec", "latency_ms_per_batch_p50", "params_m", "gflops"}
+    if device.startswith("cuda"):
+        expected |= {"peak_gpu_mem_gb", "reserved_gpu_mem_gb"}
     if cpu_enabled:
         expected |= {"throughput_samples_per_sec_cpu", "latency_ms_per_batch_p50_cpu"}
     path = tmp_path / "profile.csv"
-    metadata = _resume_row(config, method="profile", metric_name="params_m")
+    metadata = _resume_row(config, method="knn5", metric_name="accuracy")
     rows = [_resume_row(config, method="profile", metric_name=name) for name in sorted(expected)]
     pd.DataFrame(rows).to_csv(path, index=False)
     completed = ResumeState(*load_completed(str(path)))

@@ -101,11 +101,11 @@ def fit_one(
     )
 
     if device.type == "cuda":
-        torch.cuda.synchronize()
+        torch.cuda.synchronize(device)
     start = time.perf_counter()
     clf.fit(x_train, y_train)
     if device.type == "cuda":
-        torch.cuda.synchronize()
+        torch.cuda.synchronize(device)
     fit_seconds = time.perf_counter() - start
 
     train_pred = clf.predict(x_train)
