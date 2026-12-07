@@ -631,12 +631,12 @@ models therefore cannot be loaded in the same process.  Presets refuse TreeSatAI
 UniverSat
 ^^^^^^^^^
 
-:class:`~geo_eval_harness.models.UniverSatBenchModel` wraps UniverSat (AnySat v2), loading model code via ``torch.hub`` from a pinned commit of `gastruc/UniverSat <https://github.com/gastruc/UniverSat>`_ and weights from a pinned commit of `g-astruc/UniverSat <https://huggingface.co/g-astruc/UniverSat>`_. Presets ``universat_base`` (classification), ``universat_base_seg`` (multi-layer segmentation hooking blocks 14, 9, 6, and 3), and ``universat_base_dense`` (per-pixel ``patch_linear`` probe on block 14 with ``output_px: 1``) embed channels by sensor and wavelength with ``bandspec_zscore`` normalization.
+:class:`~geo_eval_harness.models.UniverSatBenchModel` wraps UniverSat (AnySat v2), loading model code via ``torch.hub`` from a pinned commit of `gastruc/UniverSat <https://github.com/gastruc/UniverSat>`_ and weights from a pinned commit of `g-astruc/UniverSat <https://huggingface.co/g-astruc/UniverSat>`_. Presets ``universat_base`` (classification), ``universat_base_seg`` (multi-layer segmentation hooking blocks 14, 9, 6, and 3), and ``universat_base_dense`` (per-pixel ``patch_linear`` probe on block 14 with ``output_px: 1``) embed channels by sensor and wavelength with ``bandspec_zscore`` normalization. ``universat_base_seg`` selects each dataset's bands, so it needs no ``--bands``.
 
 .. code-block:: console
 
    $ geo-eval-harness run --model universat_base --dataset m-eurosat --bands all
-   $ geo-eval-harness run --model universat_base_seg --dataset sen1floods11-s2 --bands all
+   $ geo-eval-harness run --model universat_base_seg --dataset sen1floods11-s2
 
 Because UniverSat's hub code also imports a top-level ``src`` package, it cannot be loaded in the same Python process as AnySat.
 
