@@ -101,10 +101,10 @@ Column                 Description
 ====================== ============================================================
 ``dataset``            Dataset CLI name (e.g. ``m-eurosat``).
 ``method``             Probe or measurement name; see `Method values`_.
-``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``, ``id_<estimator>_<split>`` for intrinsic-dimension rows, ``spectrum_<metric>_<split>`` for feature-spectrum rows, ``IoU_class_<index>`` for per-class IoU rows, or the measurement name on ``profile`` rows, such as ``gflops``).
+``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``, ``id_<estimator>_<split>`` for intrinsic-dimension rows, ``spectrum_<metric>_<split>`` for feature-spectrum rows, ``IoU_class_<index>`` for per-class IoU rows, ``error_auroc`` or ``augrc`` for error-ranking rows, or the measurement name on ``profile`` rows, such as ``gflops``).
 ``metric_value``       Point estimate.
-``ci_lower``           Bootstrap CI lower bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
-``ci_upper``           Bootstrap CI upper bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
+``ci_lower``           Bootstrap CI lower bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` and error-ranking rows).
+``ci_upper``           Bootstrap CI upper bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` and error-ranking rows).
 ``feature_dim``        Embedding dimension produced by the backbone.
 ``best_c``             Best ``C`` from the logistic-regression sweep
                        (linear probe only, otherwise ``None``).
@@ -190,6 +190,13 @@ Column                       Value on a segmentation row
 ============================ ==========================================================
 
 The setup columns join the de-duplication key of ``geo_eval_harness.results.load_results``, which excludes ``config_hash``. Runs with different training setups remain distinct. Numeric setup columns compare by value (``1e-3`` equals ``0.001``). Linear-probe rows with ``merge_val`` false also remain distinct from rows refit on train plus validation, and the ranking explorer ranks only the refit rows. Resume uses the configuration hash.
+
+.. _classification-error-ranking:
+
+Error ranking of classification probes
+--------------------------------------
+
+Set ``output.error_ranking`` to add two rows next to each single-label ``knn`` and ``linear`` row, with ``metric_name`` ``error_auroc`` and ``augrc``. They measure whether the probe's low-confidence test predictions are the misclassified ones, which calibration error does not: both depend only on the order of the predicted-class probabilities, and tied probabilities share their average rank. ``error_auroc`` is the AUROC of one minus the predicted-class probability for detecting misclassified samples (Hendrycks & Gimpel, 2017); 0.5 is a random order, 1.0 ranks every error below every correct prediction, and it is NaN when the predictions are all correct or all wrong. ``augrc`` is the area under the generalized risk-coverage curve (Traub et al., 2024), the mean over coverage of the share of all test samples that are both kept and misclassified; lower is better. With error rate ``e`` and ``N`` test samples, ``augrc`` equals ``(1 - error_auroc) * e * (1 - e) + e**2 / 2 + e / (2 * N)``, so it combines accuracy with the ranking. The rows use the probabilities before temperature scaling, leave the calibration columns empty, and are written with their probe row, so ``--resume`` does not add them to a probe that already has its row. Multi-label datasets add no rows.
 
 .. _segmentation-per-class-iou:
 

@@ -178,7 +178,7 @@ class TestUnifiedEvaluateKNN:
             device="cpu",
         )
         assert 0 <= lo <= score <= hi <= 1.0
-        assert set(cal) == {"ece", "rms_ce", "mce"}
+        assert set(cal) == {"ece", "rms_ce", "mce", "error_auroc", "augrc"}
         for v in cal.values():
             assert 0.0 <= v <= 1.0
 
@@ -234,7 +234,7 @@ class TestUnifiedEvaluateLogistic:
         )
         assert 0 <= lo <= score <= hi <= 1.0
         assert best_c in [0.1, 1.0]
-        assert set(cal) == {"ece", "rms_ce", "mce"}
+        assert set(cal) == {"ece", "rms_ce", "mce", "error_auroc", "augrc"}
         assert set(cal_ts) == {"ece_ts", "rms_ce_ts", "mce_ts", "temperature"}
         assert cal_ts["temperature"] is not None
         assert cal_ts["temperature"] > 0
