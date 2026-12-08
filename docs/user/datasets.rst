@@ -238,8 +238,6 @@ V2 datasets are stored as ``.tortilla`` files hosted under ``aialliance/<name>``
      ``forestnet`` (V2) — the same Landsat-8 chips and split, repackaged
      by GeoBench V2; the only pair here with identical data.
 
-   The :doc:`results explorer <results-explorer>` and :doc:`ranking explorer <ranking_explorer>` label each of these datasets with its GeoBench version.
-
 GeoBench V2 — segmentation
 --------------------------
 

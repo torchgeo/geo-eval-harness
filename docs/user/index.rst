@@ -18,8 +18,6 @@ Install ``geo-eval-harness``, run a benchmark, and inspect its results. The guid
    models
    configuration
    results-format
-   results-explorer
-   ranking_explorer
    methodology
    segmentation-layers
 

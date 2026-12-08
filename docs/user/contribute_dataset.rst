@@ -151,8 +151,6 @@ This entry enables loading, CLI listing/details, run selection, and download rou
 
 The registry stores strings rather than imported classes so metadata queries stay cheap. ``get_bench_dataset_class`` imports only the requested wrapper.
 
-If every band is ``red``, ``green``, or ``blue``, also add the name to ``RGB_ONLY_DATASETS`` in :file:`scripts/regen_leaderboard.py`; :file:`tests/test_regen_leaderboard_smoke.py` compares that set with the registry.
-
 **2. Export the class** from :file:`src/geo_eval_harness/datasets/__init__.py` by adding an alphabetically sorted ``__all__`` entry:
 
 .. code-block:: python
