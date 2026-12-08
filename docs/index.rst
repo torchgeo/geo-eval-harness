@@ -25,6 +25,11 @@ Evaluate geospatial image models with classification and segmentation tasks.
 
       Register a geospatial dataset and evaluate models on it.
 
+   .. grid-item-card:: Compare models
+      :link: https://research.taylorgeospatial.org/satml-leaderboard/
+
+      See model rankings on the SatML leaderboard.
+
 .. toctree::
    :maxdepth: 2
    :hidden:
