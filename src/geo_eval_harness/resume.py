@@ -40,6 +40,8 @@ KEY_COLS = (
 #: Extra key columns of few-shot rows.
 EPISODE_COLS = ("shots", "episode_seed")
 FEW_SHOT_KEY_COLS = (*KEY_COLS, *EPISODE_COLS)
+#: Extra key column of resample rows (empty on their summary rows).
+RESAMPLE_COLS = ("resample_seed",)
 
 _LORA_FIELDS = {
     "lora_rank",
@@ -70,7 +72,8 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     """Fingerprint result-affecting settings for one resolved image run.
 
     Excludes the model and KNN devices and worker count, which only control execution, and the
-    probe selection (``methods``, ``few_shot``); few-shot rows use :func:`few_shot_config_hash`.
+    probe selection (``methods``, ``few_shot``, ``resample``); few-shot and resample rows use
+    :func:`few_shot_config_hash` and :func:`resample_config_hash`.
     Includes batch size because it can change floating-point results. LoRA settings count only when
     ``lora_rank`` enables LoRA, so preset LoRA targets do not change frozen-probe hashes.
     ``neck``, ``upsampler``,
@@ -84,7 +87,7 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     settings such as a preset's ``segmentation.layers`` never change the hash of classification,
     profile, or intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
     """
-    classification_exclude = {"methods", "few_shot"}
+    classification_exclude = {"methods", "few_shot", "resample"}
     if not config.classification.feature_standardize:
         classification_exclude.add("feature_standardize")
     runtime_fields = {"seed", "batch_size"}
@@ -121,23 +124,48 @@ def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str
     ``calibration.temp_scale`` are fixed; ``few_shot.c`` counts only when it is not the default.
     """
     classification = config.classification
+    as_run = classification.model_copy(
+        update={"linear": classification.linear.model_copy(update={"refit_train_val": False})}
+    )
+    base = _linear_probe_hash(config, model_cfg, as_run, task=task, temp_scale=False)
+    if classification.few_shot.c == ClassificationConfig().few_shot.c:
+        return base
+    encoded = json.dumps({"config_hash": base, "few_shot_c": classification.few_shot.c})
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
+
+
+def resample_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
+    """Fingerprint resample rows like :func:`resume_config_hash`, minus the KNN settings.
+
+    The sorted ``resample.seeds`` count too, because the summary rows depend on all of them.
+    """
+    base = _linear_probe_hash(config, model_cfg, config.classification, task=task)
+    seeds = sorted(config.classification.resample.seeds)
+    encoded = json.dumps({"config_hash": base, "resample_seeds": seeds})
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
+
+
+def _linear_probe_hash(
+    config: RunConfig,
+    model_cfg: ModelPreset,
+    classification: ClassificationConfig,
+    *,
+    task: str,
+    **calibration: object,
+) -> str:
+    """Hash ``config`` with ``classification``, its KNN-only settings at their defaults."""
     defaults = ClassificationConfig()
     as_run = classification.model_copy(
         update={
             "knn_k": defaults.knn_k,
-            "linear": classification.linear.model_copy(update={"refit_train_val": False}),
             "calibration": classification.calibration.model_copy(
-                update={"temp_scale": False, "n_bins_knn": defaults.calibration.n_bins_knn}
+                update={"n_bins_knn": defaults.calibration.n_bins_knn, **calibration}
             ),
         }
     )
-    base = resume_config_hash(
+    return resume_config_hash(
         config.model_copy(update={"classification": as_run}), model_cfg, task=task
     )
-    if classification.few_shot.c == defaults.few_shot.c:
-        return base
-    encoded = json.dumps({"config_hash": base, "few_shot_c": classification.few_shot.c})
-    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
 
 def _unset_segmentation_fields(segmentation: SegmentationConfig) -> set[str]:
@@ -280,22 +308,25 @@ class DatasetRunPlan:
     id_missing_metrics: frozenset[str] = frozenset()
     few_shot_episodes: frozenset[tuple[int, int]] = frozenset()
     few_shot_hash: str = ""
+    skip_resample: bool = True
+    resample_hash: str = ""
 
     @property
     def only_few_shot(self) -> bool:
         """Whether few-shot episodes are the only pending work."""
         return bool(self.few_shot_episodes) and all(
-            (self.skip_knn, self.skip_linear, self.skip_id, self.skip_profile)
+            (self.skip_knn, self.skip_linear, self.skip_resample, self.skip_id, self.skip_profile)
         )
 
 
-def plan_dataset_run(
+def plan_dataset_run(  # noqa: PLR0913 - one config hash per probe family
     cfg: RunConfig,
     ds_cls: "type[BenchDataset]",
     common_meta: Mapping[str, object],
     completed: ResumeState,
     *,
     few_shot_hash: str | None = None,
+    resample_hash: str | None = None,
 ) -> DatasetRunPlan:
     """Plan which work remains for a dataset before loading data or a model."""
     ds_name = common_meta["dataset"]
@@ -330,6 +361,17 @@ def plan_dataset_run(
     few_shot_episodes = _missing_few_shot_episodes(
         cfg, ds_cls, few_shot_meta, completed.completed_few_shot
     )
+    resample_hash = str(common_meta["config_hash"]) if resample_hash is None else resample_hash
+    # Every row of a resample run is written at once, so its summary row marks it complete.
+    resample_key = (
+        ds_name,
+        cfg.classification.resample_method,
+        *model_key[:-1],
+        _canonical_key_cell(resample_hash),
+    )
+    skip_resample = not _single_label_probe_requested(cfg, ds_cls, "resample", ds_name) or bool(
+        cfg.output.resume and resample_key in completed_metrics.get("accuracy_std", set())
+    )
 
     id_cfg = cfg.intrinsic_dim
     id_enabled = id_cfg.enabled
@@ -362,7 +404,12 @@ def plan_dataset_run(
     return DatasetRunPlan(
         metric_name="micro_mAP" if ds_cls.multilabel else "accuracy",
         skip_dataset=(
-            skip_knn and skip_linear and not few_shot_episodes and skip_id and skip_profile
+            skip_knn
+            and skip_linear
+            and not few_shot_episodes
+            and skip_resample
+            and skip_id
+            and skip_profile
         ),
         skip_knn=skip_knn,
         skip_linear=skip_linear,
@@ -371,6 +418,8 @@ def plan_dataset_run(
         id_missing_metrics=id_missing_metrics,
         few_shot_episodes=few_shot_episodes,
         few_shot_hash=few_shot_hash,
+        skip_resample=skip_resample,
+        resample_hash=resample_hash,
     )
 
 
@@ -382,13 +431,7 @@ def _missing_few_shot_episodes(
 ) -> frozenset[tuple[int, int]]:
     """Return the requested ``(shots, episode_seed)`` pairs that have no few-shot row yet."""
     classification = cfg.classification
-    if "few_shot" not in classification.methods:
-        return frozenset()
-    if ds_cls.multilabel:
-        logger.warning(
-            "[%s] Skipping few-shot probes: they support single-label datasets only.",
-            common_meta["dataset"],
-        )
+    if not _single_label_probe_requested(cfg, ds_cls, "few_shot", common_meta["dataset"]):
         return frozenset()
     meta = {**common_meta, "method": classification.few_shot_method}
     requested = (
@@ -405,3 +448,17 @@ def _missing_few_shot_episodes(
             in completed_few_shot
         )
     )
+
+
+def _single_label_probe_requested(
+    cfg: RunConfig, ds_cls: "type[BenchDataset]", method: str, ds_name: object
+) -> bool:
+    """Return whether ``method`` is selected, warning once when the dataset is multilabel."""
+    if method not in cfg.classification.methods:
+        return False
+    if ds_cls.multilabel:
+        logger.warning(
+            "[%s] Skipping %s probes: they support single-label datasets only.", ds_name, method
+        )
+        return False
+    return True

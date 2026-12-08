@@ -22,6 +22,9 @@ All evaluation runs append rows to CSV files under ``results/`` (or ``--output-d
    * - ``results/few_shot/``
      - ``linear-fewshot`` (and ``-std``)
      - Few-shot linear probe episodes, one row each.
+   * - ``results/resample/``
+     - ``linear-resample`` (and ``-std``)
+     - Linear probes refit on training resamples, one row per seed plus mean and standard deviation rows.
    * - ``results/compute_cost.csv`` (and ``compute_cost.md``, ``compute_cost_coverage.csv``, ``compute_cost_provenance.json``)
      - Compute-cost schema
      - Per-sample GFLOPs, parameter counts, and timing from ``geo-eval-harness flops``, plus curated sweep notes, coverage, and provenance.
@@ -79,6 +82,8 @@ Method values
 ``linear`` / ``linear-std``   L-BFGS logistic regression with C-sweep on the validation set; ``-std`` is appended
                               when ``classification.feature_standardize`` is enabled. -> ``results/models/``
 ``linear-fewshot``            Linear probe on one few-shot episode; ``-std`` as for ``linear``. -> ``results/few_shot/``
+``linear-resample``           Linear probe refit on one training resample, or the mean and standard deviation over seeds;
+                              ``-std`` as for ``linear``. -> ``results/resample/``
 ``intrinsic_dim``             Intrinsic-dimension estimates and centered feature-spectrum diagnostics on extracted embeddings.
                               Enable both with ``intrinsic_dim.enabled: true`` or set ``estimators: []`` for
                               spectrum-only output. -> ``results/intrinsic_dim/``
@@ -101,7 +106,7 @@ Column                 Description
 ====================== ============================================================
 ``dataset``            Dataset CLI name (e.g. ``m-eurosat``).
 ``method``             Probe or measurement name; see `Method values`_.
-``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``, ``id_<estimator>_<split>`` for intrinsic-dimension rows, ``spectrum_<metric>_<split>`` for feature-spectrum rows, ``IoU_class_<index>`` for per-class IoU rows, or the measurement name on ``profile`` rows, such as ``gflops``).
+``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``, ``id_<estimator>_<split>`` for intrinsic-dimension rows, ``spectrum_<metric>_<split>`` for feature-spectrum rows, ``IoU_class_<index>`` for per-class IoU rows, ``<metric>_mean`` or ``<metric>_std`` for ``linear-resample`` summary rows, or the measurement name on ``profile`` rows, such as ``gflops``).
 ``metric_value``       Point estimate.
 ``ci_lower``           Bootstrap CI lower bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
 ``ci_upper``           Bootstrap CI upper bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
@@ -149,6 +154,7 @@ Column                 Description
 ====================== ============================================================
 
 Few-shot rows add ``shots`` (examples per class) and ``episode_seed``, both part of their resume key.
+Resample rows add ``resample_seed``, empty on the ``<metric>_mean`` and ``<metric>_std`` summary rows.
 
 Segmentation rows also include ``boundary_iou`` (mean Boundary IoU) and ``boundary_iou_width`` (the boundary tolerance in pixels, rounded from 2% of the image diagonal), plus ``best_val_epoch`` and ``best_val_miou``: the epoch restored for test evaluation and its validation mIoU (see :ref:`segmentation-model-selection`).
 
@@ -238,10 +244,10 @@ Resume mode
 
 With ``--resume`` or YAML ``output: {resume: true}``, the runner reads existing CSVs and
 skips any combination that already has a matching row.  Since profile,
-intrinsic-dim, and few-shot rows may live in their own files (see above), resume reads
-all four files -- ``results/models/<name>.csv``,
-``results/profiles/<name>.csv``, ``results/intrinsic_dim/<name>.csv``, and
-``results/few_shot/<name>.csv`` -- and unions their completed-metric keys.  The resume key is:
+intrinsic-dim, few-shot, and resample rows may live in their own files (see above), resume reads
+all five files -- ``results/models/<name>.csv``,
+``results/profiles/<name>.csv``, ``results/intrinsic_dim/<name>.csv``,
+``results/few_shot/<name>.csv``, and ``results/resample/<name>.csv`` -- and unions their completed-metric keys.  The resume key is:
 
 .. code-block:: python
 
