@@ -32,6 +32,11 @@ dataset_overrides:
       res: 7.0
     input:
       image_size: 32
+  eurosat:
+    kwargs:
+      res: 3.5
+    input:
+      image_size: 64
   eurosat-spatial:
     kwargs:
       res: 3.5
