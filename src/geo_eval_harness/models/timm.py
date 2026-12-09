@@ -12,6 +12,7 @@ from timm.models import is_model_in_modules
 from geo_eval_harness.datasets.base import BandSpec
 
 from ._image_size import resize_to_square
+from ._input_units import is_non_optical_band
 from ._normalization import InputUnit, NormalizationStrategy, bandspec_min_max
 from .interface import BenchModel
 
@@ -281,7 +282,7 @@ class TimmPatchBenchModel(BenchModel):
 
     def set_pretrain_stats(self, bands: list[BandSpec], model_name: str) -> None:
         """Set RGB statistics before BenchModel creates its normalizer."""
-        if len(bands) == 3:
+        if len(bands) == 3 and not any(is_non_optical_band(b) for b in bands):
             cfg = timm.get_pretrained_cfg(model_name)
             if cfg is None:
                 raise RuntimeError(
