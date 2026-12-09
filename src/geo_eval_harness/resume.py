@@ -39,6 +39,8 @@ KEY_COLS = (
 )
 
 #: Extra key columns of few-shot rows.
+#: ``metric_name`` of the headline row of a temporal run, by dataset task.
+TEMPORAL_HEADLINE_METRICS: dict[str, str] = {"segmentation": "mIoU", "regression": "RMSE"}
 EPISODE_COLS = ("shots", "episode_seed")
 FEW_SHOT_KEY_COLS = (*KEY_COLS, *EPISODE_COLS)
 
@@ -233,14 +235,17 @@ def _row_key(row: dict[str, Any], key_cols: Sequence[str]) -> tuple[str, ...]:
 
 
 def completed_temporal_keys(output_path: str | Path) -> set[tuple[str, ...]]:
-    """Return the :data:`KEY_COLS` keys of the temporal ``mIoU`` rows stored in ``output_path``.
+    """Return the :data:`KEY_COLS` keys of the temporal headline rows stored in ``output_path``.
 
-    A temporal row's ``config_hash`` (:func:`temporal_config_hash`) covers every temporal axis
-    and the seed, so the generic key identifies the measurement. A missing file has no rows.
+    Headline rows are those named in :data:`TEMPORAL_HEADLINE_METRICS` (``mIoU`` for
+    segmentation, ``RMSE`` for regression). A temporal row's ``config_hash``
+    (:func:`temporal_config_hash`) covers every temporal axis and the seed, so the generic key
+    identifies the measurement. A missing file has no rows.
     """
     if not Path(output_path).exists():
         return set()
-    return load_completed(str(output_path))[1].get("mIoU", set())
+    completed = load_completed(str(output_path))[1]
+    return set().union(*(completed.get(m, set()) for m in TEMPORAL_HEADLINE_METRICS.values()))
 
 
 def temporal_row_key(row: Mapping[str, object]) -> tuple[str, ...]:

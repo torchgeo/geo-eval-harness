@@ -1,4 +1,4 @@
-"""Run the time-series segmentation protocol of a run with a ``temporal`` section.
+"""Run the time-series protocol of a run with a ``temporal`` section.
 
 For each dataset, the runner:
 
@@ -15,6 +15,13 @@ For each dataset, the runner:
 5. scores the test split with pooled mIoU (the headline) and per-sample mIoU, leaving the
    dataset's void class out of the loss and the metrics, and appends a
    :class:`~geo_eval_harness.results.TemporalResult` row with its sidecar.
+
+Regression datasets (``task == "regression"``, one float target per pixel with NaN for nodata)
+follow the same steps with a one-channel decoder trained on the masked mean squared error and
+selected on the lowest validation RMSE. The test split is scored with RMSE per chip averaged
+over chips (the ``RMSE`` row, the headline) and pooled over all valid pixels (the
+``RMSE_pooled`` row). Both rows have method ``reg-temporal`` and share a sidecar with the
+per-chip RMSEs.
 """
 
 import dataclasses
@@ -54,9 +61,11 @@ from geo_eval_harness.results import (
     sanitize_name,
     segmentation_setup_columns,
     temporal_setup_columns,
+    write_temporal_regression_result,
     write_temporal_result,
 )
 from geo_eval_harness.resume import (
+    TEMPORAL_HEADLINE_METRICS,
     completed_temporal_keys,
     temporal_config_hash,
     temporal_row_key,
@@ -71,24 +80,58 @@ from geo_eval_harness.temporal.embedding_store import (
     load_split,
 )
 from geo_eval_harness.temporal.head_training import (
+    EmbeddingSample,
     HeadRecipe,
     HeadTrainingResult,
     TemporalHead,
     _scheduler,
     sample_confusions,
+    sample_squared_errors,
     train_head,
 )
-from geo_eval_harness.temporal.metrics import pooled_miou, sample_mious
+from geo_eval_harness.temporal.metrics import (
+    bootstrap_rmse,
+    per_sample_rmse,
+    pooled_miou,
+    pooled_rmse,
+    sample_mious,
+    sample_rmses,
+)
 from geo_eval_harness.temporal.registry import AGGREGATORS, COMPOSITORS, DECODERS, Compositor
 from geo_eval_harness.temporal.series import TemporalBatch, TemporalSeries
 
 logger = logging.getLogger(__name__)
 
-#: ``method`` of temporal result rows; the setup and temporal columns describe the protocol.
+#: ``method`` of temporal segmentation rows; the setup and temporal columns describe the protocol.
 METHOD = "seg-temporal"
+#: ``method`` of temporal regression rows.
+REGRESSION_METHOD = "reg-temporal"
+#: ``metric_name`` of the headline and the pooled rows of regression datasets.
+REGRESSION_METRIC = TEMPORAL_HEADLINE_METRICS["regression"]
+POOLED_REGRESSION_METRIC = f"{REGRESSION_METRIC}_pooled"
+#: ``selection_metric`` cell of regression rows: the epoch with the lowest validation RMSE.
+REGRESSION_SELECTION_METRIC = "val_rmse"
 #: ``temporal.aggregator`` value that trains the decoder on fused (already aggregated) embeddings.
 NO_AGGREGATOR = "none"
 _SPLITS = ("train", "val", "test")
+
+
+def _validate_series_dataset(temporal: TemporalConfig, dataset: type[BenchDataset]) -> None:
+    """Reject a dataset that cannot supply the series, masks, or dates a temporal run asks for."""
+    if dataset.task not in ("segmentation", "regression"):
+        raise ValueError(
+            f"Temporal runs evaluate segmentation datasets and dense regression datasets; "
+            f"{dataset.name!r} is a {dataset.task} dataset."
+        )
+    if not dataset.supports_series:
+        raise ValueError(f"Dataset {dataset.name!r} provides no acquisition series.")
+    if temporal.cloud_mask and not dataset.supports_cloud_mask:
+        raise ValueError(f"Dataset {dataset.name!r} has no cloud masks; set cloud_mask: false.")
+    if temporal.positional_encoding == "sinusoidal_doy" and not dataset.has_dates:
+        raise ValueError(
+            f"Dataset {dataset.name!r} has no acquisition dates; use positional_encoding "
+            "seq_index or none."
+        )
 
 
 def validate_temporal_setup(
@@ -108,22 +151,14 @@ def validate_temporal_setup(
             loading and dry runs pass ``False`` so optional model dependencies stay unimported.
 
     Raises:
-        ValueError: If the dataset is not a series segmentation dataset, lacks a requested cloud
-            mask, the aggregator or decoder is unknown, the warm-up leaves no epoch, or the model
-            cannot encode in the requested mode.
+        ValueError: If the dataset is not a series segmentation or regression dataset, lacks a
+            requested cloud mask, the aggregator or decoder is unknown, the warm-up leaves no
+            epoch, or the model cannot encode in the requested mode.
     """
     temporal = cfg.temporal
     if temporal is None:
         raise ValueError("A temporal run needs a temporal section.")
-    if dataset.task != "segmentation":
-        raise ValueError(
-            f"Temporal runs evaluate segmentation datasets; {dataset.name!r} is a "
-            f"{dataset.task} dataset."
-        )
-    if not dataset.supports_series:
-        raise ValueError(f"Dataset {dataset.name!r} provides no acquisition series.")
-    if temporal.cloud_mask and not dataset.supports_cloud_mask:
-        raise ValueError(f"Dataset {dataset.name!r} has no cloud masks; set cloud_mask: false.")
+    _validate_series_dataset(temporal, dataset)
     _validate_head_names(temporal)
     if temporal.warmup_epochs >= cfg.segmentation.epochs:
         raise ValueError("temporal.warmup_epochs must be smaller than segmentation.epochs")
@@ -176,8 +211,8 @@ def native_time_axis(preset: ModelPreset) -> TimeAxis:
 class CompositedSeries(Dataset[TemporalSeries]):
     """Composite each raw series and optionally resize it with its masks.
 
-    Frames are resized with ``interpolation``; the label map and ``pixel_valid`` use
-    ``nearest-exact``, as image runs resize their masks.
+    Frames are resized with ``interpolation``; the label map, a float regression target, and
+    ``pixel_valid`` use ``nearest-exact``, as image runs resize their masks.
 
     Args:
         series: Raw :class:`TemporalSeries` items.
@@ -201,6 +236,19 @@ class CompositedSeries(Dataset[TemporalSeries]):
     @override
     def __getitem__(self, index: int) -> TemporalSeries:
         sample = self.compositor(self.series[index])
+        if not sample.mask.is_floating_point():
+            return self._resized(sample)
+        target = sample.mask
+        # A placeholder label map keeps the resize transform's long cast away from the target.
+        sample = self._resized(
+            dataclasses.replace(sample, mask=torch.zeros(target.shape, dtype=torch.long))
+        )
+        if target.shape != sample.mask.shape:
+            size = (sample.mask.shape[0], sample.mask.shape[1])
+            target = F.interpolate(target[None, None], size, mode="nearest-exact")[0, 0]
+        return dataclasses.replace(sample, mask=target)
+
+    def _resized(self, sample: TemporalSeries) -> TemporalSeries:
         if self.resize is None or sample.frames.shape[-2:] == (self.resize.image_size,) * 2:
             return sample
         resized = self.resize({"image": sample.frames, "mask": sample.mask})
@@ -422,22 +470,69 @@ def _head_factory(
     return build
 
 
-def head_recipe(cfg: RunConfig, void_class: int | None) -> HeadRecipe:
+def head_recipe(
+    cfg: RunConfig,
+    dataset: type[BenchDataset],
+    *,
+    task: Literal["segmentation", "regression"] = "segmentation",
+) -> HeadRecipe:
     """Return the head recipe of the ``segmentation`` and ``temporal`` sections.
 
-    A dataset's void class replaces ``segmentation.ignore_index`` in the loss and is left out of
-    the mIoU average.
+    A dataset's void class replaces ``segmentation.ignore_index`` in the loss. A void label that
+    is also a class index is left out of the mIoU average; one outside the classes (such as 255)
+    never appears in a confusion matrix. ``task`` is the dataset's task.
     """
     temporal = cfg.temporal
     assert temporal is not None
+    void = dataset.void_class
     return dataclasses.replace(
         HeadRecipe.from_segmentation(cfg.segmentation),
-        ignore_index=cfg.segmentation.ignore_index if void_class is None else void_class,
-        exclude_labels=() if void_class is None else (void_class,),
+        ignore_index=cfg.segmentation.ignore_index if void is None else void,
+        exclude_labels=(void,) if void is not None and void < dataset.num_classes else (),
         warmup_epochs=temporal.warmup_epochs,
         grad_clip_norm=temporal.grad_clip_norm,
         augment_dihedral=temporal.augment_dihedral,
+        task=task,
     )
+
+
+def _task(dataset: type[BenchDataset]) -> Literal["segmentation", "regression"]:
+    return "regression" if dataset.task == "regression" else "segmentation"
+
+
+@dataclass(frozen=True)
+class _FittedHead:
+    training: HeadTrainingResult
+    test: Sequence[EmbeddingSample]
+    feature_dim: int
+    n_train: int
+    n_val: int
+
+
+def _fit_head(
+    cfg: RunConfig, directory: Path, subset: np.ndarray, dataset: type[BenchDataset]
+) -> _FittedHead:
+    """Train the head on the stored embeddings of the training subset."""
+    recipe = head_recipe(cfg, dataset, task=_task(dataset))
+    train = load_split(directory, "train", indices=subset)
+    val, test = load_split(directory, "val"), load_split(directory, "test")
+    features = [split.arrays["features"] for split in (train, val, test)]
+    build = _head_factory(
+        cfg,
+        fused=train.fused,
+        channels=features[0].shape[2],
+        steps=max(array.shape[1] for array in features),
+        num_classes=dataset.num_classes,
+    )
+    training = train_head(
+        build,
+        train,
+        val,
+        recipe=recipe,
+        seed=cfg.runtime.seed,
+        device=torch.device(cfg.runtime.device),
+    )
+    return _FittedHead(training, test, features[0].shape[2], len(train), len(val))
 
 
 @dataclass(frozen=True)
@@ -472,18 +567,9 @@ def fit_and_score(
 ) -> TemporalOutcome:
     """Train the head on the stored embeddings of the training subset and score the test split."""
     device = torch.device(cfg.runtime.device)
-    recipe = head_recipe(cfg, dataset.void_class)
-    train = load_split(directory, "train", indices=subset)
-    val, test = load_split(directory, "val"), load_split(directory, "test")
-    features = [split.arrays["features"] for split in (train, val, test)]
-    build = _head_factory(
-        cfg,
-        fused=train.fused,
-        channels=features[0].shape[2],
-        steps=max(array.shape[1] for array in features),
-        num_classes=dataset.num_classes,
-    )
-    training = train_head(build, train, val, recipe=recipe, seed=cfg.runtime.seed, device=device)
+    recipe = head_recipe(cfg, dataset)
+    fitted = _fit_head(cfg, directory, subset, dataset)
+    training, test = fitted.training, fitted.test
     with torch.autocast(
         device.type, dtype=torch.float16, enabled=recipe.amp and device.type == "cuda"
     ):
@@ -505,10 +591,70 @@ def fit_and_score(
             seed=cfg.runtime.seed,
             exclude_labels=recipe.exclude_labels,
         ),
-        feature_dim=features[0].shape[2],
-        n_train=len(train),
-        n_val=len(val),
+        feature_dim=fitted.feature_dim,
+        n_train=fitted.n_train,
+        n_val=fitted.n_val,
         n_test=len(test),
+    )
+
+
+@dataclass(frozen=True)
+class RegressionOutcome:
+    """A trained regression head's test scores.
+
+    Attributes:
+        training: The trained head with its per-epoch curves.
+        sse: Per-chip sums of squared test errors (N,).
+        pixels: Per-chip valid target pixels (N,).
+        rmse: RMSE per chip averaged over chips, the headline.
+        rmse_pooled: RMSE over all valid test pixels.
+        ci: Bootstrap interval of ``rmse`` over test chips.
+        ci_pooled: Bootstrap interval of ``rmse_pooled`` over test chips.
+        feature_dim: Channels of the stored embeddings.
+        n_train: Training samples after label subsampling.
+        n_val: Validation samples.
+        n_test: Test samples.
+    """
+
+    training: HeadTrainingResult
+    sse: torch.Tensor
+    pixels: torch.Tensor
+    rmse: float
+    rmse_pooled: float
+    ci: tuple[float, float]
+    ci_pooled: tuple[float, float]
+    feature_dim: int
+    n_train: int
+    n_val: int
+    n_test: int
+
+
+def fit_and_score_regression(
+    cfg: RunConfig, directory: Path, subset: np.ndarray, dataset: type[BenchDataset]
+) -> RegressionOutcome:
+    """Train a regression head on the stored embeddings and score the test split with RMSE."""
+    device = torch.device(cfg.runtime.device)
+    recipe = head_recipe(cfg, dataset, task="regression")
+    fitted = _fit_head(cfg, directory, subset, dataset)
+    with torch.autocast(
+        device.type, dtype=torch.float16, enabled=recipe.amp and device.type == "cuda"
+    ):
+        sse, pixels = sample_squared_errors(
+            fitted.training.head, fitted.test, batch_size=recipe.batch_size, device=device
+        )
+    n_boot, seed = cfg.classification.bootstrap_samples, cfg.runtime.seed
+    return RegressionOutcome(
+        training=fitted.training,
+        sse=sse,
+        pixels=pixels,
+        rmse=per_sample_rmse(sse, pixels),
+        rmse_pooled=pooled_rmse(sse, pixels),
+        ci=bootstrap_rmse(sse, pixels, pooled=False, n_boot=n_boot, seed=seed),
+        ci_pooled=bootstrap_rmse(sse, pixels, pooled=True, n_boot=n_boot, seed=seed),
+        feature_dim=fitted.feature_dim,
+        n_train=fitted.n_train,
+        n_val=fitted.n_val,
+        n_test=len(fitted.test),
     )
 
 
@@ -529,18 +675,26 @@ def _epoch_learning_rates(recipe: HeadRecipe) -> list[float]:
 def _record_curves(
     cfg: RunConfig, meta: dict[str, object], recipe: HeadRecipe, training: HeadTrainingResult
 ) -> None:
-    """Append the per-epoch curves to ``output.epoch_metrics`` when it is set."""
+    """Append the per-epoch curves to ``output.epoch_metrics`` when it is set.
+
+    Segmentation heads record ``val_miou`` and regression heads ``val_rmse``.
+    """
     if cfg.output.epoch_metrics is None:
         return
+    regression = recipe.task == "regression"
     identity_keys = ("dataset", "name", "bands", "partition", "image_size", "seed", "config_hash")
-    identity = {key: meta[key] for key in identity_keys} | {"method": METHOD}
+    method = REGRESSION_METHOD if regression else METHOD
+    identity = {key: meta[key] for key in identity_keys} | {"method": method}
     writer = EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
-    curves = zip(training.train_loss, training.val_miou, _epoch_learning_rates(recipe), strict=True)
-    for epoch, (loss, miou, lr) in enumerate(curves, start=1):
-        writer.head_epoch(epoch, train_loss=loss, val_miou=miou, lr=lr)
+    val_metric = REGRESSION_SELECTION_METRIC if regression else "val_miou"
+    scores = training.val_rmse if regression else training.val_miou
+    curves = zip(training.train_loss, scores, _epoch_learning_rates(recipe), strict=True)
+    for epoch, (loss, score, lr) in enumerate(curves, start=1):
+        writer.head_epoch(epoch, train_loss=loss, val_metric=val_metric, val_value=score, lr=lr)
     writer.selected(
         training.best_epoch,
-        training.val_miou[training.best_epoch - 1],
+        scores[training.best_epoch - 1],
+        val_metric=val_metric,
         lr=recipe.learning_rate,
         weight_decay=recipe.weight_decay,
     )
@@ -573,6 +727,44 @@ def temporal_result(
     )
 
 
+def regression_results(
+    cfg: RunConfig, meta: dict[str, object], outcome: RegressionOutcome
+) -> list[TemporalResult]:
+    """Return the ``RMSE`` (headline) and ``RMSE_pooled`` rows of a scored regression run.
+
+    ``best_val_miou`` stays empty; ``output.epoch_metrics`` records the validation RMSE curve.
+    """
+    temporal = cfg.temporal
+    assert temporal is not None
+    setup = segmentation_setup_columns(cfg.segmentation) | {
+        "decoder": temporal.decoder,
+        "selection_metric": REGRESSION_SELECTION_METRIC,
+    }
+    scores = (
+        (REGRESSION_METRIC, outcome.rmse, outcome.ci),
+        (POOLED_REGRESSION_METRIC, outcome.rmse_pooled, outcome.ci_pooled),
+    )
+    columns: dict[str, Any] = {**meta, **setup, **temporal_setup_columns(temporal)}
+    return [
+        TemporalResult(
+            **columns,
+            method=REGRESSION_METHOD,
+            metric_name=metric_name,
+            metric_value=value,
+            ci_lower=ci[0],
+            ci_upper=ci[1],
+            feature_dim=outcome.feature_dim,
+            best_lr=cfg.segmentation.learning_rate,
+            best_batch_size=cfg.segmentation.batch_size,
+            n_train=outcome.n_train,
+            n_val=outcome.n_val,
+            n_test=outcome.n_test,
+            best_val_epoch=format_setup_value(outcome.training.best_epoch),
+        )
+        for metric_name, value, ci in scores
+    ]
+
+
 def run_temporal_dataset(
     cfg: RunConfig, ds_name: str, csv_path: Path, completed: set[tuple[str, ...]]
 ) -> None:
@@ -595,7 +787,8 @@ def run_temporal_dataset(
         **dataset_metadata(cfg, ds_name, dataset, preset, temporal_config_hash(cfg, preset)),
         "merge_val": False,
     }
-    if temporal_row_key(meta | {"method": METHOD}) in completed:
+    method = REGRESSION_METHOD if dataset.task == "regression" else METHOD
+    if temporal_row_key(meta | {"method": method}) in completed:
         logger.info("[%s] Resume: the temporal row is already stored", ds_name)
         return
     directory = encode_dataset(cfg, preset, ds_name, str(meta["normalization"]))
@@ -603,8 +796,13 @@ def run_temporal_dataset(
     subset = label_subset(
         csv_path.parent / "label_subsets", ds_name, n_train, temporal.label_ratio, cfg.runtime.seed
     )
+    if dataset.task == "regression":
+        regression = fit_and_score_regression(cfg, directory, subset, dataset)
+        _record_curves(cfg, meta, head_recipe(cfg, dataset, task="regression"), regression.training)
+        _write_regression(cfg, meta, csv_path, regression, n_train)
+        return
     outcome = fit_and_score(cfg, directory, subset, dataset)
-    _record_curves(cfg, meta, head_recipe(cfg, dataset.void_class), outcome.training)
+    _record_curves(cfg, meta, head_recipe(cfg, dataset), outcome.training)
     result = temporal_result(cfg, meta, outcome)
     write_temporal_result(
         csv_path,
@@ -617,6 +815,30 @@ def run_temporal_dataset(
         ds_name,
         outcome.miou,
         float(outcome.sample_miou.nanmean()),
+        outcome.n_train,
+        n_train,
+    )
+
+
+def _write_regression(
+    cfg: RunConfig,
+    meta: dict[str, object],
+    csv_path: Path,
+    outcome: RegressionOutcome,
+    n_train: int,
+) -> None:
+    """Append the rows of a scored regression run with their sidecar."""
+    write_temporal_regression_result(
+        csv_path,
+        regression_results(cfg, meta, outcome),
+        sample_rmse=sample_rmses(outcome.sse, outcome.pixels),
+        sample_pixels=outcome.pixels,
+    )
+    logger.info(
+        "[%s] Temporal test RMSE %.4f (pooled %.4f, %d/%d training samples)",
+        meta["dataset"],
+        outcome.rmse,
+        outcome.rmse_pooled,
         outcome.n_train,
         n_train,
     )

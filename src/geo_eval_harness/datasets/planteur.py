@@ -12,11 +12,15 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from ..temporal.compositing import mid_period_doy
+from ..temporal.series import TemporalSeries
 from .base import BandSpec, BenchDataset
 
 logger = logging.getLogger(__name__)
 
 NUM_MONTHS = 12
+#: Calendar year of the monthly mosaics.
+YEAR = 2019
 PATCH_SIZE = 128
 SPLITS = ("train", "val", "test")
 # Linear backscatter floor before the dB conversion, as in OlmoEarth's own S1 pipeline.
@@ -124,6 +128,30 @@ def _split_positions(root: Path) -> dict[int, tuple[str, int]]:
     return positions
 
 
+class _SeriesDataset(Dataset[TemporalSeries]):
+    """Yield each PLANTEUR patch as a :class:`TemporalSeries` of its twelve monthly mosaics."""
+
+    def __init__(self, months: "PLANTEUR") -> None:
+        self.months = months
+        self.doy = torch.tensor(
+            [mid_period_doy(month, 1) for month in range(NUM_MONTHS)], dtype=torch.long
+        )
+
+    def __len__(self) -> int:
+        return len(self.months)
+
+    @override
+    def __getitem__(self, index: int) -> TemporalSeries:
+        sample = self.months[index]
+        return TemporalSeries(
+            frames=sample["image"],
+            doy=self.doy,
+            year=torch.full((NUM_MONTHS,), YEAR, dtype=torch.long),
+            frame_valid=torch.ones(NUM_MONTHS, dtype=torch.bool),
+            mask=sample["mask"],
+        )
+
+
 class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
     """Crop-type semantic segmentation (8 classes) in France's overseas territories.
 
@@ -139,7 +167,7 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
 
     Samples hold the month chosen by ``time_steps`` as in PASTIS: ``None`` or 1 returns
     the first month as ``(C, H, W)``; ``T > 1`` returns ``T`` evenly spaced months as
-    ``(T, C, H, W)``.
+    ``(T, C, H, W)``. :meth:`get_series_dataset` returns all twelve months as a series.
 
     Args:
         root: Optional directory holding converted ``.npy`` split arrays.
@@ -155,7 +183,8 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
     num_classes = 8
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1896, "val": 411, "test": 443}
-
+    #: Series dates are the middle day of each mosaic's month, not acquisition dates.
+    supports_series = True
     # Ordered as stored: the S2 mosaic channels, then S1. Statistics over all months of the
     # default train split, which every leave-one-island-out fold shares.
     # fmt: off
@@ -273,6 +302,31 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
             band_indices=indices,
             months=months,
             transform=transform,
+        )
+
+    @override
+    def get_series_dataset(
+        self,
+        split: str,
+        *,
+        bands: tuple[str, ...] | None = None,
+        partition: str = "default",
+        cloud_mask: bool = False,
+    ) -> Dataset[TemporalSeries]:
+        """Return the twelve 2019 monthly mosaics of each patch as a :class:`TemporalSeries`.
+
+        The mosaics carry no acquisition dates, so each frame is dated to the middle day of its
+        month (the date the ``monthly`` input configuration assigns). The release fills every
+        month, so all frames are valid; ``pixel_valid`` is ``None``. The ``even`` input
+        configuration reproduces :meth:`get_dataset` with ``time_steps``.
+
+        Raises:
+            ValueError: If ``cloud_mask`` is set; the mosaics come without cloud masks.
+        """
+        if cloud_mask:
+            raise ValueError(f"{self.name} has no cloud masks; set cloud_mask: false.")
+        return _SeriesDataset(
+            self.get_dataset(split, partition=partition, bands=bands, time_steps=NUM_MONTHS)
         )
 
 
