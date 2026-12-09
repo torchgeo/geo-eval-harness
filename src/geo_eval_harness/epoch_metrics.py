@@ -39,6 +39,19 @@ class EpochMetricsWriter:
         """Append one completed epoch."""
         self._write("epoch", asdict(record))
 
+    def head_epoch(self, epoch: int, *, train_loss: float, val_miou: float, lr: float) -> None:
+        """Append one completed epoch of a head trained on stored embeddings.
+
+        Args:
+            epoch: Epoch number, starting from one.
+            train_loss: Sample-weighted mean training loss of the epoch.
+            val_miou: Pooled validation mIoU after the epoch.
+            lr: Learning rate used during the epoch.
+        """
+        self._write(
+            "epoch", {"epoch": epoch, "train_loss": train_loss, "val_miou": val_miou, "lr": lr}
+        )
+
     def selected(
         self,
         best_epoch: int | None,

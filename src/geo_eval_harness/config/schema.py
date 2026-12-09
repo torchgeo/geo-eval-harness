@@ -447,8 +447,11 @@ class TemporalConfig(StrictModel):
     year), the single most valid date, or ``steps`` evenly spaced raw dates (``even``).
     ``encoder_mode`` either encodes each frame as an image (``per_frame``) or passes the series to
     a backbone that reads it natively (``native``). ``aggregator`` and ``decoder`` name entries of
-    the temporal registries. ``label_ratio`` keeps that fraction of training samples, drawn with
-    the run seed.
+    the temporal registries; ``aggregator: none`` trains the decoder directly on encoders that
+    fuse time themselves. ``label_ratio`` keeps that fraction of training samples, drawn with the
+    run seed. ``warmup_epochs``, ``grad_clip_norm``, and ``augment_dihedral`` extend the head
+    recipe of the ``segmentation`` section. ``embedding_dir`` is the root of the on-disk
+    embedding stores; it selects an output location only.
     """
 
     input_config: InputConfiguration = "monthly"
@@ -462,12 +465,31 @@ class TemporalConfig(StrictModel):
         default_factory=lambda: [128, 256, 512], min_length=1
     )
     label_ratio: StrictFloat = Field(default=1.0, gt=0, le=1)
+    warmup_epochs: StrictInt = Field(default=0, ge=0)
+    grad_clip_norm: StrictFloat | None = Field(default=None, gt=0)
+    augment_dihedral: StrictBool = False
+    embedding_dir: StrictStr = "outputs/temporal_embeddings"
 
     @model_validator(mode="after")
     def validate_steps(self) -> "TemporalConfig":
         """Require ``steps`` exactly for the ``even`` input configuration."""
         if (self.input_config == "even") != (self.steps is not None):
             raise ValueError("temporal.steps is required for input_config 'even' and only there")
+        return self
+
+    @model_validator(mode="after")
+    def validate_no_aggregator(self) -> "TemporalConfig":
+        """Allow ``aggregator: none`` only for native encoders and without a positional encoding.
+
+        Per-frame encoding always keeps one map per frame, so it needs an aggregator. Whether a
+        native encoder fuses time is known only once its embeddings are stored.
+        """
+        if self.aggregator != "none":
+            return self
+        if self.encoder_mode == "per_frame":
+            raise ValueError("temporal.aggregator 'none' requires encoder_mode 'native'")
+        if self.positional_encoding != "none":
+            raise ValueError("temporal.aggregator 'none' takes no positional_encoding")
         return self
 
 

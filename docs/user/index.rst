@@ -17,6 +17,7 @@ Install ``geo-eval-harness``, run a benchmark, and inspect its results. The guid
    datasets
    models
    configuration
+   temporal
    results-format
    methodology
    segmentation-layers

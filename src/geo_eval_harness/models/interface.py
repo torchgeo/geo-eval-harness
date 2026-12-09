@@ -60,6 +60,11 @@ class BenchModel(nn.Module, ABC):
     #: the class so resume can match result rows before the model is built.
     fixed_normalization: ClassVar[NormalizationStrategy | None] = None
 
+    #: Whether the model encodes a whole series in one call (``encode_series``, see
+    #: :class:`~geo_eval_harness.temporal.encoding.SeriesEncoder`), as temporal runs with
+    #: ``encoder_mode: native`` require. Such models also declare ``fuses_time``.
+    supports_series: ClassVar[bool] = False
+
     def __init__(
         self,
         bands: list[BandSpec],

@@ -24,7 +24,7 @@ import math
 import os
 import re
 import stat
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -350,12 +350,15 @@ def bootstrap_miou(
     n_boot: int = 1000,
     ci: float = 95.0,
     seed: int | None = None,
+    *,
+    exclude_labels: Collection[int] = (),
 ) -> tuple[float, float]:
     """Bootstrap interval for dataset-level mIoU from per-image confusion matrices.
 
     ``confusion_matrices`` contains one ``(C, C)`` matrix per test image.
     Resample images with replacement and compute mIoU from their summed matrix.
-    Do not average per-image mIoUs.
+    Do not average per-image mIoUs. Classes in ``exclude_labels`` (such as a void class) are
+    left out of each resample's class average.
     """
     if n_boot < 1:
         return float("nan"), float("nan")
@@ -367,10 +370,14 @@ def bootstrap_miou(
     confusions = confusion_matrices.to(dtype=torch.float64, device="cpu")
     generator = torch.Generator().manual_seed(seed if seed is not None else 0)
     n_samples = len(confusions)
+    excluded = list(exclude_labels)
     scores = torch.empty(n_boot, dtype=torch.float64)
     for index in range(n_boot):
         sample = torch.randint(n_samples, (n_samples,), generator=generator)
-        scores[index] = per_class_iou(confusions[sample].sum(dim=0)).nanmean()
+        ious = per_class_iou(confusions[sample].sum(dim=0))
+        if excluded:
+            ious[excluded] = float("nan")
+        scores[index] = ious.nanmean()
 
     lower = (100.0 - ci) / 2.0
     return float(torch.nanquantile(scores, lower / 100.0)), float(

@@ -2,7 +2,8 @@
 
 The head is trained with AdamW and cross-entropy, validated every epoch with the pooled mIoU of
 the whole validation split, and restored to its best validation epoch. One seed drives the head
-initialization, dropout, and batch order without changing the caller's global RNG state.
+initialization, dropout, batch order, and augmentation without changing the caller's global RNG
+state.
 """
 
 import math
@@ -16,6 +17,9 @@ from torch import nn
 from geo_eval_harness.config.schema import SegmentationConfig
 from geo_eval_harness.temporal.metrics import confusion_matrix, pooled_miou
 from geo_eval_harness.temporal.registry import EmbeddingDecoder, TemporalAggregator
+
+#: Learning rate the cosine schedule anneals to.
+_MIN_LR = 1e-6
 
 
 @dataclass(frozen=True)
@@ -76,6 +80,13 @@ class HeadRecipe:
         ignore_index: Label excluded from the loss and the confusion.
         exclude_labels: Classes left out of the validation mIoU average (e.g. a void class).
         amp: Train and validate under float16 autocast on CUDA; ignored on other devices.
+        augment_dihedral: Apply one random flip and quarter rotation per training batch to the
+            features and the label map alike (one of the eight dihedral transforms). Requires
+            features on the label grid.
+        warmup_epochs: Epochs of linear learning-rate warm-up, from ``1 / (warmup_epochs + 1)``
+            of the rate up to the full rate, before ``scheduler`` takes over the remaining epochs.
+        grad_clip_norm: Clip the global gradient norm to this value before each step; ``None``
+            disables clipping.
     """
 
     learning_rate: float
@@ -86,10 +97,25 @@ class HeadRecipe:
     ignore_index: int
     exclude_labels: tuple[int, ...] = ()
     amp: bool = False
+    augment_dihedral: bool = False
+    warmup_epochs: int = 0
+    grad_clip_norm: float | None = None
+
+    def __post_init__(self) -> None:
+        """Reject a warm-up that leaves no epochs or a non-positive clipping norm."""
+        if not 0 <= self.warmup_epochs < self.epochs:
+            raise ValueError(
+                f"warmup_epochs must be in [0, epochs={self.epochs}), got {self.warmup_epochs}"
+            )
+        if self.grad_clip_norm is not None and self.grad_clip_norm <= 0:
+            raise ValueError(f"grad_clip_norm must be positive, got {self.grad_clip_norm}")
 
     @classmethod
     def from_segmentation(cls, config: SegmentationConfig) -> "HeadRecipe":
-        """Return the recipe a run's ``segmentation`` section declares."""
+        """Return the recipe a run's ``segmentation`` section declares.
+
+        The section has no augmentation, warm-up, or clipping settings, so those stay off.
+        """
         return cls(
             learning_rate=config.learning_rate,
             weight_decay=config.weight_decay,
@@ -147,6 +173,16 @@ class _Batch:
             output_size=(self.mask.shape[-2], self.mask.shape[-1]),
         )
 
+    def transformed(self, *, flip: bool, quarter_turns: int) -> "_Batch":
+        """Return the batch with features and mask flipped along width, then rotated."""
+
+        def apply(value: torch.Tensor) -> torch.Tensor:
+            if flip:
+                value = value.flip(-1)
+            return value.rot90(quarter_turns, dims=(-2, -1))
+
+        return _Batch(apply(self.features), self.doy, self.frame_valid, apply(self.mask))
+
 
 def _pad_steps(value: torch.Tensor, steps: int) -> torch.Tensor:
     """Append zero (invalid) entries along dim 0 up to ``steps``."""
@@ -186,6 +222,23 @@ def _batches(
         order = torch.randperm(len(samples), generator=generator).tolist()
     for start in range(0, len(order), batch_size):
         yield _collate([samples[i] for i in order[start : start + batch_size]], device)
+
+
+def _dihedral(batches: Iterator[_Batch], generator: torch.Generator) -> Iterator[_Batch]:
+    """Apply one of the eight dihedral transforms, drawn from ``generator``, to each batch."""
+    for batch in batches:
+        draw = int(torch.randint(8, (), generator=generator))
+        yield batch.transformed(flip=draw >= 4, quarter_turns=draw % 4)
+
+
+def _check_label_grid(samples: Sequence[EmbeddingSample]) -> None:
+    """Require features on the label grid, so a spatial transform keeps them aligned."""
+    for sample in samples:
+        if sample.features.shape[-2:] != sample.mask.shape:
+            raise ValueError(
+                "augment_dihedral needs features on the label grid, got features "
+                f"{tuple(sample.features.shape[-2:])} for labels {tuple(sample.mask.shape)}"
+            )
 
 
 def _check_samples(head: TemporalHead, samples: Sequence[EmbeddingSample], split: str) -> None:
@@ -253,6 +306,34 @@ def _seed_global(seed: int, device: torch.device) -> None:
             torch.cuda.manual_seed(seed)
 
 
+def _scheduler(
+    optimizer: torch.optim.Optimizer, recipe: HeadRecipe
+) -> torch.optim.lr_scheduler.LRScheduler | None:
+    """Return the per-epoch learning-rate schedule of ``recipe``, or ``None`` for a constant rate.
+
+    After ``warmup_epochs`` linear warm-up epochs, ``cosine`` anneals to :data:`_MIN_LR` over the
+    remaining epochs.
+    """
+    warmup = recipe.warmup_epochs
+    if not warmup:
+        if recipe.scheduler == "none":
+            return None
+        return torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=recipe.epochs, eta_min=_MIN_LR
+        )
+    floor = _MIN_LR / recipe.learning_rate
+    decay = recipe.epochs - warmup
+
+    def factor(epoch: int) -> float:
+        if epoch < warmup:
+            return (epoch + 1) / (warmup + 1)
+        if recipe.scheduler == "none":
+            return 1.0
+        return floor + (1 - floor) * (1 + math.cos(math.pi * (epoch - warmup) / decay)) / 2
+
+    return torch.optim.lr_scheduler.LambdaLR(optimizer, factor)
+
+
 def train_head(  # noqa: PLR0913 -- the data splits, recipe, seed, and device are all independent inputs
     build_head: Callable[[], TemporalHead],
     train: Sequence[EmbeddingSample],
@@ -273,15 +354,16 @@ def train_head(  # noqa: PLR0913 -- the data splits, recipe, seed, and device ar
         train: Training samples.
         val: Validation samples; selection uses the pooled mIoU over the whole split.
         recipe: Optimization settings.
-        seed: Seed for initialization, dropout, and batch order.
+        seed: Seed for initialization, dropout, batch order, and augmentation.
         device: Device to train on.
 
     Returns:
         The best-epoch head and the per-epoch training loss and validation mIoU.
 
     Raises:
-        ValueError: If a split is empty, its features do not match the head, or the validation
-            split has no labeled pixels.
+        ValueError: If a split is empty, its features do not match the head, dihedral
+            augmentation is requested for features off the label grid, or the validation split
+            has no labeled pixels.
     """
     cuda_devices = [device.index or torch.cuda.current_device()] if device.type == "cuda" else []
     with torch.random.fork_rng(devices=cuda_devices):
@@ -289,6 +371,8 @@ def train_head(  # noqa: PLR0913 -- the data splits, recipe, seed, and device ar
         head = build_head().to(device)
         _check_samples(head, train, "train")
         _check_samples(head, val, "validation")
+        if recipe.augment_dihedral:
+            _check_label_grid(train)
         head.eval()
         with torch.no_grad():
             _collate(train[:1], device).logits(head)
@@ -308,15 +392,12 @@ def _fit(  # noqa: PLR0913 -- private continuation of train_head with the same i
     optimizer = torch.optim.AdamW(
         head.parameters(), lr=recipe.learning_rate, weight_decay=recipe.weight_decay
     )
-    scheduler = (
-        torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=recipe.epochs, eta_min=1e-6)
-        if recipe.scheduler == "cosine"
-        else None
-    )
+    scheduler = _scheduler(optimizer, recipe)
     use_amp = recipe.amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     criterion = nn.CrossEntropyLoss(ignore_index=recipe.ignore_index)
     order = torch.Generator().manual_seed(seed)
+    augmentation = torch.Generator().manual_seed(seed)
     train_loss: list[float] = []
     val_miou: list[float] = []
     best_state: dict[str, torch.Tensor] = {}
@@ -324,11 +405,17 @@ def _fit(  # noqa: PLR0913 -- private continuation of train_head with the same i
     for epoch in range(1, recipe.epochs + 1):
         head.train()
         loss_sum = torch.zeros((), device=device)
-        for batch in _batches(train, recipe.batch_size, device, order):
+        batches = _batches(train, recipe.batch_size, device, order)
+        if recipe.augment_dihedral:
+            batches = _dihedral(batches, augmentation)
+        for batch in batches:
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
                 loss = criterion(batch.logits(head).float(), batch.mask)
             scaler.scale(loss).backward()
+            if recipe.grad_clip_norm is not None:
+                scaler.unscale_(optimizer)
+                nn.utils.clip_grad_norm_(head.parameters(), recipe.grad_clip_norm)
             scaler.step(optimizer)
             scaler.update()
             loss_sum += loss.detach() * len(batch.mask)

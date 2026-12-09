@@ -53,6 +53,14 @@ def test_bootstrap_miou_uses_per_image_resampling() -> None:
     assert central == pytest.approx((0.25, 0.25))
 
 
+def test_bootstrap_miou_leaves_excluded_classes_out_of_the_average() -> None:
+    # Class 1 is labeled correctly; class 2 is only ever predicted, so its IoU is 0 unless excluded.
+    confusions = torch.tensor([[[0, 0, 0], [0, 4, 2], [0, 0, 0]]] * 3)
+    assert bootstrap_miou(confusions, n_boot=20, seed=7) == pytest.approx((1 / 3, 1 / 3))
+    excluded = bootstrap_miou(confusions, n_boot=20, seed=7, exclude_labels=(2,))
+    assert excluded == pytest.approx((2 / 3, 2 / 3))
+
+
 @pytest.mark.parametrize("shape", [(2, 2), (0, 2, 2), (3, 2, 3)])
 def test_bootstrap_miou_rejects_invalid_confusions(shape: tuple[int, ...]) -> None:
     with pytest.raises(ValueError, match=r"shape|square"):

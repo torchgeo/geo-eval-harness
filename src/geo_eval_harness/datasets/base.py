@@ -59,6 +59,10 @@ class BenchDataset(ABC):
         supports_partitions: Whether the dataset honors a non-default
             ``partition`` argument (V1 GeoBench datasets do; V2 does not).
         supports_series: Whether :meth:`get_series_dataset` returns full acquisition series.
+        supports_cloud_mask: Whether :meth:`get_series_dataset` can attach per-pixel validity
+            (``cloud_mask=True``).
+        void_class: Label of unannotated pixels that is neither trained on nor scored, or
+            ``None`` when every label is a scored class.
     """
 
     name: str
@@ -72,6 +76,8 @@ class BenchDataset(ABC):
     multilabel: bool = False
     supports_partitions: bool = False
     supports_series: ClassVar[bool] = False
+    supports_cloud_mask: ClassVar[bool] = False
+    void_class: ClassVar[int | None] = None
 
     @property
     def rgb_indices(self) -> list[int]:
@@ -194,6 +200,7 @@ class BenchDataset(ABC):
         *,
         bands: tuple[str, ...] | None = None,
         partition: str = "default",
+        cloud_mask: bool = False,
     ) -> "Dataset[TemporalSeries]":
         """Return a :class:`~torch.utils.data.Dataset` of raw acquisition series for a split.
 
@@ -205,9 +212,11 @@ class BenchDataset(ABC):
             split: ``"train"``, ``"val"``, or ``"test"``.
             bands: Tuple of canonical band names to load. ``None`` loads all.
             partition: Partition name, as for :meth:`get_dataset`.
+            cloud_mask: Attach ``pixel_valid`` marking cloudy or missing pixels; requires
+                :attr:`supports_cloud_mask`.
 
         Raises:
             NotImplementedError: If the dataset does not provide acquisition series.
         """
-        del split, bands, partition
+        del split, bands, partition, cloud_mask
         raise NotImplementedError(f"{self.name} does not provide acquisition series.")
