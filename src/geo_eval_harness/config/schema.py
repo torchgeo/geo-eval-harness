@@ -419,6 +419,14 @@ class SegmentationConfig(StrictModel):
             raise ValueError("upsampler 'anyup' needs input images; set cache_features: false")
         return self
 
+    def method_name(self, task: str = "segmentation") -> str:
+        """Return ``seg-<head>`` for segmentation or ``reg-<head>`` for pixelwise regression."""
+        prefix = "reg" if task == "pixelwise_regression" else "seg"
+        probe = "-std" if self.feature_standardize else ""
+        if self.sweep_grid:
+            probe += f"-sweep{len(self.sweep_grid)}"
+        return f"{prefix}-{self.head}{probe}"
+
     @property
     def method(self) -> str:
         """Return ``seg-<head>``.
@@ -428,10 +436,13 @@ class SegmentationConfig(StrictModel):
         Linear-probe settings have no setup columns yet: feature standardization appends ``-std``
         and a probe sweep ``-sweep<n>`` with ``n`` grid cells.
         """
-        probe = "-std" if self.feature_standardize else ""
-        if self.sweep_grid:
-            probe += f"-sweep{len(self.sweep_grid)}"
-        return f"seg-{self.head}{probe}"
+        return self.method_name()
+
+
+class RegressionConfig(StrictModel):
+    """Settings that apply only to pixelwise regression datasets."""
+
+    clip_targets: StrictBool = False
 
 
 class RuntimeConfig(StrictModel):

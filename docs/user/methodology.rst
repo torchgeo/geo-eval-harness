@@ -315,6 +315,15 @@ The solver keeps one independent CPU snapshot of the selected state: head parame
 
 With a probe sweep (``segmentation.sweep_learning_rates``), :class:`~geo_eval_harness.segmentation_task.SweepSegmentationSolver` applies the same rule per head: each head keeps a snapshot of its own best validation epoch, and the head whose best epoch scores highest (ties: first in learning-rate-major grid order) is restored and alone evaluated on test. ``best_epoch`` and ``best_val_score`` describe that head; ``head_val_history`` holds every head's validation mIoU per epoch; ``val_history`` holds the best head's score per epoch. The decay is a per-epoch cosine to zero (UniverSat ``LP_eval.py``) rather than to 1e-6.
 
+.. _pixelwise-regression:
+
+Pixelwise regression
+^^^^^^^^^^^^^^^^^^^^
+
+Datasets with task ``pixelwise_regression`` reuse the segmentation probe, head, and ``segmentation`` settings with one output channel, trained with MSE on float targets. The loader normalizes each target with the dataset's ``target_normalization``, which min-max scales the target with ``minimum`` and ``maximum`` and then z-scores it with ``mean`` and ``std``, the statistics of the scaled targets, the way ImageNet statistics apply after dividing pixels by 255. ``regression.clip_targets: true`` clamps training targets to ``[minimum, maximum]`` before the z-score and appends ``-clip`` to the method; validation, model selection, and test metrics always use the unclipped targets. Resizing uses ``bilinear`` for these targets, and sample and feature caches keep them as float32.
+
+Metrics invert the normalization on predictions and targets, so the reported RMSE is in the dataset's units and pooled over every test pixel. Images within a split share one size, so this is the square root of the mean per-image MSE; the 95% bootstrap interval resamples images and recomputes the same pooled value. Model selection follows :ref:`segmentation-model-selection` with the lowest validation RMSE (``best_val_score``), and ``val_history`` holds validation RMSE. Result rows use method ``reg-<head>``, ``metric_name`` ``RMSE``, and ``selection_metric`` ``val_rmse``; epoch records carry ``train_rmse`` and ``val_rmse`` instead of mIoU. Probe sweeps are not supported.
+
 Segmentation knobs
 ------------------
 

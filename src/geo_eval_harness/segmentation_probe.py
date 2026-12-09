@@ -151,6 +151,7 @@ class GPUTensorCache:
         device: torch.device | str,
         *,
         amp: bool = True,
+        target_dtype: torch.dtype = torch.long,
     ) -> "GPUTensorCache":
         """Place cached features on ``device``, using CPU if CUDA memory is insufficient.
 
@@ -158,6 +159,8 @@ class GPUTensorCache:
             cache: CPU-resident cached features.
             device: Target device.
             amp: Store float16 features on CUDA for mixed precision; ``False`` keeps float32.
+            target_dtype: Target dtype the solver trains on: ``long`` class ids or ``float32``
+                regression targets.
 
         Returns:
             A cache on the selected storage device, with dtype determined by ``device`` and ``amp``.
@@ -169,7 +172,7 @@ class GPUTensorCache:
                 sum(t.numel() for t in cache.layer_tensors)
                 * torch.empty((), dtype=dtype).element_size()
             )
-            needed += cache.masks.numel() * torch.empty((), dtype=torch.long).element_size()
+            needed += cache.masks.numel() * torch.empty((), dtype=target_dtype).element_size()
             free, _ = torch.cuda.mem_get_info(target_device)
             free += torch.cuda.memory_reserved(target_device) - torch.cuda.memory_allocated(
                 target_device
@@ -178,7 +181,7 @@ class GPUTensorCache:
                 logger.info("Keeping %.1f GiB of cached features in host memory", needed / 2**30)
                 target_device = torch.device("cpu")
         layer_tensors = [t.to(target_device, dtype=dtype) for t in cache.layer_tensors]
-        masks = cache.masks.to(target_device, dtype=torch.long)
+        masks = cache.masks.to(target_device, dtype=target_dtype)
         return cls(layer_tensors, masks, target_device)
 
     def shuffled_batches(
@@ -679,7 +682,7 @@ class SegmentationProbe(nn.Module):
 
                 if masks.ndim == 4:
                     masks = masks.squeeze(1)
-                masks = masks.long()
+                masks = masks.float() if masks.is_floating_point() else masks.long()
                 self._features.clear()
                 # Not _run_backbone: cached features are extracted in float32, without autocast.
                 _ = forward_model_batch(

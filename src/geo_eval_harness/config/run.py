@@ -11,6 +11,7 @@ from .schema import (
     ModelConfig,
     OutputPath,
     OutputPaths,
+    RegressionConfig,
     RuntimeConfig,
     SchemaVersion,
     SegmentationConfig,
@@ -96,10 +97,16 @@ class RunConfig(StrictModel):
     input: InputConfig = Field(default_factory=InputConfig)
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)
     segmentation: SegmentationConfig = Field(default_factory=SegmentationConfig)
+    regression: RegressionConfig = Field(default_factory=RegressionConfig)
     runtime: RunRuntimeConfig = Field(default_factory=RunRuntimeConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
     profile: FeatureProfileConfig = Field(default_factory=FeatureProfileConfig)
     intrinsic_dim: IntrinsicDimensionConfig = Field(default_factory=IntrinsicDimensionConfig)
+
+    def dense_method(self, task: str) -> str:
+        """Return the result method of a dense task; clipped regression targets add ``-clip``."""
+        clip = task == "pixelwise_regression" and self.regression.clip_targets
+        return self.segmentation.method_name(task) + ("-clip" if clip else "")
 
     @field_validator("datasets")
     @classmethod

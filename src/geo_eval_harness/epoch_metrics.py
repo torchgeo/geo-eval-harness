@@ -46,13 +46,14 @@ class EpochMetricsWriter:
         *,
         lr: float | None = None,
         weight_decay: float | None = None,
+        score_key: str = "best_val_miou",
     ) -> None:
         """Append the epoch restored for test evaluation and the probe's lr and weight decay."""
         self._write(
             "selected",
             {
                 "best_epoch": best_epoch,
-                "best_val_miou": best_val_miou,
+                score_key: best_val_miou,
                 "lr": lr,
                 "weight_decay": weight_decay,
             },

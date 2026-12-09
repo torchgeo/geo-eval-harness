@@ -108,7 +108,12 @@ def format_setup_value(value: object) -> str | None:
     return str(value)
 
 
-def segmentation_setup_columns(seg: SegmentationConfig) -> dict[str, str | None]:
+def segmentation_setup_columns(
+    seg: SegmentationConfig,
+    *,
+    selection_metric: str = SELECTION_METRIC,
+    class_weights: str | None = "none",
+) -> dict[str, str | None]:
     """Map a resolved segmentation config to the :data:`SETUP_COLS` cells of its result rows.
 
     Off-values of applicable settings are explicit (``none``, ``0``). Cells that do not apply
@@ -130,8 +135,8 @@ def segmentation_setup_columns(seg: SegmentationConfig) -> dict[str, str | None]
         "lora_alpha": seg.lora_alpha if lora else None,
         "lora_last_blocks": seg.lora_last_blocks if lora else None,
         # No class weighting exists yet; every segmentation loss is unweighted.
-        "class_weights": "none",
-        "selection_metric": SELECTION_METRIC,
+        "class_weights": class_weights,
+        "selection_metric": selection_metric,
         "early_stopping_patience": seg.early_stopping_patience,
     }
     return {col: format_setup_value(columns[col]) for col in SETUP_COLS}
@@ -354,6 +359,31 @@ def bootstrap_miou(
     )
 
 
+def bootstrap_rmse(
+    per_image_mse: torch.Tensor,
+    n_boot: int = 1000,
+    ci: float = 95.0,
+    seed: int | None = None,
+) -> tuple[float, float]:
+    """Bootstrap interval for pooled RMSE from equally sized images' MSEs.
+
+    Resample images with replacement and take the square root of their mean MSE. Do not
+    average per-image RMSEs.
+    """
+    if n_boot < 1:
+        return float("nan"), float("nan")
+    values = per_image_mse.to(dtype=torch.float64, device="cpu").flatten()
+    if values.numel() == 0:
+        raise ValueError("Expected at least one value for bootstrap resampling.")
+    generator = torch.Generator().manual_seed(seed if seed is not None else 0)
+    indices = torch.randint(len(values), (n_boot, len(values)), generator=generator)
+    scores = values[indices].mean(dim=1).sqrt()
+    lower = (100.0 - ci) / 2.0
+    return float(torch.quantile(scores, lower / 100.0)), float(
+        torch.quantile(scores, 1 - lower / 100.0)
+    )
+
+
 @dataclass(kw_only=True)
 class EvaluationResult:
     """Container for a single evaluation result row."""
@@ -413,7 +443,7 @@ class EvaluationResult:
     f1: float | None = None
     boundary_iou: float | None = None
     boundary_iou_width: int | None = None
-    # Segmentation epoch restored for test evaluation and its validation mIoU, as
+    # Dense-task epoch restored for test evaluation and its validation score, as
     # format_setup_value text (an int column would turn into floats beside empty cells).
     best_val_epoch: str | None = None
     best_val_miou: str | None = None
