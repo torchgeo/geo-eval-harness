@@ -495,6 +495,12 @@ class TorchGeoViTBench(_TorchGeoBackboneBench):
         tokens = self.backbone.forward_features(images)
         return pool_tokens(tokens, self.pool, num_prefix_tokens=self.backbone.num_prefix_tokens)
 
+    @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the padded pixel canvas encoded by the ViT patch embedding."""
+        ph, pw = self.backbone.patch_embed.patch_size
+        return (math.ceil(input_h / ph) * ph, math.ceil(input_w / pw) * pw)
+
     def tokens_to_grid(self, tokens: torch.Tensor) -> torch.Tensor:
         """Reshape a hooked block to the patch grid of the current image."""
         grid = self.backbone.patch_embed.dynamic_feat_size(self._input_hw)

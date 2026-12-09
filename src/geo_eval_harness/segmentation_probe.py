@@ -27,6 +27,7 @@ from geo_eval_harness.models.segmentation_heads import (
     UNetHead,
     UPerNetHead,
     ViTNeck,
+    align_logits_to_input,
     feature_moments,
 )
 
@@ -305,7 +306,7 @@ class SegmentationProbe(nn.Module):
                 )
             ]
             with torch.no_grad():
-                _ = self.head(dry_run_features, *self.dry_run_input_hw)
+                _ = self.head(dry_run_features, *self.encoded_input_hw(*self.dry_run_input_hw))
         else:
             raise ValueError(
                 "Unknown head_type: "
@@ -699,6 +700,32 @@ class SegmentationProbe(nn.Module):
         logger.info("Cached features for %s samples.", masks_tensor.shape[0])
         return CachedFeaturesDataset(layer_tensors, masks_tensor)
 
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the pixel canvas encoded by the backbone for an ``(input_h, input_w)`` input.
+
+        Backbones that pad or drop border pixels to a patch-size multiple declare
+        ``encoded_input_hw(input_h, input_w)``; raw timm ViTs with ``dynamic_img_pad=True`` are
+        handled via ``patch_embed``. All others cover the exact input extent.
+        """
+        fn: Callable[[int, int], tuple[int, int]] | None = getattr(
+            self.backbone, "encoded_input_hw", None
+        )
+        if fn is not None:
+            return fn(input_h, input_w)
+        patch_embed = getattr(self.backbone, "patch_embed", None)
+        if patch_embed is not None and getattr(patch_embed, "dynamic_img_pad", False):
+            ph, pw = patch_embed.patch_size
+            return (math.ceil(input_h / ph) * ph, math.ceil(input_w / pw) * pw)
+        return (input_h, input_w)
+
+    def decode_features(
+        self, features: list[torch.Tensor], input_h: int, input_w: int
+    ) -> torch.Tensor:
+        """Decode features on the encoded canvas, then align logits to ``(input_h, input_w)``."""
+        encoded_h, encoded_w = self.encoded_input_hw(input_h, input_w)
+        logits = self.head(features, encoded_h, encoded_w)
+        return align_logits_to_input(logits, input_h, input_w)
+
     @override
     def forward(self, x: torch.Tensor, *, doy: torch.Tensor | None = None) -> torch.Tensor:
         """Compute segmentation logits from input images.
@@ -732,12 +759,14 @@ class SegmentationProbe(nn.Module):
         if self._anyup is not None:
             if steps:
                 raise ValueError("upsampler 'anyup' does not support time series inputs.")
-            self._anyup.guidance = anyup.anyup_guidance(x, self._anyup_rgb)
+            encoded_h, encoded_w = self.encoded_input_hw(input_h, input_w)
+            guidance = anyup.anyup_guidance(x, self._anyup_rgb)
+            self._anyup.guidance = align_logits_to_input(guidance, encoded_h, encoded_w)
             try:
-                return self.head(features, input_h, input_w)
+                return self.decode_features(features, input_h, input_w)
             finally:
                 self._anyup.guidance = None
-        return self.head(features, input_h, input_w)
+        return self.decode_features(features, input_h, input_w)
 
     def _pool_time(self, feat: torch.Tensor, steps: int) -> torch.Tensor:
         """Reduce ``(B*T, C, H, W)`` back to ``(B, C, H, W)`` over time."""

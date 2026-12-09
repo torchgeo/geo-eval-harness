@@ -1,6 +1,7 @@
 """Timm backbone wrapper for patch-level feature extraction."""
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -369,3 +370,14 @@ class TimmPatchBenchModel(BenchModel):
             x = F.normalize(x, p=2, dim=-1)
 
         return x
+
+    @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the padded pixel canvas when ``dynamic_img_pad`` pads partial patches."""
+        if self.auto_resize:
+            return (input_h, input_w)
+        patch_embed = getattr(self.backbone, "patch_embed", None)
+        if patch_embed is None or not getattr(patch_embed, "dynamic_img_pad", False):
+            return (input_h, input_w)
+        ph, pw = patch_embed.patch_size
+        return (math.ceil(input_h / ph) * ph, math.ceil(input_w / pw) * pw)
