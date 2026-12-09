@@ -104,12 +104,16 @@ TEMPORAL_COLS = (
     "positional_encoding",
     "decoder_widths",
     "label_ratio",
+    "train_steps",
 )
 
 #: Dedup key of temporal rows. Rows without the temporal columns key them as empty.
 TEMPORAL_DEDUP_KEY_COLS = (*DEDUP_KEY_COLS, *TEMPORAL_COLS)
 
-_NUMERIC_KEY_COLS = NUMERIC_SETUP_COLS | {"temporal_steps", "label_ratio"}
+_NUMERIC_KEY_COLS = NUMERIC_SETUP_COLS | {"temporal_steps", "label_ratio", "train_steps"}
+#: Temporal columns that join a row's sidecar id only when set, so rows without a step budget
+#: keep the sidecar ids they were stored under.
+_SET_ONLY_ID_COLS = frozenset({"train_steps"})
 _OPTIONAL_KEY_COLS = (*EPISODE_COLS, *SETUP_COLS, *TEMPORAL_COLS)
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -478,7 +482,9 @@ class FewShotResult(EvaluationResult):
 class TemporalResult(EvaluationResult):
     """A time-series segmentation row, stored in ``temporal/<model name>.csv``.
 
-    The :data:`TEMPORAL_COLS` cells are text from :func:`temporal_setup_columns`.
+    The :data:`TEMPORAL_COLS` cells are text from :func:`temporal_setup_columns`. A head trained
+    with a step budget records it in ``train_steps``, leaves ``epochs`` empty, and records the
+    optimizer step of its restored weights in ``best_val_epoch``.
     """
 
     input_config: str
@@ -489,6 +495,7 @@ class TemporalResult(EvaluationResult):
     positional_encoding: str
     decoder_widths: str
     label_ratio: str
+    train_steps: str | None = None
 
 
 def temporal_setup_columns(temporal: TemporalConfig) -> dict[str, str | None]:
@@ -502,6 +509,7 @@ def temporal_setup_columns(temporal: TemporalConfig) -> dict[str, str | None]:
         "positional_encoding": temporal.positional_encoding,
         "decoder_widths": "-".join(str(width) for width in temporal.decoder_widths),
         "label_ratio": temporal.label_ratio,
+        "train_steps": temporal.train_steps,
     }
     return {col: format_setup_value(columns[col]) for col in TEMPORAL_COLS}
 
@@ -617,11 +625,13 @@ def temporal_row_id(row: Mapping[str, object]) -> str:
     for col in (*TEMPORAL_DEDUP_KEY_COLS, "config_hash"):
         value = row.get(col)
         if value is None or (isinstance(value, float) and math.isnan(value)):
-            cells.append("")
+            cell = ""
         elif col in _NUMERIC_KEY_COLS:
-            cells.append(_canonical_setup_cell(value))
+            cell = _canonical_setup_cell(value)
         else:
-            cells.append(_canonical_key_cell(value))
+            cell = _canonical_key_cell(value)
+        if cell or col not in _SET_ONLY_ID_COLS:
+            cells.append(cell)
     return hashlib.sha256(json.dumps(cells).encode()).hexdigest()[:16]
 
 

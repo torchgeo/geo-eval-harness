@@ -18,6 +18,8 @@ from geo_eval_harness.config.run import validate_run_config
 from geo_eval_harness.config.schema import TemporalConfig
 from geo_eval_harness.results import load_temporal_sidecar
 from geo_eval_harness.resume import temporal_config_hash
+from geo_eval_harness.temporal import runner
+from geo_eval_harness.temporal.head_training import PreloadedSplit
 from geo_eval_harness.temporal.metrics import pooled_miou
 from geo_eval_harness.temporal.runner import head_recipe
 from tests.support.numerical import isolated_torch_rng as isolated_torch_rng
@@ -132,6 +134,50 @@ def test_per_frame_mean_unet_writes_row_and_sidecar_without_void(
     assert lines[-1]["best_val_miou"] == pytest.approx(row["best_val_miou"])
 
 
+def test_step_budget_row_and_curves_match_with_and_without_preloading(
+    tmp_path: Path, cli_main: Callable[[list[str]], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    preloaded: list[int] = []
+    real_preload = runner.preload_split
+
+    def counting_preload(*args: Any) -> PreloadedSplit:
+        preloaded.append(1)
+        return real_preload(*args)
+
+    monkeypatch.setattr(runner, "preload_split", counting_preload)
+    rows, curves = [], []
+    for name, free in (("lazy", None), ("too-large", 1), ("preloaded", 10**12)):
+        monkeypatch.setattr(runner, "_free_device_memory", lambda device, free=free: free)
+        config = _config(tmp_path, _CONV, aggregator="mean", train_steps=5, val_every_steps=2)
+        config["output"] = {
+            "directory": str(tmp_path / name),
+            "epoch_metrics": str(tmp_path / name / "epochs.jsonl"),
+        }
+        _run(cli_main, tmp_path, config)
+        (row,) = pd.read_csv(tmp_path / name / "temporal" / "toy-conv.csv").to_dict("records")
+        rows.append(row)
+        lines = (tmp_path / name / "epochs.jsonl").read_text().splitlines()
+        curves.append([json.loads(line) for line in lines])
+
+    assert len(preloaded) == 2  # the training and validation splits of the last run only
+    row = rows[0]
+    assert row["train_steps"] == 5
+    assert np.isnan(row["epochs"])
+    sidecar = load_temporal_sidecar(tmp_path / "lazy" / "temporal" / "toy-conv.csv", row)
+    assert sidecar.sample_miou.shape == (TOY_SIZES["test"],)
+    lines = curves[0]
+    assert [line.get("step") for line in lines] == [2, 4, 5, row["best_val_epoch"]]
+    assert [line.get("epoch") for line in lines[:3]] == [1, 2, 3]
+    assert lines[-1]["best_val_miou"] == pytest.approx(row["best_val_miou"])
+    for other, other_curves in zip(rows[1:], curves[1:], strict=True):
+        assert other["metric_value"] == row["metric_value"]
+        assert other["config_hash"] == row["config_hash"]
+        keys = ("step", "train_loss", "val_miou", "lr")
+        assert [[c.get(k) for k in keys] for c in other_curves] == [
+            [c.get(k) for k in keys] for c in lines
+        ]
+
+
 def test_void_class_replaces_the_ignore_index_of_the_loss(tmp_path: Path) -> None:
     cfg = validate_run_config(_config(tmp_path, _CONV))
     recipe = head_recipe(cfg, ToySeriesDataset)
@@ -222,16 +268,23 @@ def test_aggregator_must_match_the_stored_time_axis(
 
 
 def test_temporal_hash_covers_axes_but_not_the_store_location(tmp_path: Path) -> None:
-    def hashed(**temporal: Any) -> str:
-        cfg, preset = resolve_run_config(
-            validate_run_config(_config(tmp_path, _CONV, **temporal)), TOY_SERIES
-        )
+    def hashed(epochs: int = 3, **temporal: Any) -> str:
+        config = _config(tmp_path, _CONV, **temporal)
+        config["segmentation"]["epochs"] = epochs
+        cfg, preset = resolve_run_config(validate_run_config(config), TOY_SERIES)
         return temporal_config_hash(cfg, preset)
 
     base = hashed()
     assert hashed(embedding_dir=str(tmp_path / "elsewhere")) == base
+    assert hashed(preload="none") == base
     assert hashed(aggregator="max") != base
     assert hashed(label_ratio=0.5) != base
+    assert hashed(epochs=9) != base
+    steps = hashed(train_steps=500)
+    assert steps != base
+    # A step budget replaces the epoch budget.
+    assert hashed(epochs=9, train_steps=500) == steps
+    assert hashed(train_steps=500, val_every_steps=10) != steps
 
 
 @pytest.mark.parametrize(
@@ -256,6 +309,9 @@ def test_schema_limits_aggregator_none(temporal: dict[str, Any]) -> None:
         ({"temporal": {"aggregator": "median"}}, "Unknown temporal aggregator"),
         ({"temporal": {"decoder": "fpn"}}, "Unknown embedding decoder"),
         ({"temporal": {"warmup_epochs": 3}}, "warmup_epochs"),
+        ({"temporal": {"val_every_steps": 5}}, "requires temporal.train_steps"),
+        ({"temporal": {"train_steps": 5, "val_every_steps": 10}}, "must not exceed"),
+        ({"temporal": {"train_steps": 5, "val_every_steps": 5, "warmup_epochs": 1}}, "must be 0"),
         ({"segmentation": {"layers": []}}, "sets no segmentation.layers"),
     ],
 )

@@ -6,8 +6,17 @@ head (``HeadRecipe.task == "regression"``) predicts one channel in standardized 
 is trained with the mean squared error over valid (finite) target pixels, and is restored to the
 epoch with the lowest per-sample validation RMSE. One seed drives the head initialization,
 dropout, batch order, and augmentation without changing the caller's global RNG state.
+
+With ``HeadRecipe.train_steps`` set, the head trains for that many optimizer steps instead of
+epochs, whatever the training-set size; validation then runs every ``val_every_steps`` steps and
+after the last step (see :func:`train_head`).
+
+A split is either a sequence of :class:`EmbeddingSample` items, stacked into batches as they are
+drawn, or a :class:`PreloadedSplit` held on the training device and batched by index. Both give
+identical batches.
 """
 
+import itertools
 import math
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -101,6 +110,11 @@ class HeadRecipe:
             disables clipping.
         task: ``"segmentation"`` trains class logits on long label maps; ``"regression"`` trains
             one output channel on float targets.
+        train_steps: Train for this many optimizer steps instead of ``epochs`` epochs; ``None``
+            keeps the epoch budget. The learning-rate schedule then runs over steps and
+            ``warmup_epochs`` must be 0.
+        val_every_steps: Validate every this many steps, and after the last step, when
+            ``train_steps`` is set; at most ``train_steps``.
     """
 
     learning_rate: float
@@ -115,15 +129,31 @@ class HeadRecipe:
     warmup_epochs: int = 0
     grad_clip_norm: float | None = None
     task: Literal["segmentation", "regression"] = "segmentation"
+    train_steps: int | None = None
+    val_every_steps: int = 100
 
     def __post_init__(self) -> None:
-        """Reject a warm-up that leaves no epochs or a non-positive clipping norm."""
+        """Reject a warm-up that leaves no epochs, a non-positive clipping norm, or a bad budget."""
         if not 0 <= self.warmup_epochs < self.epochs:
             raise ValueError(
                 f"warmup_epochs must be in [0, epochs={self.epochs}), got {self.warmup_epochs}"
             )
         if self.grad_clip_norm is not None and self.grad_clip_norm <= 0:
             raise ValueError(f"grad_clip_norm must be positive, got {self.grad_clip_norm}")
+        if self.train_steps is None:
+            return
+        if not 0 < self.val_every_steps <= self.train_steps:
+            raise ValueError(
+                f"val_every_steps must be in (0, train_steps={self.train_steps}], got "
+                f"{self.val_every_steps}"
+            )
+        if self.warmup_epochs:
+            raise ValueError("warmup_epochs must be 0 when train_steps sets a step budget")
+
+    @property
+    def schedule_length(self) -> int:
+        """Return the scheduler steps of training: ``train_steps``, or else ``epochs``."""
+        return self.epochs if self.train_steps is None else self.train_steps
 
     @classmethod
     def from_segmentation(cls, config: SegmentationConfig) -> "HeadRecipe":
@@ -211,8 +241,10 @@ class RegressionHead(TemporalHead):
         return out * self.scale + self.shift
 
 
-def target_statistics(samples: Sequence[EmbeddingSample]) -> tuple[float, float]:
+def target_statistics(samples: "Split") -> tuple[float, float]:
     """Return the mean and standard deviation of the finite target pixels of ``samples``.
+
+    Sums run on the CPU one sample at a time, so a preloaded split gives the same statistics.
 
     Raises:
         ValueError: If no target pixel is finite.
@@ -220,8 +252,9 @@ def target_statistics(samples: Sequence[EmbeddingSample]) -> tuple[float, float]
     total = torch.zeros((), dtype=torch.float64)
     total_sq = torch.zeros((), dtype=torch.float64)
     count = 0
-    for sample in samples:
-        target = sample.mask.double()
+    masks = samples.mask.cpu() if isinstance(samples, PreloadedSplit) else (s.mask for s in samples)
+    for mask in masks:
+        target = mask.double()
         valid = target[torch.isfinite(target)]
         total += valid.sum()
         total_sq += (valid**2).sum()
@@ -284,19 +317,131 @@ def _collate(samples: Sequence[EmbeddingSample], device: torch.device) -> _Batch
     )
 
 
+@dataclass(frozen=True, eq=False)
+class PreloadedSplit:
+    """A split stacked once on the training device and batched by index.
+
+    Features keep their stored dtype and are cast to float32 per batch. Per-frame series are
+    end-padded with invalid frames to the longest series, and each batch is cut back to the
+    longest series it holds, so batches equal those collated from the samples one by one.
+
+    Attributes:
+        features: ``(N, T, C, h, w)`` per-frame or ``(N, C, h, w)`` aggregated features.
+        doy: ``(N, T)`` long day of year, or ``None`` for aggregated features.
+        frame_valid: ``(N, T)`` bool frame validity, or ``None`` for aggregated features.
+        mask: ``(N, H, W)`` label maps or float regression targets.
+        lengths: ``(N,)`` long frames per series before padding, on the CPU; ``None`` for
+            aggregated features.
+    """
+
+    features: torch.Tensor
+    doy: torch.Tensor | None
+    frame_valid: torch.Tensor | None
+    mask: torch.Tensor
+    lengths: torch.Tensor | None
+
+    def __post_init__(self) -> None:
+        """Reject arrays whose sample counts or time axes disagree."""
+        count = self.mask.shape[0]
+        if self.mask.ndim != 3 or self.features.shape[0] != count:
+            raise ValueError("features and an (N, H, W) mask must hold the same samples")
+        if self.features.ndim == 4:
+            if self.doy is not None or self.frame_valid is not None or self.lengths is not None:
+                raise ValueError("aggregated features take no doy, frame_valid, or lengths")
+            return
+        if self.features.ndim != 5:
+            raise ValueError(f"features must be 4-D or 5-D, got {tuple(self.features.shape)}")
+        steps = self.features.shape[:2]
+        if self.doy is None or self.frame_valid is None or self.lengths is None:
+            raise ValueError("per-frame features need doy, frame_valid, and lengths")
+        if self.doy.shape != steps or self.frame_valid.shape != steps:
+            raise ValueError(f"doy and frame_valid must have shape {tuple(steps)}")
+        if self.lengths.shape != (count,) or self.lengths.device.type != "cpu":
+            raise ValueError(f"lengths must be a CPU tensor of shape ({count},)")
+
+    @classmethod
+    def from_samples(
+        cls, samples: Sequence[EmbeddingSample], device: torch.device
+    ) -> "PreloadedSplit":
+        """Stack ``samples`` on ``device``."""
+        mask = torch.stack([s.mask for s in samples]).to(device)
+        if not samples[0].per_frame:
+            return cls(
+                torch.stack([s.features for s in samples]).to(device), None, None, mask, None
+            )
+        lengths = torch.tensor([s.features.shape[0] for s in samples], dtype=torch.long)
+        steps = int(lengths.max())
+        return cls(
+            torch.stack([_pad_steps(s.features, steps) for s in samples]).to(device),
+            torch.stack([_pad_steps(cast(torch.Tensor, s.doy), steps) for s in samples]).to(device),
+            torch.stack([_pad_steps(cast(torch.Tensor, s.frame_valid), steps) for s in samples]).to(
+                device
+            ),
+            mask,
+            lengths,
+        )
+
+    def __len__(self) -> int:
+        return self.mask.shape[0]
+
+    @property
+    def per_frame(self) -> bool:
+        """Return whether the features still carry a time axis."""
+        return self.features.ndim == 5
+
+    def batch(self, indices: Sequence[int]) -> _Batch:
+        """Return the samples at ``indices`` as a float32 batch."""
+        index = torch.as_tensor(indices, dtype=torch.long, device=self.mask.device)
+        if self.lengths is None:
+            return _Batch(self.features[index].float(), None, None, self.mask[index])
+        steps = int(self.lengths[list(indices)].max())
+        return _Batch(
+            self.features[index, :steps].float(),
+            cast(torch.Tensor, self.doy)[index, :steps],
+            cast(torch.Tensor, self.frame_valid)[index, :steps],
+            self.mask[index],
+        )
+
+
+type Split = Sequence[EmbeddingSample] | PreloadedSplit
+
+
+def _gather(split: Split, indices: Sequence[int], device: torch.device) -> _Batch:
+    """Return the samples of ``split`` at ``indices`` as a batch on ``device``."""
+    if isinstance(split, PreloadedSplit):
+        return split.batch(indices)
+    return _collate([split[i] for i in indices], device)
+
+
 def _batches(
-    samples: Sequence[EmbeddingSample],
+    split: Split,
     batch_size: int,
     device: torch.device,
     generator: torch.Generator | None = None,
 ) -> Iterator[_Batch]:
     """Yield batches in order, or shuffled by ``generator``."""
     if generator is None:
-        order = list(range(len(samples)))
+        order = list(range(len(split)))
     else:
-        order = torch.randperm(len(samples), generator=generator).tolist()
+        order = torch.randperm(len(split), generator=generator).tolist()
     for start in range(0, len(order), batch_size):
-        yield _collate([samples[i] for i in order[start : start + batch_size]], device)
+        yield _gather(split, order[start : start + batch_size], device)
+
+
+def _step_indices(count: int, batch_size: int, generator: torch.Generator) -> Iterator[list[int]]:
+    """Yield the sample indices of each step of a step budget, endlessly.
+
+    Batches of ``min(batch_size, count)`` samples are cut from consecutive shuffled passes over
+    the ``count`` samples, so a batch may span two passes. With no more samples than
+    ``batch_size``, every batch is one whole pass in a new order.
+    """
+    size = min(batch_size, count)
+    pending: list[int] = []
+    while True:
+        while len(pending) < size:
+            pending += torch.randperm(count, generator=generator).tolist()
+        yield pending[:size]
+        pending = pending[size:]
 
 
 def _dihedral(batches: Iterator[_Batch], generator: torch.Generator) -> Iterator[_Batch]:
@@ -306,21 +451,29 @@ def _dihedral(batches: Iterator[_Batch], generator: torch.Generator) -> Iterator
         yield batch.transformed(flip=draw >= 4, quarter_turns=draw % 4)
 
 
-def _check_label_grid(samples: Sequence[EmbeddingSample]) -> None:
+def _check_label_grid(samples: Split) -> None:
     """Require features on the label grid, so a spatial transform keeps them aligned."""
-    for sample in samples:
-        if sample.features.shape[-2:] != sample.mask.shape:
+    pairs = (
+        [(samples.features[0], samples.mask[0])]
+        if isinstance(samples, PreloadedSplit)
+        else [(sample.features, sample.mask) for sample in samples]
+    )
+    for features, mask in pairs:
+        if features.shape[-2:] != mask.shape:
             raise ValueError(
                 "augment_dihedral needs features on the label grid, got features "
-                f"{tuple(sample.features.shape[-2:])} for labels {tuple(sample.mask.shape)}"
+                f"{tuple(features.shape[-2:])} for labels {tuple(mask.shape)}"
             )
 
 
-def _check_samples(head: TemporalHead, samples: Sequence[EmbeddingSample], split: str) -> None:
+def _check_samples(head: TemporalHead, samples: Split, split: str) -> None:
     """Require a non-empty split whose features match the head's aggregator."""
-    if not samples:
+    if not len(samples):
         raise ValueError(f"The {split} split is empty.")
-    per_frame = {s.per_frame for s in samples}
+    if isinstance(samples, PreloadedSplit):
+        per_frame = {samples.per_frame}
+    else:
+        per_frame = {s.per_frame for s in samples}
     if per_frame != {head.aggregator is not None}:
         raise ValueError(
             f"The {split} split must hold only "
@@ -329,17 +482,18 @@ def _check_samples(head: TemporalHead, samples: Sequence[EmbeddingSample], split
         )
 
 
-def _check_targets(samples: Sequence[EmbeddingSample], task: str, split: str) -> None:
+def _check_targets(samples: Split, task: str, split: str) -> None:
     """Require float targets for regression and long label maps for segmentation."""
-    if samples[0].mask.is_floating_point() != (task == "regression"):
+    mask = samples.mask if isinstance(samples, PreloadedSplit) else samples[0].mask
+    if mask.is_floating_point() != (task == "regression"):
         kind = "float targets" if task == "regression" else "long label maps"
-        raise ValueError(f"{task} needs {kind}; the {split} split holds {samples[0].mask.dtype}.")
+        raise ValueError(f"{task} needs {kind}; the {split} split holds {mask.dtype}.")
 
 
 @torch.no_grad()
 def sample_confusions(
     head: TemporalHead,
-    samples: Sequence[EmbeddingSample],
+    samples: Split,
     *,
     batch_size: int,
     ignore_index: int,
@@ -364,7 +518,7 @@ def sample_confusions(
 
 @torch.no_grad()
 def sample_squared_errors(
-    head: TemporalHead, samples: Sequence[EmbeddingSample], *, batch_size: int, device: torch.device
+    head: TemporalHead, samples: Split, *, batch_size: int, device: torch.device
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return each sample's squared-error sum and valid-pixel count of a regression head.
 
@@ -388,16 +542,22 @@ def sample_squared_errors(
 
 @dataclass(frozen=True)
 class HeadTrainingResult:
-    """A trained head restored to its best validation epoch, with per-epoch curves.
+    """A trained head restored to its best validation, with one curve point per validation.
+
+    Validation runs after every epoch, or with a step budget every ``val_every_steps`` steps and
+    after the last step.
 
     Attributes:
-        head: The head holding the best epoch's weights, in eval mode.
-        best_epoch: The epoch (starting from one) with the highest validation mIoU, or the
-            lowest validation RMSE for regression; ties keep the earliest.
-        train_loss: Sample-weighted mean training loss of each epoch; for regression, the mean
-            squared error in standardized target units.
-        val_miou: Pooled validation mIoU after each epoch; empty for regression.
-        val_rmse: Per-sample validation RMSE after each epoch; empty for segmentation.
+        head: The head holding the best validation's weights, in eval mode.
+        best_epoch: The validation (starting from one) with the highest mIoU, or the lowest
+            RMSE for regression; ties keep the earliest. Under an epoch budget this is the
+            epoch.
+        train_loss: Sample-weighted mean training loss since the previous validation; for
+            regression, the mean squared error in standardized target units.
+        val_miou: Pooled validation mIoU of each validation; empty for regression.
+        val_rmse: Per-sample validation RMSE of each validation; empty for segmentation.
+        val_steps: Optimizer steps completed at each validation under a step budget; empty
+            under an epoch budget.
     """
 
     head: TemporalHead
@@ -405,6 +565,12 @@ class HeadTrainingResult:
     train_loss: list[float]
     val_miou: list[float]
     val_rmse: list[float] = field(default_factory=list)
+    val_steps: list[int] = field(default_factory=list)
+
+    @property
+    def best_step(self) -> int | None:
+        """Return the optimizer step of the restored weights under a step budget, else ``None``."""
+        return self.val_steps[self.best_epoch - 1] if self.val_steps else None
 
 
 def _seed_global(seed: int, device: torch.device) -> None:
@@ -418,20 +584,20 @@ def _seed_global(seed: int, device: torch.device) -> None:
 def _scheduler(
     optimizer: torch.optim.Optimizer, recipe: HeadRecipe
 ) -> torch.optim.lr_scheduler.LRScheduler | None:
-    """Return the per-epoch learning-rate schedule of ``recipe``, or ``None`` for a constant rate.
+    """Return the learning-rate schedule of ``recipe``, or ``None`` for a constant rate.
 
-    After ``warmup_epochs`` linear warm-up epochs, ``cosine`` anneals to :data:`_MIN_LR` over the
-    remaining epochs.
+    The schedule steps once per epoch, or once per optimizer step under a step budget, for
+    :attr:`HeadRecipe.schedule_length` steps. After ``warmup_epochs`` linear warm-up epochs,
+    ``cosine`` anneals to :data:`_MIN_LR` over the remaining epochs.
     """
     warmup = recipe.warmup_epochs
+    length = recipe.schedule_length
     if not warmup:
         if recipe.scheduler == "none":
             return None
-        return torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max=recipe.epochs, eta_min=_MIN_LR
-        )
+        return torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=length, eta_min=_MIN_LR)
     floor = _MIN_LR / recipe.learning_rate
-    decay = recipe.epochs - warmup
+    decay = length - warmup
 
     def factor(epoch: int) -> float:
         if epoch < warmup:
@@ -445,30 +611,36 @@ def _scheduler(
 
 def train_head(  # noqa: PLR0913 -- the data splits, recipe, seed, and device are all independent inputs
     build_head: Callable[[], TemporalHead],
-    train: Sequence[EmbeddingSample],
-    val: Sequence[EmbeddingSample],
+    train: Split,
+    val: Split,
     *,
     recipe: HeadRecipe,
     seed: int,
     device: torch.device,
 ) -> HeadTrainingResult:
-    """Train a head built by ``build_head`` and restore its best validation epoch.
+    """Train a head built by ``build_head`` and restore its best validation.
 
     ``build_head`` is called under ``seed``, and lazily created parameters are materialized by one
     forward pass before the optimizer is built. The same seed drives dropout and, through a local
     generator, the training batch order; the global RNG state is restored afterwards.
 
+    Under an epoch budget, each epoch is one shuffled pass over ``train`` (the last batch may be
+    smaller) followed by a validation. Under a step budget (``recipe.train_steps``), batches are
+    cut from an endless sequence of shuffled passes (see :func:`_step_indices`), so every step
+    has ``min(batch_size, len(train))`` samples, and validation runs every
+    ``recipe.val_every_steps`` steps and after the last step.
+
     Args:
         build_head: Constructs the untrained head on the CPU.
-        train: Training samples.
-        val: Validation samples; selection uses the pooled mIoU over the whole split, or the
-            per-sample RMSE for regression.
+        train: Training samples, or a split preloaded on ``device``.
+        val: Validation samples, or a split preloaded on ``device``; selection uses the pooled
+            mIoU over the whole split, or the per-sample RMSE for regression.
         recipe: Optimization settings.
         seed: Seed for initialization, dropout, batch order, and augmentation.
         device: Device to train on.
 
     Returns:
-        The best-epoch head and its per-epoch curves. A regression head is a
+        The best-validation head and its curves. A regression head is a
         :class:`RegressionHead` standardized with :func:`target_statistics` of ``train``.
 
     Raises:
@@ -492,77 +664,123 @@ def train_head(  # noqa: PLR0913 -- the data splits, recipe, seed, and device ar
             _check_label_grid(train)
         head.eval()
         with torch.no_grad():
-            _collate(train[:1], device).logits(head)
-        return _fit(head, train, val, recipe=recipe, seed=seed, device=device)
+            _gather(train, [0], device).logits(head)
+        trainer = _Trainer(head, val, recipe=recipe, device=device)
+        if recipe.train_steps is None:
+            return trainer.fit_epochs(train, seed)
+        return trainer.fit_steps(train, seed)
 
 
-def _fit(  # noqa: PLR0913 -- private continuation of train_head with the same inputs
-    head: TemporalHead,
-    train: Sequence[EmbeddingSample],
-    val: Sequence[EmbeddingSample],
-    *,
-    recipe: HeadRecipe,
-    seed: int,
-    device: torch.device,
-) -> HeadTrainingResult:
-    """Run the epochs of :func:`train_head` on a materialized head."""
-    optimizer = torch.optim.AdamW(
-        head.parameters(), lr=recipe.learning_rate, weight_decay=recipe.weight_decay
-    )
-    scheduler = _scheduler(optimizer, recipe)
-    use_amp = recipe.amp and device.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-    regression = recipe.task == "regression"
-    criterion = (
-        _StandardizedMSE(head.scale)
-        if isinstance(head, RegressionHead)
-        else nn.CrossEntropyLoss(ignore_index=recipe.ignore_index)
-    )
-    order = torch.Generator().manual_seed(seed)
-    augmentation = torch.Generator().manual_seed(seed)
-    train_loss: list[float] = []
-    val_miou: list[float] = []
-    val_rmse: list[float] = []
-    best_state: dict[str, torch.Tensor] = {}
-    best_epoch = 0
-    for epoch in range(1, recipe.epochs + 1):
-        head.train()
-        loss_sum = torch.zeros((), device=device)
-        batches = _batches(train, recipe.batch_size, device, order)
+class _Trainer:
+    """Optimizer, loss, and best-validation bookkeeping of one :func:`train_head` call."""
+
+    def __init__(
+        self, head: TemporalHead, val: Split, *, recipe: HeadRecipe, device: torch.device
+    ) -> None:
+        self.head = head
+        self.val = val
+        self.recipe = recipe
+        self.device = device
+        self.optimizer = torch.optim.AdamW(
+            head.parameters(), lr=recipe.learning_rate, weight_decay=recipe.weight_decay
+        )
+        self.scheduler = _scheduler(self.optimizer, recipe)
+        self.use_amp = recipe.amp and device.type == "cuda"
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+        self.criterion = (
+            _StandardizedMSE(head.scale)
+            if isinstance(head, RegressionHead)
+            else nn.CrossEntropyLoss(ignore_index=recipe.ignore_index)
+        )
+        self.train_loss: list[float] = []
+        self.val_miou: list[float] = []
+        self.val_rmse: list[float] = []
+        self.best_state: dict[str, torch.Tensor] = {}
+        self.best = 0
+
+    def step(self, batch: _Batch) -> torch.Tensor:
+        """Take one optimizer step on ``batch`` and return its detached loss."""
+        recipe, optimizer = self.recipe, self.optimizer
+        optimizer.zero_grad(set_to_none=True)
+        with torch.autocast(self.device.type, dtype=torch.float16, enabled=self.use_amp):
+            loss = self.criterion(batch.logits(self.head).float(), batch.mask)
+        self.scaler.scale(loss).backward()
+        if recipe.grad_clip_norm is not None:
+            self.scaler.unscale_(optimizer)
+            nn.utils.clip_grad_norm_(self.head.parameters(), recipe.grad_clip_norm)
+        self.scaler.step(optimizer)
+        self.scaler.update()
+        return loss.detach()
+
+    def validate(self, train_loss: float) -> None:
+        """Record ``train_loss`` and a validation score; keep the weights if they improve."""
+        self.train_loss.append(train_loss)
+        if self.recipe.task == "regression":
+            rmse = _validation_rmse(self.head, self.val, recipe=self.recipe, device=self.device)
+            self.val_rmse.append(rmse)
+            improved = not self.best_state or rmse < self.val_rmse[self.best - 1]
+        else:
+            miou = _validation_miou(self.head, self.val, recipe=self.recipe, device=self.device)
+            self.val_miou.append(miou)
+            improved = not self.best_state or miou > self.val_miou[self.best - 1]
+        if improved:
+            self.best = len(self.train_loss)
+            self.best_state = {k: v.detach().clone() for k, v in self.head.state_dict().items()}
+
+    def result(self, val_steps: list[int]) -> HeadTrainingResult:
+        """Restore the best weights and return the curves."""
+        self.head.load_state_dict(self.best_state)
+        self.head.eval()
+        return HeadTrainingResult(
+            self.head, self.best, self.train_loss, self.val_miou, self.val_rmse, val_steps
+        )
+
+    def fit_epochs(self, train: Split, seed: int) -> HeadTrainingResult:
+        """Train for ``recipe.epochs`` epochs, validating after each one."""
+        order = torch.Generator().manual_seed(seed)
+        augmentation = torch.Generator().manual_seed(seed)
+        for _ in range(self.recipe.epochs):
+            self.head.train()
+            loss_sum = torch.zeros((), device=self.device)
+            batches = _batches(train, self.recipe.batch_size, self.device, order)
+            if self.recipe.augment_dihedral:
+                batches = _dihedral(batches, augmentation)
+            for batch in batches:
+                loss_sum += self.step(batch) * len(batch.mask)
+            if self.scheduler is not None:
+                self.scheduler.step()
+            self.validate(float(loss_sum) / len(train))
+        return self.result([])
+
+    def fit_steps(self, train: Split, seed: int) -> HeadTrainingResult:
+        """Train for ``recipe.train_steps`` steps, validating every ``val_every_steps`` steps."""
+        recipe = self.recipe
+        assert recipe.train_steps is not None
+        order = torch.Generator().manual_seed(seed)
+        augmentation = torch.Generator().manual_seed(seed)
+        stream = _step_indices(len(train), recipe.batch_size, order)
+        batches = (_gather(train, indices, self.device) for indices in stream)
         if recipe.augment_dihedral:
             batches = _dihedral(batches, augmentation)
-        for batch in batches:
-            optimizer.zero_grad(set_to_none=True)
-            with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
-                loss = criterion(batch.logits(head).float(), batch.mask)
-            scaler.scale(loss).backward()
-            if recipe.grad_clip_norm is not None:
-                scaler.unscale_(optimizer)
-                nn.utils.clip_grad_norm_(head.parameters(), recipe.grad_clip_norm)
-            scaler.step(optimizer)
-            scaler.update()
-            loss_sum += loss.detach() * len(batch.mask)
-        if scheduler is not None:
-            scheduler.step()
-        train_loss.append(float(loss_sum) / len(train))
-        if regression:
-            rmse = _validation_rmse(head, val, recipe=recipe, device=device)
-            val_rmse.append(rmse)
-            improved = not best_state or rmse < val_rmse[best_epoch - 1]
-        else:
-            miou = _validation_miou(head, val, recipe=recipe, device=device)
-            val_miou.append(miou)
-            improved = not best_state or miou > val_miou[best_epoch - 1]
-        if improved:
-            best_epoch = epoch
-            best_state = {k: v.detach().clone() for k, v in head.state_dict().items()}
-    head.load_state_dict(best_state)
-    head.eval()
-    return HeadTrainingResult(head, best_epoch, train_loss, val_miou, val_rmse)
+        val_steps: list[int] = []
+        loss_sum, seen = torch.zeros((), device=self.device), 0
+        self.head.train()
+        for step, batch in enumerate(itertools.islice(batches, recipe.train_steps), start=1):
+            loss_sum += self.step(batch) * len(batch.mask)
+            seen += len(batch.mask)
+            if self.scheduler is not None:
+                self.scheduler.step()
+            if step % recipe.val_every_steps and step != recipe.train_steps:
+                continue
+            self.validate(float(loss_sum) / seen)
+            val_steps.append(step)
+            loss_sum, seen = torch.zeros((), device=self.device), 0
+            self.head.train()
+        return self.result(val_steps)
 
 
 def _validation_miou(
-    head: TemporalHead, val: Sequence[EmbeddingSample], *, recipe: HeadRecipe, device: torch.device
+    head: TemporalHead, val: Split, *, recipe: HeadRecipe, device: torch.device
 ) -> float:
     """Return the pooled validation mIoU of a segmentation head."""
     use_amp = recipe.amp and device.type == "cuda"
@@ -581,7 +799,7 @@ def _validation_miou(
 
 
 def _validation_rmse(
-    head: TemporalHead, val: Sequence[EmbeddingSample], *, recipe: HeadRecipe, device: torch.device
+    head: TemporalHead, val: Split, *, recipe: HeadRecipe, device: torch.device
 ) -> float:
     """Return the per-sample validation RMSE of a regression head."""
     use_amp = recipe.amp and device.type == "cuda"

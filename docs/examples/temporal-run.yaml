@@ -15,6 +15,8 @@ temporal:
   decoder: unet                   # bilinear resample to the label grid, then a U-Net
   decoder_widths: [128, 256, 512] # [64, 128, 256] for the small U-Net
   label_ratio: 1.0                # fraction of training samples kept, drawn with runtime.seed
+  # train_steps: 2000            # optional step budget, the same for every label_ratio; replaces segmentation.epochs
+  # val_every_steps: 100         # validation cadence of a step budget
   embedding_dir: outputs/temporal_embeddings  # embeddings are stored once here and reused by later heads
 segmentation:
   learning_rate: 1.0e-3           # AdamW

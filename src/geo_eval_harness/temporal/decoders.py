@@ -11,7 +11,7 @@ from typing import override
 import torch
 from torch import nn
 
-from geo_eval_harness.models.segmentation_heads import PatchLinearHead, _resize_bilinear
+from geo_eval_harness.head_layers import PatchLinearHead, _resize_bilinear
 from geo_eval_harness.temporal.registry import DECODERS, EmbeddingDecoder
 
 

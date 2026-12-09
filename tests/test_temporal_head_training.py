@@ -298,3 +298,124 @@ def test_gradients_are_clipped_to_the_recipe_norm(monkeypatch: pytest.MonkeyPatc
 
     assert len(clipped_norms) == 4
     assert clipped_norms == pytest.approx([1e-3] * 4, rel=1e-3)
+
+
+def _steps_taken(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Record the batch size of every optimizer step."""
+    sizes: list[int] = []
+    real_step = head_training._Trainer.step
+
+    def recording_step(self: head_training._Trainer, batch: head_training._Batch) -> torch.Tensor:
+        sizes.append(len(batch.mask))
+        return real_step(self, batch)
+
+    monkeypatch.setattr(head_training._Trainer, "step", recording_step)
+    return sizes
+
+
+@pytest.mark.parametrize(("count", "batch"), [(3, 4), (5, 2)], ids=["fewer-than-batch", "many"])
+def test_step_budget_runs_exactly_its_steps_and_validates_on_cadence(
+    monkeypatch: pytest.MonkeyPatch, count: int, batch: int
+) -> None:
+    sizes = _steps_taken(monkeypatch)
+    recipe = _recipe(train_steps=7, val_every_steps=3, batch_size=batch)
+
+    result = train_head(
+        _builder, _samples(count, 0), _samples(2, 1), recipe=recipe, seed=0, device=CPU
+    )
+
+    assert sizes == [min(count, batch)] * 7
+    assert result.val_steps == [3, 6, 7]
+    assert len(result.train_loss) == len(result.val_miou) == 3
+    assert result.best_step == result.val_steps[result.best_epoch - 1]
+
+
+def test_step_batches_are_cut_from_consecutive_shuffled_passes() -> None:
+    def stream(count: int, batch: int, seed: int) -> list[list[int]]:
+        indices = head_training._step_indices(count, batch, torch.Generator().manual_seed(seed))
+        return [next(indices) for _ in range(5)]
+
+    flat = [index for step in stream(4, 3, 0) for index in step]
+    assert sorted(flat[:4]) == sorted(flat[4:8]) == sorted(flat[8:12]) == [0, 1, 2, 3]
+    assert stream(4, 3, 0) == stream(4, 3, 0) != stream(4, 3, 1)
+    small = stream(3, 8, 0)
+    assert all(sorted(step) == [0, 1, 2] for step in small)
+    assert len({tuple(step) for step in small}) > 1
+
+
+def test_best_validation_step_is_restored(monkeypatch: pytest.MonkeyPatch) -> None:
+    scripted = iter([0.2, 0.9, 0.4, 0.9])
+    snapshots: list[dict[str, torch.Tensor]] = []
+    real_confusion = head_training.sample_confusions
+
+    def recording_confusion(head: TemporalHead, *args: object, **kwargs: object) -> torch.Tensor:
+        snapshots.append({k: v.clone() for k, v in head.state_dict().items()})
+        return real_confusion(head, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(head_training, "sample_confusions", recording_confusion)
+    monkeypatch.setattr(head_training, "pooled_miou", lambda confusions, **_: next(scripted))
+    recipe = _recipe(train_steps=8, val_every_steps=2)
+
+    result = train_head(_builder, _samples(4, 0), _samples(2, 1), recipe=recipe, seed=0, device=CPU)
+
+    assert (result.best_epoch, result.best_step, result.val_steps) == (2, 4, [2, 4, 6, 8])
+    for name, value in result.head.state_dict().items():
+        torch.testing.assert_close(value, snapshots[1][name])
+
+
+@pytest.mark.parametrize(
+    "budget", [{}, {"train_steps": 5, "val_every_steps": 2}], ids=["epochs", "steps"]
+)
+def test_preloaded_split_trains_exactly_like_samples(budget: dict[str, int]) -> None:
+    train, val = _samples(5, 0), _samples(3, 1)
+    recipe = _recipe(batch_size=2, scheduler="cosine", **budget)
+
+    def fit(*, preload: bool) -> head_training.HeadTrainingResult:
+        splits = [head_training.PreloadedSplit.from_samples(s, CPU) for s in (train, val)]
+        data = splits if preload else [train, val]
+        return train_head(_builder, data[0], data[1], recipe=recipe, seed=2, device=CPU)
+
+    lazy, preloaded, again = fit(preload=False), fit(preload=True), fit(preload=True)
+
+    for other in (preloaded, again):
+        assert (other.train_loss, other.val_miou) == (lazy.train_loss, lazy.val_miou)
+        assert other.val_steps == lazy.val_steps
+        for name, value in lazy.head.state_dict().items():
+            assert torch.equal(value, other.head.state_dict()[name])
+    # Series of different lengths: each batch is cut back to its own longest series.
+    preloaded_train = head_training.PreloadedSplit.from_samples(train, CPU)
+    batch = preloaded_train.batch([1, 3])
+    assert batch.features.shape[1] == 2
+    assert torch.equal(batch.features, head_training._collate([train[1], train[3]], CPU).features)
+
+
+def test_step_schedule_anneals_over_steps() -> None:
+    recipe = _recipe(
+        learning_rate=1.0, scheduler="cosine", epochs=50, train_steps=4, val_every_steps=4
+    )
+    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=recipe.learning_rate)
+    schedule = head_training._scheduler(optimizer, recipe)
+    assert schedule is not None
+    rates = []
+    for _ in range(recipe.train_steps or 0):
+        rates.append(optimizer.param_groups[0]["lr"])
+        optimizer.step()
+        schedule.step()
+
+    floor = head_training._MIN_LR
+    assert rates == pytest.approx(
+        [floor + (1 - floor) * (1 + math.cos(k * math.pi / 4)) / 2 for k in range(4)]
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"train_steps": 5, "val_every_steps": 6}, "val_every_steps"),
+        ({"train_steps": 5, "val_every_steps": 0}, "val_every_steps"),
+        ({"train_steps": 5, "val_every_steps": 5, "warmup_epochs": 1}, "warmup_epochs must be 0"),
+    ],
+)
+def test_recipe_rejects_an_unusable_step_budget(overrides: dict[str, int], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        _recipe(**overrides)

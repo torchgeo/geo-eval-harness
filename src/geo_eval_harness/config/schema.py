@@ -450,8 +450,12 @@ class TemporalConfig(StrictModel):
     the temporal registries; ``aggregator: none`` trains the decoder directly on encoders that
     fuse time themselves. ``label_ratio`` keeps that fraction of training samples, drawn with the
     run seed. ``warmup_epochs``, ``grad_clip_norm``, and ``augment_dihedral`` extend the head
-    recipe of the ``segmentation`` section. ``embedding_dir`` is the root of the on-disk
-    embedding stores; it selects an output location only.
+    recipe of the ``segmentation`` section. ``train_steps`` replaces the epoch budget
+    (``segmentation.epochs``) with that many optimizer steps for every label ratio, validating
+    every ``val_every_steps`` steps and after the last one; it excludes a warm-up.
+    ``embedding_dir`` is the root of the on-disk embedding stores and ``preload`` either keeps
+    the training and validation embeddings on a CUDA device when they fit (``auto``) or reads
+    them from disk per batch (``none``); both select execution only.
     """
 
     input_config: InputConfiguration = "monthly"
@@ -468,13 +472,29 @@ class TemporalConfig(StrictModel):
     warmup_epochs: StrictInt = Field(default=0, ge=0)
     grad_clip_norm: StrictFloat | None = Field(default=None, gt=0)
     augment_dihedral: StrictBool = False
+    train_steps: StrictInt | None = Field(default=None, gt=0)
+    val_every_steps: StrictInt = Field(default=100, gt=0)
     embedding_dir: StrictStr = "outputs/temporal_embeddings"
+    preload: Literal["auto", "none"] = "auto"
 
     @model_validator(mode="after")
     def validate_steps(self) -> "TemporalConfig":
         """Require ``steps`` exactly for the ``even`` input configuration."""
         if (self.input_config == "even") != (self.steps is not None):
             raise ValueError("temporal.steps is required for input_config 'even' and only there")
+        return self
+
+    @model_validator(mode="after")
+    def validate_step_budget(self) -> "TemporalConfig":
+        """Require ``val_every_steps`` only with, and at most, ``train_steps`` and no warm-up."""
+        if self.train_steps is None:
+            if "val_every_steps" in self.model_fields_set:
+                raise ValueError("temporal.val_every_steps requires temporal.train_steps")
+            return self
+        if self.val_every_steps > self.train_steps:
+            raise ValueError("temporal.val_every_steps must not exceed temporal.train_steps")
+        if self.warmup_epochs:
+            raise ValueError("temporal.warmup_epochs must be 0 with temporal.train_steps")
         return self
 
     @model_validator(mode="after")
