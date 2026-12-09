@@ -1,0 +1,26 @@
+# Time-series segmentation protocol: encode every frame once with the frozen backbone, store the embeddings, then train a temporal aggregator and an embedding decoder on them.
+# The temporal section selects the axes; head training reuses learning_rate, weight_decay, epochs, batch_size, scheduler, ignore_index, cache_dtype, and amp from the segmentation section.
+schema_version: 1
+model:
+  name: olmoearth_v1_3_base
+datasets: [pastis]
+temporal:
+  input_config: monthly           # valid-observation mean per calendar month
+  cloud_mask: false
+  encoder_mode: per_frame         # encode each frame as an image
+  aggregator: mean
+  positional_encoding: none
+  decoder: unet                   # bilinear resample to the label grid, then a U-Net
+  decoder_widths: [128, 256, 512] # [64, 128, 256] for the small U-Net
+  label_ratio: 1.0                # fraction of training samples kept, drawn with runtime.seed
+segmentation:
+  learning_rate: 1.0e-3           # AdamW
+  weight_decay: 1.0e-4
+  scheduler: cosine
+  batch_size: 64
+  epochs: 60                      # provisional until the epoch-budget pilot
+  ignore_index: 255
+  feature_standardize: false      # cross-entropy is unweighted; features are not standardized
+runtime:
+  device: cuda:0
+  seed: 0
