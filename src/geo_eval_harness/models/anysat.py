@@ -406,6 +406,9 @@ class AnySatBenchModel(BenchModel):
         pooling: ``cls`` (class token) or ``mean`` (mean of the output patch tokens).
         dense_output: Compute AnySat's dense output and expose it through ``dense_tap``.
         dense_modality: Modality whose sub-patches form the dense output (default: the first).
+        dense_scale: Average-pool the dense output to this many cells per patch side before
+            ``dense_tap`` (e.g. 4, the finest level of the ``vit_fine`` neck); ``None`` keeps
+            AnySat's sub-patch resolution.
         normalize: If True, L2-normalize the embeddings.
         gradient_checkpointing: Recompute fusion-block activations in backward.
         refuse: If set, raise with this reason instead of building the model. Presets set it for
@@ -442,6 +445,7 @@ class AnySatBenchModel(BenchModel):
         pooling: Literal["cls", "mean"] = "cls",
         dense_output: bool = False,
         dense_modality: str | None = None,
+        dense_scale: int | None = None,
         normalize: bool = False,
         gradient_checkpointing: bool = False,
         refuse: str | None = None,
@@ -490,6 +494,9 @@ class AnySatBenchModel(BenchModel):
         self.pooling = pooling
         self.dense_output = dense_output
         self.dense_modality = dense_modality or modalities[0]
+        if dense_scale is not None and dense_scale <= 0:
+            raise ValueError(f"dense_scale must be positive, got {dense_scale}.")
+        self.dense_scale = dense_scale
         self.do_normalize = normalize
         self.output_tap = nn.Identity()
         self.dense_tap = nn.Identity()
@@ -620,11 +627,15 @@ class AnySatBenchModel(BenchModel):
             dense = self.model(
                 x, patch_size=self.patch_size, output="dense", output_modality=self.dense_modality
             )
-            dense = self.dense_tap(dense.permute(0, 3, 1, 2))
+            dense = dense.permute(0, 3, 1, 2)
             # The first 768 channels repeat each patch token over its sub-patches.
             side = round(images.shape[-1] * self.input_gsd / self.patch_size) or 1
             stride = dense.shape[-1] // side
-            patches = dense[:, : dense.shape[1] // 2, ::stride, ::stride]
+            # A copy, so the hooked patch tokens don't keep the full-resolution dense map alive.
+            patches = dense[:, : dense.shape[1] // 2, ::stride, ::stride].contiguous()
+            if self.dense_scale is not None:
+                dense = F.adaptive_avg_pool2d(dense, side * self.dense_scale)
+            self.dense_tap(dense)
             patches = self.output_tap(patches)
             embeddings = patches.mean(dim=(-2, -1))
         else:

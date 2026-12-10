@@ -73,6 +73,19 @@ def _finite_samples(features: list[torch.Tensor]) -> torch.Tensor:
     return torch.stack([torch.isfinite(f).flatten(1).all(dim=1) for f in features]).all(dim=0)
 
 
+def _neck_output_channels(neck: str, channels: list[int]) -> list[int]:
+    """Channels the head receives after the neck.
+
+    A single-layer ViT neck builds four pyramid levels from that one map, and ``vit_fine``
+    projects a wider finest map to the trunk width.
+    """
+    if neck == "vit" and len(channels) == 1:
+        return channels * 4
+    if neck == "vit_fine":
+        return [channels[0]] * len(channels)
+    return channels
+
+
 def _resolve_num_prefix_tokens(backbone: nn.Module) -> int | None:
     """Find a declared ``num_prefix_tokens`` in the backbone, or return ``None``.
 
@@ -251,9 +264,11 @@ class SegmentationProbe(nn.Module):
         sweep_heads: int = 0,
         feature_standardize: bool = False,
         amp: bool = True,
+        backbone_batch_size: int | None = None,
     ) -> None:
         super().__init__()
         self.amp = amp
+        self.backbone_batch_size = backbone_batch_size
         if temporal_pool not in ("mean", "max"):
             raise ValueError(f"temporal_pool must be 'mean' or 'max', got {temporal_pool!r}")
         self.temporal_pool = temporal_pool
@@ -275,20 +290,12 @@ class SegmentationProbe(nn.Module):
         self.channels_list = self._dry_run_channels()
         hdim = hidden_dim or 256
 
+        neck_channels = _neck_output_channels(neck, self.channels_list)
         self.head: nn.Module
         if head_type == "linear":
-            single_map = neck == "vit" and len(self.channels_list) == 1
-            self.head = LinearHead(
-                self.channels_list * 4 if single_map else self.channels_list, num_classes
-            )
+            self.head = LinearHead(neck_channels, num_classes)
         elif head_type in _HIDDEN_DIM_HEADS:
-            # A single-layer ViT neck builds four pyramid levels from that one map.
-            single_map = neck == "vit" and len(self.channels_list) == 1
-            self.head = _HIDDEN_DIM_HEADS[head_type](
-                self.channels_list * 4 if single_map else self.channels_list,
-                num_classes,
-                hidden_dim=hdim,
-            )
+            self.head = _HIDDEN_DIM_HEADS[head_type](neck_channels, num_classes, hidden_dim=hdim)
         elif head_type == "patch_linear":
             self.head = (
                 SweepPatchLinearHead(self.channels_list, num_classes, sweep_heads)
@@ -445,9 +452,29 @@ class SegmentationProbe(nn.Module):
             self.backbone.eval()
             use_amp = self.amp and x.device.type == "cuda"
             with torch.no_grad(), torch.autocast(device_type=x.device.type, enabled=use_amp):
-                _ = forward_model_batch(self.backbone, x, doy=doy)
+                self._forward_frozen(x, doy)
         else:
             _ = forward_model_batch(self.backbone, x, doy=doy)
+
+    def _forward_frozen(self, x: torch.Tensor, doy: torch.Tensor | None) -> None:
+        """Fill the hooks from a frozen backbone, in sub-batches of ``backbone_batch_size``.
+
+        The sub-batches' hooked features are concatenated, so the head still sees the whole batch.
+        Dates that do not align with the (time-flattened) images run as one batch.
+        """
+        size = self.backbone_batch_size
+        aligned = doy is None or doy.shape[0] == x.shape[0]
+        if size is None or x.shape[0] <= size or not aligned:
+            _ = forward_model_batch(self.backbone, x, doy=doy)
+            return
+        chunks: dict[str, list[torch.Tensor]] = {name: [] for name in self.layer_names}
+        for start in range(0, x.shape[0], size):
+            self._features.clear()
+            part = None if doy is None else doy[start : start + size]
+            _ = forward_model_batch(self.backbone, x[start : start + size], doy=part)
+            for name in self.layer_names:
+                chunks[name].append(self._features[name])
+        self._features.update({name: torch.cat(parts) for name, parts in chunks.items()})
 
     def _upernet_decoder(self) -> nn.Module:
         upernet = self.head.head if isinstance(self.head, NeckedHead) else self.head
@@ -682,11 +709,7 @@ class SegmentationProbe(nn.Module):
                 masks = masks.long()
                 self._features.clear()
                 # Not _run_backbone: cached features are extracted in float32, without autocast.
-                _ = forward_model_batch(
-                    self.backbone,
-                    images,
-                    doy=batch.get("doy") if isinstance(batch, dict) else None,
-                )
+                self._forward_frozen(images, batch.get("doy") if isinstance(batch, dict) else None)
 
                 for li, feat in enumerate(self._hooked_features(steps)):
                     batches_per_layer[li].append(feat.to(dtype=cache_dtype, device="cpu"))

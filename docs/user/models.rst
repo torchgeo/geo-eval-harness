@@ -596,6 +596,7 @@ code loads through ``torch.hub`` from a pinned commit of
 
    $ geo-eval-harness run --model anysat_base --dataset m-eurosat --bands all
    $ geo-eval-harness run --model anysat_base_seg --dataset sen1floods11-s2
+   $ geo-eval-harness run --model anysat_base_seg_fine --dataset sen1floods11-s2 --batch-size 16
 
 AnySat has one projector per modality, each built for a fixed band order and ground
 sampling distance (GSD). The wrapper adapts each input to its projector as follows:
@@ -620,7 +621,9 @@ For segmentation, hook ``output_tap``: it receives AnySat's output tokens as
 ``[B, 768, h, w]``.  A hook on the final cross-attention block itself never fires, because AnySat
 calls that block through a custom method.  The fusion blocks ``model.model.blocks.0``-``5`` give
 ``[B, 1 + h*w, 768]`` for single-modality inputs.  ``dense_output: true`` exposes AnySat's
-1536-channel sub-patch output through ``dense_tap``.
+1536-channel sub-patch output through ``dense_tap``.  The ``anysat_base_seg_fine`` preset uses it as the finest level of the
+``vit_fine`` neck, average-pooled to 4 cells per patch side (``dense_scale: 4``).  Its features are
+not cached, so the head trains on ``runtime.batch_size`` batches.
 
 AnySat's hub code imports a top-level ``src`` package, and so does UniverSat's.  The two
 models therefore cannot be loaded in the same process.  Presets refuse TreeSatAI and FLAIR, which are in AnySat's pretraining data; sub-meter SAR, for which AnySat has no projector; and ``m-pv4ger`` and ``m-brick-kiln``, which have no verified AnySat mapping.
