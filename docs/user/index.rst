@@ -16,6 +16,7 @@ Install ``geo-eval-harness``, run a benchmark, and inspect its results. The guid
 
    datasets
    models
+   stac-models
    configuration
    results-format
    methodology

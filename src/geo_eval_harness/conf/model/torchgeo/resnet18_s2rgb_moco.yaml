@@ -1,5 +1,13 @@
 name: tgeo_resnet18_s2rgb_moco
 target: geo_eval_harness.models.TorchGeoResNetBench
+mlm:
+  input_adapter: torchgeo-checkpoint
+  architecture: ResNet-18
+  description: Headless Sentinel-2 RGB MoCo encoder. The harness adapts its input convolution to the selected dataset channels.
+  output_size: 512
+  pretrained: true
+  pretrained_source: SSL4EO-S12
+  publication: https://arxiv.org/abs/2211.07044
 kwargs:
   factory: resnet18
   weights_class: ResNet18_Weights

@@ -8,7 +8,7 @@ import importlib
 from copy import deepcopy
 from typing import Any, Literal
 
-from pydantic import Field, StrictBool, StrictStr
+from pydantic import Field, StrictBool, StrictInt, StrictStr
 
 from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.errors import UnsupportedNormalizationError
@@ -53,6 +53,20 @@ class PresetDefaults(StrictModel):
     segmentation: SegmentationConfig = Field(default_factory=SegmentationConfig)
 
 
+class ModelMLM(StrictModel):
+    """Source-backed annotations for an unmodified feature-extractor preset."""
+
+    architecture: StrictStr = Field(min_length=1)
+    description: StrictStr = Field(min_length=1)
+    output_size: StrictInt = Field(gt=0)
+    pretrained: StrictBool
+    pretrained_source: StrictStr | None = None
+    publication: StrictStr | None = None
+    input_adapter: Literal["passthrough", "torchgeo-checkpoint", "dofa", "terramind"] = (
+        "passthrough"
+    )
+
+
 class ModelPreset(PresetDefaults):
     """A named constructor, separate from preprocessing and evaluation metadata."""
 
@@ -62,6 +76,7 @@ class ModelPreset(PresetDefaults):
     seed_from_run: bool = False
     supports_model_normalization: StrictBool | None = None
     supported_datasets: list[StrictStr] | None = Field(default=None, min_length=1)
+    mlm: ModelMLM | None = None
     dataset_overrides: dict[str, PresetDefaults] = Field(default_factory=dict)
 
     def validate_normalization(self, normalization: str) -> None:

@@ -1,5 +1,11 @@
 name: resnet50
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: ResNet-50
+  description: Headless timm ResNet-50 with global average pooling. The untagged timm name resolves its default pretrained checkpoint at runtime.
+  output_size: 2048
+  pretrained: true
+  publication: https://doi.org/10.1109/CVPR.2016.90
 kwargs:
   model_name: resnet50
   pretrained: true
