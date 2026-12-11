@@ -18,3 +18,15 @@ segmentation:
     - encoder_model.encoder.blocks.8
     - encoder_model.encoder.blocks.5
     - encoder_model.encoder.blocks.2
+mlm:
+  architecture: OlmoEarth v1_2 small patch_tokens
+  description: Sensor-routed masked-image-modeling encoder with patch_tokens spatial/temporal mean pooling.
+    The pinned checkpoint config.json supplies encoder embedding_size and, for v1.3, attention_pooler_config.pooler_dim/student_dims.
+    time_steps replicates a single input image internally. Normalization and missing-band handling run
+    separately for each sensor inside the encoder path.
+  pretrained: true
+  output_size: 384
+  pretrained_source: https://huggingface.co/allenai/OlmoEarth-v1_2-Small
+  weights_url: https://huggingface.co/allenai/OlmoEarth-v1_2-Small/resolve/5dd894799741b60f59dc4b1dbbb758d8afd89062/weights.pth
+  fixed_normalization: model_native
+  preprocessing: geo_eval_harness.models.OlmoEarthBenchModel.normalize_sensor_group

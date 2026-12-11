@@ -34,3 +34,14 @@ dataset_overrides:
   ucmerced: {kwargs: {input_gsd: 0.3048, target_gsd: 3.0}}
   loveda: {kwargs: {input_gsd: 0.3, target_gsd: 10.0}}
   hotosm_buildings: {kwargs: {input_gsd: 0.3, target_gsd: 3.0}}
+mlm:
+  architecture: RAMEN ViT-Base
+  description: Resolution-adjustable masked-autoencoder encoder pretrained on FLAIR-HUB, WorldStrat, and
+    MMEarth. Each routed optical/SAR sensor yields a mean-pooled 768-dimensional vector; public inference
+    concatenates all modality vectors, so output width is 768 times the resolved modality count. SAR requires
+    dB units.
+  pretrained: true
+  pretrained_source: https://huggingface.co/nicolashoudre/RAMEN
+  publication: https://arxiv.org/abs/2512.05025
+  weights_url: https://huggingface.co/nicolashoudre/RAMEN/resolve/363e00cd903799aee560c38015eed9f2582f2752/ramen_base_99.ckpt
+  input_adapter: ramen

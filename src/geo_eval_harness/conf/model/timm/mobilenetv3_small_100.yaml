@@ -1,5 +1,14 @@
 name: mobilenetv3_small_100
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: MobileNetV3-Small 1.0
+  description: Headless timm MobileNetV3-Small 1.0 with global average pooling. The untagged timm name resolves to its default lamb_in1k checkpoint in timm 1.0.28. Output is the 1024-d conv_head, not the 576-d backbone width.
+  output_size: 1024
+  pretrained: true
+  pretrained_source: ImageNet-1k
+  publication: https://arxiv.org/abs/1905.02244
+  weights_url: https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: mobilenetv3_small_100
   pretrained: true

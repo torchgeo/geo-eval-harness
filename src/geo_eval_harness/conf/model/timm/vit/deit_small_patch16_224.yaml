@@ -1,5 +1,14 @@
 name: deit_small_patch16_224
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: DeiT-Small/16
+  description: Headless timm DeiT-Small/16 with average pooling over patch tokens. The untagged timm name resolves to its default fb_in1k checkpoint in timm 1.0.28. Patch tokens are averaged and prefix tokens (class token) are excluded, so use_cls_token is false.
+  output_size: 384
+  pretrained: true
+  pretrained_source: ImageNet-1k
+  publication: https://arxiv.org/abs/2012.12877
+  weights_url: https://huggingface.co/timm/deit_small_patch16_224.fb_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: deit_small_patch16_224
   pretrained: true

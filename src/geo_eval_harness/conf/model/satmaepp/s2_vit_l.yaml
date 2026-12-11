@@ -8,3 +8,12 @@ input:
 segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.23", "blocks.17", "blocks.11", "blocks.5"]
+mlm:
+  architecture: SatMAE++ ViT-Large/16
+  description: fMoW-Sentinel masked-autoencoder encoder with ten grouped S2 bands and bounded per-band
+    DN scaling/quantization. Mean token pooling returns the encoder width 1024, not the pretraining decoder
+    width.
+  pretrained: true
+  output_size: 1024
+  pretrained_source: https://huggingface.co/mubashir04/checkpoint_ViT-L_pretrain_fmow_sentinel
+  weights_url: https://huggingface.co/mubashir04/checkpoint_ViT-L_pretrain_fmow_sentinel/resolve/e6792ae99987b96569993306b396c232f27ba8cc/checkpoint_ViT-L_pretrain_fmow_sentinel.pth

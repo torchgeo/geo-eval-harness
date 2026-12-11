@@ -11,3 +11,13 @@ segmentation:
     - stages.2
     - stages.1
     - stages.0
+mlm:
+  architecture: ConvNeXt-V2 Atto
+  description: MMEarth64 masked-autoencoder pretrained encoder. Global average pooling and normalization
+    return the final 320-channel stage. Its twelve-band S2 adapter substitutes blue for missing coastal
+    aerosol and narrow NIR for missing water vapor.
+  pretrained: true
+  output_size: 320
+  pretrained_source: https://github.com/vishalned/MMEarth-train
+  publication: https://arxiv.org/abs/2405.02771
+  weights_url: https://sid.erda.dk/share_redirect/g23YOnaaTp/pt-all_mod_atto_1M_64_uncertainty_56-8/checkpoint-199.pth

@@ -12,3 +12,14 @@ kwargs:
 segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.11", "blocks.8", "blocks.5", "blocks.2"]
+mlm:
+  architecture: TerraFM ViT-base
+  description: Single-modality Sentinel encoder. CLS/mean pooling retains the variant's encoder width;
+    both concatenates two widths. The twelve-band S2 order follows the wrapper's Major-TOM L2A convention
+    rather than an explicit upstream band-order declaration. Native scaling maps pretraining mean plus/minus
+    two standard deviations to [0, 1], after conversion to S2 DN or SAR dB.
+  pretrained: true
+  output_size: 768
+  pretrained_source: https://huggingface.co/MBZUAI/TerraFM
+  publication: https://arxiv.org/abs/2506.06281
+  native_preprocessing: geo_eval_harness.models.TerraFMBench._prepare_input

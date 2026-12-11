@@ -1,5 +1,14 @@
 name: vit_large_patch16_dinov3
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: ViT-Large/16
+  description: Headless timm ViT-Large/16 with average pooling over patch tokens. The model name pins the lvd1689m checkpoint. Patch tokens are averaged and prefix tokens (5 class and register tokens) are excluded, so use_cls_token is false.
+  output_size: 1024
+  pretrained: true
+  pretrained_source: LVD-1689M, DINOv3 self-supervised
+  publication: https://arxiv.org/abs/2508.10104
+  weights_url: https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: vit_large_patch16_dinov3.lvd1689m
   pretrained: true

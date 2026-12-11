@@ -1,5 +1,14 @@
 name: swinv2_large_window12to16_192to256
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: SwinV2-L
+  description: Headless timm SwinV2-L with global average pooling. The model name pins the ms_in22k_ft_in1k checkpoint. The wrapper resizes inputs to the 256-pixel timm default size.
+  output_size: 1536
+  pretrained: true
+  pretrained_source: ImageNet-22k pretraining, ImageNet-1k fine-tuning
+  publication: https://arxiv.org/abs/2111.09883
+  weights_url: https://huggingface.co/timm/swinv2_large_window12to16_192to256.ms_in22k_ft_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: swinv2_large_window12to16_192to256.ms_in22k_ft_in1k
   pretrained: true

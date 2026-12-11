@@ -28,3 +28,12 @@ dataset_overrides:
   pastis:
     input:
       bands: [b04, b02, b03, b08, b8a, b05, b06, b07, b11, b12]
+mlm:
+  architecture: Tessera v2 large student
+  description: S2 snapshot adaptation of the annual Tessera student. Spatial mean pooling reads the requested
+    final embedding_dim prefix (128 by default), not the student's latent transformer width. Missing S2
+    channels are filled with pretraining means. Snapshot dates use sample DOY when available and fallback_doy
+    otherwise.
+  pretrained: true
+  output_size: 128
+  pretrained_source: https://github.com/ucam-eo/tessera

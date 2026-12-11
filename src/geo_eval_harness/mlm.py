@@ -8,9 +8,12 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from importlib import import_module
 from json import dumps
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any
 
 import pystac
+import torch
+from stac_model.base import OmitIfNone
 from stac_model.schema import MLModelExtension, MLModelProperties
 
 from geo_eval_harness.bands import BandSpec
@@ -29,6 +32,32 @@ _REPOSITORY = "https://github.com/torchgeo/geo-eval-harness"
 _RAW = "https://raw.githubusercontent.com/torchgeo/geo-eval-harness/main"
 _EO_SCHEMA = "https://stac-extensions.github.io/eo/v2.0.0/schema.json"
 _SCI_SCHEMA = "https://stac-extensions.github.io/scientific/v1.0.0/schema.json"
+_INTERPOLATION_TYPES = {
+    "area": "interpolation-area",
+    "bilinear": "interpolation-linear",
+    "bicubic": "interpolation-cubic",
+    "nearest": "interpolation-nearest",
+}
+_NON_HYPERPARAMETER_KWARGS = {
+    "auto_resize",
+    "backbone_name",
+    "factory",
+    "model_name",
+    "pretrained",
+    "target_size",
+    "weights_class",
+    "weights_member",
+}
+
+
+class GeoEvalMLModelProperties(MLModelProperties):
+    """STAC Machine Learning Model (MLM) properties with hyperparameters preserved.
+
+    The supported ``stac-model`` release does not yet include ``mlm:hyperparameters`` in its
+    Pydantic model. This subclass keeps that standard MLM field during validation and export.
+    """
+
+    hyperparameters: Annotated[dict[str, Any] | None, OmitIfNone] = None
 
 
 def list_mlm_models() -> list[str]:
@@ -92,6 +121,35 @@ def _input_details(
     return {}
 
 
+def _output_size(preset: ModelPreset, bands: list[BandSpec]) -> int:
+    if preset.mlm is None:
+        raise ValueError(f"{preset.name!r} has no reviewed MLM annotations.")
+    adapter = preset.mlm.input_adapter
+    if adapter == "image-stats":
+        return 4 * len(bands)
+    if adapter == "handcrafted":
+        module = import_module("geo_eval_harness.models.handcrafted")
+        maps, _ = module.build_maps(bands)
+        level = preset.kwargs.get("level", 2)
+        return len(maps) * sum(len(names) for names in module._LEVEL_NAMES[:level])
+    if adapter == "thor":
+        module = import_module("geo_eval_harness.models.thor")
+        groups = module.route_bands(bands, preset.kwargs.get("ignore_bands", ()))
+        width = module.THOR_VARIANTS[preset.kwargs["variant"]].embed_dim
+        return width * (len(groups) if preset.kwargs.get("merge", "concat") == "concat" else 1)
+    if adapter == "ramen":
+        module = import_module("geo_eval_harness.models.ramen")
+        return module._ARCH["embed_dim"] * len(module._route_bands(bands))
+    return preset.mlm.output_size or -1
+
+
+def _hyperparameters(preset: ModelPreset) -> dict[str, Any] | None:
+    parameters = {
+        key: value for key, value in preset.kwargs.items() if key not in _NON_HYPERPARAMETER_KWARGS
+    }
+    return parameters or None
+
+
 def _model_input(
     preset: ModelPreset, settings: InputConfig, bands: list[BandSpec]
 ) -> dict[str, Any]:
@@ -109,17 +167,34 @@ def _model_input(
             "dim_order": ["batch", "bands", "height", "width"],
             "data_type": "float32",
         },
+        "resize_type": (
+            _INTERPOLATION_TYPES[settings.interpolation]
+            if settings.image_size is not None
+            else None
+        ),
         "pre_processing_function": None,
     }
-    if settings.normalization == "dataset":
+    if preset.mlm is not None and preset.mlm.input_adapter == "terramind":
+        data["name"] = f"{preset.kwargs['modality']} imagery"
+    policy = preset.mlm.fixed_normalization or NORMALIZATIONS[settings.normalization]
+    preprocessing = preset.mlm.preprocessing if preset.mlm is not None else None
+    if policy == "model_native" and preset.mlm is not None:
+        preprocessing = preset.mlm.native_preprocessing or preprocessing
+    if preprocessing is not None:
+        data["pre_processing_function"] = {
+            "format": "python",
+            "expression": preprocessing,
+            "description": "Per-sensor processing embedded in the configured wrapper.",
+        }
+    elif policy == "bandspec_zscore":
         data["value_scaling"] = [
             {"type": "z-score", "mean": b.mean, "stddev": max(b.std, 1e-8)} for b in bands
         ]
-    elif settings.normalization == "minmax" and all(b.max - b.min >= 1e-8 for b in bands):
+    elif policy == "minmax" and all(b.max - b.min >= 1e-8 for b in bands):
         data["value_scaling"] = [
             {"type": "min-max", "minimum": b.min, "maximum": b.max} for b in bands
         ]
-    elif settings.normalization != "none":
+    elif policy != "identity":
         data["pre_processing_function"] = {
             "format": "python",
             "expression": f"{preset.target}.normalize_inputs",
@@ -130,6 +205,39 @@ def _model_input(
             ),
         }
     return data
+
+
+def _model_properties(
+    preset: ModelPreset, settings: InputConfig, bands: list[BandSpec]
+) -> GeoEvalMLModelProperties:
+    if preset.mlm is None:
+        raise ValueError(f"{preset.name!r} has no reviewed MLM annotations.")
+    properties: dict[str, Any] = {
+        "name": preset.name,
+        "architecture": preset.mlm.architecture,
+        "framework": "PyTorch",
+        "tasks": ["similarity-search"],
+        "pretrained": preset.mlm.pretrained,
+        "pretrained_source": preset.mlm.pretrained_source,
+        "input": [_model_input(preset, settings, bands)],
+        "output": [
+            {
+                "name": "embeddings",
+                "description": "Image-level embedding vector.",
+                "tasks": ["similarity-search"],
+                "bands": [],
+                "result": {
+                    "shape": [-1, _output_size(preset, bands)],
+                    "dim_order": ["batch", "features"],
+                    "data_type": "float32",
+                },
+            }
+        ],
+    }
+    hyperparameters = _hyperparameters(preset)
+    if hyperparameters is not None:
+        properties["hyperparameters"] = hyperparameters
+    return GeoEvalMLModelProperties.model_validate(properties)
 
 
 def _add_assets(item: pystac.Item, selection: str, preset: ModelPreset, source_root: str) -> None:
@@ -158,7 +266,17 @@ def _add_assets(item: pystac.Item, selection: str, preset: ModelPreset, source_r
             roles=["metadata"],
         ),
     )
-    if "weights_class" in preset.kwargs:
+    if preset.mlm is not None and preset.mlm.weights_url is not None:
+        item.add_asset(
+            "weights",
+            pystac.Asset(
+                href=preset.mlm.weights_url,
+                media_type="application/octet-stream",
+                roles=["mlm:model", "mlm:weights"],
+                extra_fields={"mlm:artifact_type": preset.mlm.weights_type},
+            ),
+        )
+    elif "weights_class" in preset.kwargs:
         weights_class = getattr(import_module("torchgeo.models"), preset.kwargs["weights_class"])
         weights = weights_class[preset.kwargs["weights_member"]]
         item.add_asset(
@@ -221,30 +339,7 @@ def model_to_stac(
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("Metadata creation time must include a time zone.")
     metadata = preset.mlm
-    properties = MLModelProperties.model_validate(
-        {
-            "name": preset.name,
-            "architecture": metadata.architecture,
-            "framework": "PyTorch",
-            "tasks": ["similarity-search"],
-            "pretrained": metadata.pretrained,
-            "pretrained_source": metadata.pretrained_source,
-            "input": [_model_input(preset, effective.input, bands)],
-            "output": [
-                {
-                    "name": "embeddings",
-                    "description": "Pooled features, not class probabilities or a segmentation map.",
-                    "tasks": ["similarity-search"],
-                    "bands": [],
-                    "result": {
-                        "shape": [-1, metadata.output_size],
-                        "dim_order": ["batch", "features"],
-                        "data_type": "float32",
-                    },
-                }
-            ],
-        }
-    )
+    properties = _model_properties(preset, effective.input, bands)
     item = pystac.Item(
         id=f"{preset.name}--{dataset}",
         geometry=None,
@@ -252,29 +347,23 @@ def model_to_stac(
         datetime=timestamp,
         properties={
             "title": f"{preset.name} on {dataset}",
+            "created": timestamp.isoformat(),
+            "keywords": ["embedding", "feature-extraction", "similarity-search"],
             "description": metadata.description,
             "bands": [_band_metadata(b) for b in bands],
-            "geo-eval:configuration": {
-                "model": {
-                    "name": config.model.name,
-                    "target": preset.target,
-                    "kwargs": preset.kwargs,
-                },
-                "input": effective.input.model_dump(mode="json"),
-                "seed": effective.runtime.seed,
-            },
-            "geo-eval:dataset": {
-                "name": dataset,
-                "role": "evaluation",
-                "task": bench.task,
-                "num_classes": bench.num_classes,
-            },
-            "geo-eval:preprocessing_embedded": True,
-            "geo-eval:conditioning": _input_details(preset, bands, effective.input),
-            "geo-eval:datetime_role": "metadata-creation",
         },
     )
-    identity = dumps(item.properties["geo-eval:configuration"], sort_keys=True).encode()
+    conditioning = _input_details(preset, bands, effective.input)
+    if conditioning:
+        item.properties["geo-eval:conditioning"] = conditioning
+    identity = dumps(
+        {
+            "model": properties.model_dump(mode="json", by_alias=True),
+            "dataset": dataset,
+            "conditioning": conditioning,
+        },
+        sort_keys=True,
+    ).encode()
     item.id = f"{item.id}--{sha256(identity).hexdigest()[:12]}"
     MLModelExtension.ext(item, add_if_missing=True).apply(properties)
     if not metadata.pretrained:
@@ -291,3 +380,58 @@ def model_to_stac(
     )
     _add_assets(item, config.model.name, preset, source_root.rstrip("/"))
     return item
+
+
+def export_model_to_pt2(
+    item: pystac.Item,
+    model: torch.nn.Module,
+    output_file: Path,
+    *,
+    device: str = "cpu",
+) -> pystac.Asset:
+    """Export a model with its resolved MLM metadata in a PyTorch PT2 archive.
+
+    Args:
+        item: STAC Item created by :func:`model_to_stac`.
+        model: Constructed PyTorch model matching the Item's declared input.
+        output_file: Path for the packaged PT2 archive.
+        device: Device used for export.
+
+    Returns:
+        The archive Asset added to ``item``.
+    """
+    from stac_model.torch.export import export, package
+
+    properties = GeoEvalMLModelProperties.model_validate(item.properties)
+    if not properties.input:
+        raise ValueError("MLM Item must define at least one model input.")
+    input_shape = properties.input[0].input.shape
+    item.properties["mlm:total_parameters"] = sum(
+        parameter.numel() for parameter in model.parameters()
+    )
+    item.properties["mlm:framework_version"] = str(torch.__version__)
+    properties = GeoEvalMLModelProperties.model_validate(item.properties)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    model_program, transforms_program = export(
+        input_shape=input_shape,
+        model=model,
+        device=device,
+    )
+    # Export hardware is not a model requirement, and MLM has no CPU accelerator value.
+    properties.accelerator = None
+    package(
+        output_file=output_file,
+        model_program=model_program,
+        transforms_program=transforms_program,
+        metadata_properties=properties,
+    )
+    item.properties.update(properties.model_dump(mode="json", by_alias=True, exclude_none=True))
+    item.properties.pop("mlm:accelerator", None)
+    asset = pystac.Asset(
+        href=output_file.resolve().as_uri(),
+        media_type="application/octet-stream",
+        roles=["mlm:model", "mlm:weights"],
+        extra_fields={"mlm:artifact_type": "torch.export.save"},
+    )
+    item.add_asset("export", asset)
+    return asset

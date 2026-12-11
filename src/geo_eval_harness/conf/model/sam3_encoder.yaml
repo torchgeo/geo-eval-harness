@@ -6,3 +6,11 @@ segmentation:
     - neck.fpn_layers.2
     - neck.fpn_layers.1
     - neck.fpn_layers.0
+mlm:
+  architecture: SAM 3 ViT-Huge vision encoder with FPN
+  description: SAM 3 image encoder with its feature-pyramid neck. Pooling reads the coarsest 256-channel
+    neck map, not the ViT-Huge hidden representation. The wrapper accepts three image channels at its
+    configured fixed image size.
+  pretrained: true
+  output_size: 256
+  pretrained_source: https://huggingface.co/facebook/sam3

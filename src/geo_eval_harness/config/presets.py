@@ -54,17 +54,33 @@ class PresetDefaults(StrictModel):
 
 
 class ModelMLM(StrictModel):
-    """Source-backed annotations for an unmodified feature-extractor preset."""
+    """STAC Machine Learning Model (MLM) metadata for a packaged feature-extractor preset.
+
+    These annotations supply architecture, pretraining provenance, and input/output metadata for
+    the preset's STAC Item. They apply only to presets without constructor overrides.
+    """
 
     architecture: StrictStr = Field(min_length=1)
     description: StrictStr = Field(min_length=1)
-    output_size: StrictInt = Field(gt=0)
+    output_size: StrictInt | None = Field(default=None, gt=0)
     pretrained: StrictBool
     pretrained_source: StrictStr | None = None
     publication: StrictStr | None = None
-    input_adapter: Literal["passthrough", "torchgeo-checkpoint", "dofa", "terramind"] = (
-        "passthrough"
-    )
+    fixed_normalization: Literal["identity", "model_native"] | None = None
+    preprocessing: StrictStr | None = None
+    native_preprocessing: StrictStr | None = None
+    weights_url: StrictStr | None = None
+    weights_type: Literal["torch.save", "safetensors"] = "torch.save"
+    input_adapter: Literal[
+        "passthrough",
+        "torchgeo-checkpoint",
+        "dofa",
+        "terramind",
+        "image-stats",
+        "handcrafted",
+        "thor",
+        "ramen",
+    ] = "passthrough"
 
 
 class ModelPreset(PresetDefaults):

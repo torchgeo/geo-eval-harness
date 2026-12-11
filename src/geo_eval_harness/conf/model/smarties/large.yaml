@@ -29,3 +29,16 @@ dataset_overrides:
   m-forestnet: {input: {normalization: dataset}}
   infrabench-cls: {input: {normalization: dataset}}
   openearthmap-sar: {input: {normalization: dataset}}
+mlm:
+  architecture: SMARTIES ViT-large/16
+  description: Spectrum-aware masked-autoencoder encoder. Per-band spectral projections are averaged and
+    scaled by the pretraining maximum band count 12. CLS/mean pooling retains the variant's encoder width;
+    both concatenates two widths. Native normalization uses sensor-specific pretraining scaling and percentile
+    rules.
+  pretrained: true
+  output_size: 1024
+  pretrained_source: https://huggingface.co/gsumbul/SMARTIES-v1-ViT-L
+  publication: https://arxiv.org/abs/2506.19585
+  weights_url: https://huggingface.co/gsumbul/SMARTIES-v1-ViT-L/resolve/ed65d6f593734c3b903c48d85e65a013a3083c39/model.safetensors
+  weights_type: safetensors
+  native_preprocessing: geo_eval_harness.models.SmartiesBench._normalizer

@@ -1,5 +1,14 @@
 name: densenet161
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: DenseNet-161
+  description: Headless timm DenseNet-161 with global average pooling. The untagged timm name resolves to its default tv_in1k checkpoint in timm 1.0.28.
+  output_size: 2208
+  pretrained: true
+  pretrained_source: ImageNet-1k
+  publication: https://arxiv.org/abs/1608.06993
+  weights_url: https://huggingface.co/timm/densenet161.tv_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: densenet161
   pretrained: true

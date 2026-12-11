@@ -1,4 +1,4 @@
-"""Build an MLM catalog and optionally round-trip an RCF model with embedded metadata."""
+"""Build an MLM catalog and optionally round-trip a model with embedded metadata."""
 
 import argparse
 import logging
@@ -7,15 +7,18 @@ from pathlib import Path
 import pystac
 import torch
 import yaml
-from stac_model.schema import MLModelProperties
-from stac_model.torch.export import save
 from torch.export.pt2_archive._package import load_pt2
 
 from geo_eval_harness.config.presets import NORMALIZATIONS, build_model, resolve_run_config
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.config.schema import InputConfig, ModelConfig
 from geo_eval_harness.datasets import get_bench_dataset_class
-from geo_eval_harness.mlm import list_mlm_models, model_to_stac
+from geo_eval_harness.mlm import (
+    GeoEvalMLModelProperties,
+    export_model_to_pt2,
+    list_mlm_models,
+    model_to_stac,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +34,8 @@ EXAMPLES = (
 )
 
 
-def package_rcf(config: RunConfig, item: pystac.Item, output: Path) -> None:
-    """Verify real inference and a PT2 round trip with MLM metadata embedded."""
+def package_model(config: RunConfig, item: pystac.Item, output: Path) -> None:
+    """Verify inference and a PT2 metadata round trip for one annotated model."""
     dataset = config.datasets[0]
     effective, preset = resolve_run_config(config, dataset)
     bands = get_bench_dataset_class(dataset).resolve_band_specs(effective.input.bands)
@@ -40,48 +43,33 @@ def package_rcf(config: RunConfig, item: pystac.Item, output: Path) -> None:
         preset, bands=bands, normalization=NORMALIZATIONS[effective.input.normalization]
     ).eval()
     shape = item.properties["mlm:input"][0]["input"]["shape"]
-    inputs = torch.rand(2, *shape[1:], generator=torch.Generator().manual_seed(7))
+    dimensions = [dimension if dimension > 0 else 224 for dimension in shape[1:]]
+    inputs = torch.rand(2, *dimensions, generator=torch.Generator().manual_seed(7))
     with torch.inference_mode():
         expected = model(inputs)
-    assert list(expected.shape) == [2, item.properties["mlm:output"][0]["result"]["shape"][1]]
-    item.properties["mlm:total_parameters"] = sum(p.numel() for p in model.parameters())
-    item.properties["mlm:framework_version"] = torch.__version__
-    metadata = MLModelProperties.model_validate(item.properties)
-    archive_path = output / "rcf.pt2"
-    save(
-        output_file=archive_path,
-        input_shape=shape,
-        model=model,
-        metadata=metadata,
-        device="cpu",
-        dtype=torch.float32,
-        aoti_compile_and_package=False,
-    )
+    output_size = item.properties["mlm:output"][0]["result"]["shape"][1]
+    assert output_size == -1 or expected.shape == (2, output_size)
+    archive_path = output / f"{config.model.name.replace('/', '--')}.pt2"
+    export_model_to_pt2(item, model, archive_path)
+    metadata = GeoEvalMLModelProperties.model_validate(item.properties)
     archive = load_pt2(archive_path)
-    stored = MLModelProperties.model_validate(
+    stored = GeoEvalMLModelProperties.model_validate(
         yaml.safe_load(archive.extra_files["mlm-metadata"])["properties"]
     )
     assert stored.model_dump(mode="json") == metadata.model_dump(mode="json")
     with torch.inference_mode():
         torch.testing.assert_close(archive.exported_programs["model"].module()(inputs), expected)
-    item.add_asset(
-        "export",
-        pystac.Asset(
-            href=archive_path.resolve().as_uri(),
-            media_type="application/octet-stream",
-            roles=["mlm:model", "mlm:weights"],
-            extra_fields={"mlm:artifact_type": "torch.export.save"},
-        ),
-    )
-    logger.info("RCF inference and embedded-metadata PT2 round trip succeeded: %s", archive_path)
+    logger.info("Model inference and embedded-metadata PT2 round trip succeeded: %s", archive_path)
 
 
 def main() -> None:
-    """Generate source-backed definitions without downloading datasets or weights."""
+    """Generate source-backed definitions and optionally package one model."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument(
-        "--package-rcf", action="store_true", help="Run RCF and verify PT2 packaging."
+        "--package-model",
+        choices=[name for name, _, _ in EXAMPLES],
+        help="Export this model and verify the PT2 metadata round trip.",
     )
     parser.add_argument(
         "--validate-online",
@@ -103,14 +91,14 @@ def main() -> None:
         config = RunConfig(
             model=ModelConfig(name=name),
             datasets=[dataset],
-            input=InputConfig(bands=bands, image_size=16 if name == "rcf" else 224),
+            input=InputConfig(bands=bands),
         )
         item = model_to_stac(
             config, dataset, **({"source_root": args.source_root} if args.source_root else {})
         )
-        if args.package_rcf and name == "rcf":
-            package_rcf(config, item, args.output)
-        MLModelProperties.model_validate(item.properties)
+        if args.package_model == name:
+            package_model(config, item, args.output)
+        GeoEvalMLModelProperties.model_validate(item.properties)
         if args.validate_online:
             item.validate()
         catalog.add_item(item)
