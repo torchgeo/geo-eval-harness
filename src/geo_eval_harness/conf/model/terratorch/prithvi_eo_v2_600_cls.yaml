@@ -11,3 +11,12 @@ segmentation:
     - blocks.23
     - blocks.15
     - blocks.7
+mlm:
+  architecture: prithvi_eo_v2_600
+  description: 'IBM/NASA Prithvi HLS masked-autoencoder encoder through TerraTorch. Encoder widths follow
+    TerraTorch''s prithvi_vit.PRETRAINED_CFGS: 100M=768, 300M=1024, 600M=1280. CLS and mean readouts preserve
+    that width. The six HLS slots use narrow NIR; subsets select matching patch-embedding weights. A single
+    input image supplies one frame.'
+  pretrained: true
+  output_size: 1280
+  pretrained_source: https://huggingface.co/ibm-nasa-geospatial

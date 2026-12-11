@@ -1,5 +1,14 @@
 name: efficientnet_b2
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: EfficientNet-B2
+  description: Headless timm EfficientNet-B2 with global average pooling. The untagged timm name resolves to its default ra_in1k checkpoint in timm 1.0.28.
+  output_size: 1408
+  pretrained: true
+  pretrained_source: ImageNet-1k
+  publication: https://arxiv.org/abs/1905.11946
+  weights_url: https://huggingface.co/timm/efficientnet_b2.ra_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: efficientnet_b2
   pretrained: true

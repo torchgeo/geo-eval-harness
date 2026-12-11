@@ -1,5 +1,13 @@
 name: tgeo_resnet50_s1all_decur
 target: geo_eval_harness.models.TorchGeoResNetBench
+mlm:
+  input_adapter: torchgeo-checkpoint
+  architecture: ResNet-50
+  description: Headless DeCUR Sentinel-1 encoder. Its checkpoint consumes VV then VH. Model normalization converts backscatter to dB and scales mean plus or minus two standard deviations to the unit interval.
+  output_size: 2048
+  pretrained: true
+  pretrained_source: SSL4EO-S12
+  publication: https://arxiv.org/abs/2309.05300
 kwargs:
   factory: resnet50
   weights_class: ResNet50_Weights

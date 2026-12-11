@@ -45,3 +45,10 @@ dataset_overrides:
     kwargs: {input_res: 22.8571, patch_px: 4}
   sen1floods11-s2:  # 10 m, 512 px
     kwargs: {input_res: 22.8571, patch_px: 4}
+mlm:
+  architecture: UniverSat ViT-Base
+  description: Sensor- and wavelength-routed shared transformer with spatial mean pooling. Its 768-dimensional
+    pooled output is unchanged by dense/segmentation probe grids and output pixel size.
+  pretrained: true
+  output_size: 768
+  pretrained_source: https://huggingface.co/g-astruc/UniverSat

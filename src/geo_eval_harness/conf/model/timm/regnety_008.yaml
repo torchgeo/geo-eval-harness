@@ -1,5 +1,14 @@
 name: regnety_008
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: RegNetY-800MF
+  description: Headless timm RegNetY-800MF with global average pooling. The untagged timm name resolves to its default pycls_in1k checkpoint in timm 1.0.28.
+  output_size: 768
+  pretrained: true
+  pretrained_source: ImageNet-1k
+  publication: https://arxiv.org/abs/2003.13678
+  weights_url: https://huggingface.co/timm/regnety_008.pycls_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: regnety_008
   pretrained: true

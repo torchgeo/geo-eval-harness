@@ -1,5 +1,14 @@
 name: resnet34
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: ResNet-34
+  description: Headless timm ResNet-34 with global average pooling. The untagged timm name resolves to its default a1_in1k checkpoint in timm 1.0.28.
+  output_size: 512
+  pretrained: true
+  pretrained_source: ImageNet-1k
+  publication: https://doi.org/10.1109/CVPR.2016.90
+  weights_url: https://huggingface.co/timm/resnet34.a1_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: resnet34
   pretrained: true

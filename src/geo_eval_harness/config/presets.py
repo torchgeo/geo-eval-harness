@@ -8,7 +8,7 @@ import importlib
 from copy import deepcopy
 from typing import Any, Literal
 
-from pydantic import Field, StrictBool, StrictStr
+from pydantic import Field, StrictBool, StrictInt, StrictStr
 
 from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.errors import UnsupportedNormalizationError
@@ -53,6 +53,36 @@ class PresetDefaults(StrictModel):
     segmentation: SegmentationConfig = Field(default_factory=SegmentationConfig)
 
 
+class ModelMLM(StrictModel):
+    """STAC Machine Learning Model (MLM) metadata for a packaged feature-extractor preset.
+
+    These annotations supply architecture, pretraining provenance, and input/output metadata for
+    the preset's STAC Item. They apply only to presets without constructor overrides.
+    """
+
+    architecture: StrictStr = Field(min_length=1)
+    description: StrictStr = Field(min_length=1)
+    output_size: StrictInt | None = Field(default=None, gt=0)
+    pretrained: StrictBool
+    pretrained_source: StrictStr | None = None
+    publication: StrictStr | None = None
+    fixed_normalization: Literal["identity", "model_native"] | None = None
+    preprocessing: StrictStr | None = None
+    native_preprocessing: StrictStr | None = None
+    weights_url: StrictStr | None = None
+    weights_type: Literal["torch.save", "safetensors"] = "torch.save"
+    input_adapter: Literal[
+        "passthrough",
+        "torchgeo-checkpoint",
+        "dofa",
+        "terramind",
+        "image-stats",
+        "handcrafted",
+        "thor",
+        "ramen",
+    ] = "passthrough"
+
+
 class ModelPreset(PresetDefaults):
     """A named constructor, separate from preprocessing and evaluation metadata."""
 
@@ -62,6 +92,7 @@ class ModelPreset(PresetDefaults):
     seed_from_run: bool = False
     supports_model_normalization: StrictBool | None = None
     supported_datasets: list[StrictStr] | None = Field(default=None, min_length=1)
+    mlm: ModelMLM | None = None
     dataset_overrides: dict[str, PresetDefaults] = Field(default_factory=dict)
 
     def validate_normalization(self, normalization: str) -> None:

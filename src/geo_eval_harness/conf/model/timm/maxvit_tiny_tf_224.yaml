@@ -1,5 +1,14 @@
 name: maxvit_tiny_tf_224
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: MaxViT-Tiny
+  description: Headless timm MaxViT-Tiny with global average pooling. The untagged timm name resolves to its default in1k checkpoint in timm 1.0.28.
+  output_size: 512
+  pretrained: true
+  pretrained_source: ImageNet-1k
+  publication: https://arxiv.org/abs/2204.01697
+  weights_url: https://huggingface.co/timm/maxvit_tiny_tf_224.in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: maxvit_tiny_tf_224
   pretrained: true

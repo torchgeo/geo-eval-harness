@@ -12,3 +12,12 @@ input:
 segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.23", "blocks.17", "blocks.11", "blocks.5"]
+mlm:
+  architecture: vit_large_patch14_clip_224
+  description: Remote-sensing CLIP vision encoder. The proj readout returns projection_dim image-embedding
+    features rather than the transformer's hidden width. The wrapper selects RGB and applies the configured
+    display-scale normalization.
+  pretrained: true
+  output_size: 768
+  pretrained_source: https://huggingface.co/chendelong/RemoteCLIP
+  weights_url: https://huggingface.co/chendelong/RemoteCLIP/resolve/bf1d8a3ccf2ddbf7c875705e46373bfe542bce38/RemoteCLIP-ViT-L-14.pt

@@ -16,3 +16,10 @@ segmentation:
   layers:
     - model.model.blocks.14
   lora_target_modules: 'model\.model\.blocks\.([1-9]|1[0-2])\.(attn\.(wq|wk|wv|proj)|mlp\.fc[12])'
+mlm:
+  architecture: UniverSat ViT-Base
+  description: Sensor- and wavelength-routed shared transformer with spatial mean pooling. Its 768-dimensional
+    pooled output is unchanged by dense/segmentation probe grids and output pixel size.
+  pretrained: true
+  output_size: 768
+  pretrained_source: https://huggingface.co/g-astruc/UniverSat

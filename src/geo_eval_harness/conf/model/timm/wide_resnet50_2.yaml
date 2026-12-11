@@ -1,5 +1,14 @@
 name: wide_resnet50_2
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: Wide ResNet-50-2
+  description: Headless timm Wide ResNet-50-2 with global average pooling. The untagged timm name resolves to its default racm_in1k checkpoint in timm 1.0.28.
+  output_size: 2048
+  pretrained: true
+  pretrained_source: ImageNet-1k
+  publication: https://arxiv.org/abs/1605.07146
+  weights_url: https://huggingface.co/timm/wide_resnet50_2.racm_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: wide_resnet50_2
   pretrained: true

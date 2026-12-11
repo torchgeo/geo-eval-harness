@@ -5,3 +5,10 @@ kwargs:
 input:
   bands: all
   normalization: none
+mlm:
+  architecture: Handcrafted spectral and spatial statistics
+  description: 'Raw channels and available spectral-index maps, with cumulative level statistics. HandcraftedBench.feature_names
+    determines the output width: 9, 21, or 37 statistics per map at levels 1, 2, or 3. Spectral indices
+    require raw, consistently scaled optical values.'
+  pretrained: false
+  input_adapter: handcrafted

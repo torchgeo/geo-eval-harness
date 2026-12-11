@@ -13,3 +13,11 @@ input:
   normalization: model
 segmentation:
   layers: ["stages.3", "stages.2", "stages.1", "stages.0"]
+mlm:
+  architecture: resnet50_clip
+  description: Remote-sensing CLIP vision encoder. The ResNet mean-pooling path returns its 2048-channel
+    final feature map, rather than its 1024-dimensional attention-pooled projection.
+  pretrained: true
+  output_size: 2048
+  pretrained_source: https://huggingface.co/chendelong/RemoteCLIP
+  weights_url: https://huggingface.co/chendelong/RemoteCLIP/resolve/bf1d8a3ccf2ddbf7c875705e46373bfe542bce38/RemoteCLIP-RN50.pt

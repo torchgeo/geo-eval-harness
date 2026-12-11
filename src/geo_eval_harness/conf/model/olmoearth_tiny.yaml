@@ -10,3 +10,15 @@ kwargs:
   min_image_size: 64
 input:
   image_size: null
+mlm:
+  architecture: OlmoEarth v1 tiny patch_tokens
+  description: Sensor-routed masked-image-modeling encoder with patch_tokens spatial/temporal mean pooling.
+    The pinned checkpoint config.json supplies encoder embedding_size and, for v1.3, attention_pooler_config.pooler_dim/student_dims.
+    time_steps replicates a single input image internally. Normalization and missing-band handling run
+    separately for each sensor inside the encoder path.
+  pretrained: true
+  output_size: 192
+  pretrained_source: https://huggingface.co/allenai/OlmoEarth-v1-Tiny
+  weights_url: https://huggingface.co/allenai/OlmoEarth-v1-Tiny/resolve/885784437d4e2d632b7bf51b4233426c6f4479dc/weights.pth
+  fixed_normalization: model_native
+  preprocessing: geo_eval_harness.models.OlmoEarthBenchModel.normalize_sensor_group

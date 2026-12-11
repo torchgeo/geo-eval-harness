@@ -51,3 +51,13 @@ dataset_overrides:
     kwargs: {refuse: "no verified AnySat mapping"}
   m-brick-kiln:
     kwargs: {refuse: "no verified AnySat mapping"}
+mlm:
+  architecture: AnySat ViT-Base
+  description: Modality-specific projectors and a 768-dimensional shared transformer. The public pooled
+    embedding retains this width for both classification and dense-probe presets. Projectors reorder bands,
+    derive SAR ratios, and resample to modality GSD; dates use the configured constant day of year.
+  pretrained: true
+  output_size: 768
+  pretrained_source: https://huggingface.co/g-astruc/AnySat
+  publication: https://arxiv.org/abs/2412.14123
+  weights_url: https://huggingface.co/g-astruc/AnySat/resolve/63f252119babfe896d200f88631496f86eddacd3/models/AnySat.pth

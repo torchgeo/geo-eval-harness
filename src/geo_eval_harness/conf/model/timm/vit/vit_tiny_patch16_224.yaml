@@ -1,5 +1,14 @@
 name: vit_tiny_patch16_224
 target: geo_eval_harness.models.TimmPatchBenchModel
+mlm:
+  architecture: ViT-Tiny/16
+  description: Headless timm ViT-Tiny/16 with average pooling over patch tokens. The untagged timm name resolves to its default augreg_in21k_ft_in1k checkpoint in timm 1.0.28. Patch tokens are averaged and prefix tokens (class token) are excluded, so use_cls_token is false.
+  output_size: 192
+  pretrained: true
+  pretrained_source: ImageNet-21k pretraining, ImageNet-1k fine-tuning
+  publication: https://arxiv.org/abs/2010.11929
+  weights_url: https://huggingface.co/timm/vit_tiny_patch16_224.augreg_in21k_ft_in1k/resolve/main/model.safetensors
+  weights_type: safetensors
 kwargs:
   model_name: vit_tiny_patch16_224
   pretrained: true

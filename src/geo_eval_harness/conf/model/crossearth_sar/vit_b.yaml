@@ -12,3 +12,15 @@ segmentation:
   cache_dtype: float32
   lora_target_modules: 'blocks\.\d+\.attn\.(qkv|proj)'
   layers: ["blocks.11", "blocks.8", "blocks.5", "blocks.2"]
+mlm:
+  architecture: CrossEarth-SAR vit_b sparse-MoE ViT
+  description: Physics-guided DINOv2 SAR encoder. The variant's transformer width determines the pooled
+    embedding. The wrapper selects one to three SAR channels, repeating one channel or deriving a mean
+    third channel from two. Native normalization requires declared display-intensity units rather than
+    dB.
+  pretrained: true
+  output_size: 768
+  pretrained_source: https://huggingface.co/isaaccorley/CrossEarth-SAR
+  publication: https://arxiv.org/abs/2603.12008
+  weights_url: https://huggingface.co/isaaccorley/CrossEarth-SAR/resolve/0bad41e83a2795ab2bb51557b79068f71db7365c/crossearthsar_vitb.safetensors
+  weights_type: safetensors

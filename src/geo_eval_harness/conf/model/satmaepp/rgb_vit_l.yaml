@@ -5,3 +5,12 @@ flops_band_config: rgb
 segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.23", "blocks.17", "blocks.11", "blocks.5"]
+mlm:
+  architecture: SatMAE++ ViT-Large/16
+  description: fMoW-RGB masked-autoencoder encoder. The released checkpoint expects OpenCV BGR order,
+    which the wrapper constructs from semantic RGB bands. Mean token pooling returns the encoder width
+    1024, not the pretraining decoder width.
+  pretrained: true
+  output_size: 1024
+  pretrained_source: https://huggingface.co/mubashir04/checkpoint_ViT-L_pretrain_fmow_rgb
+  weights_url: https://huggingface.co/mubashir04/checkpoint_ViT-L_pretrain_fmow_rgb/resolve/8f4c97f767fb633c635e0c23f6e1441be9487f0f/checkpoint_ViT-L_pretrain_fmow_rgb.pth
