@@ -74,6 +74,7 @@ data/
 !results/compute_cost_coverage.csv
 !results/compute_cost_provenance.json
 !results/c_sweep_experiment.csv
+!results/gaussianization.csv
 !results/cls_token_experiment.csv
 !results/effect_of_lbfgs_vs_adam.csv
 !results/segmentation_protocol/
