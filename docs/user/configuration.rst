@@ -208,6 +208,7 @@ Segmentation
      full_finetune: false
      feature_standardize: false
      gradient_checkpointing: false
+     backbone_batch_size: null
      sweep_learning_rates: []
      sweep_weight_decays: [0.0]
 
@@ -249,6 +250,8 @@ Set ``lora_rank`` and ``backbone_learning_rate`` to fine-tune with LoRA adapters
 Fine-tuning reads images each epoch, so ``cache_features`` does not apply and ``runtime.batch_size`` controls training batches. A model whose forward pass disables gradients, for example with ``@torch.no_grad()``, is rejected at the first training step because its backbone would not train. See :ref:`segmentation-setup-columns` for the recorded settings.
 
 ``gradient_checkpointing: true`` checkpoints the backbone's transformer blocks while LoRA or full fine-tuning trains: their activations are recomputed in the backward pass instead of being stored, which cuts activation memory at the cost of about one extra backbone forward per step. Losses and gradients are unchanged up to floating-point reordering. It is supported for timm SwinV2 (timm's ``set_grad_checkpointing``), TerraTorch Prithvi-EO and OlmoEarth (each block wrapped with ``torch.utils.checkpoint``, ``use_reentrant=False``); any other backbone raises. It has no effect on a frozen backbone. The setting is recorded in ``config_hash``.
+
+``backbone_batch_size: N`` runs a frozen backbone on ``N`` images at a time and concatenates the hooked features, so the head still trains on the full batch. Use it when the backbone's forward pass, not the head, runs out of memory (for example AnySat's per-pixel projectors on 512 px tiles). Features are unchanged; the setting is recorded in ``config_hash`` when set.
 
 .. code-block:: yaml
 

@@ -323,6 +323,35 @@ def test_seg_preset_feeds_caffe_once_as_vv_sar() -> None:
     }
 
 
+_S2_NO_CIRRUS = ["b01", "b02", "b03", "b04", "b05", "b06", "b07", "b08", "b8a", "b09", "b11", "b12"]
+
+
+@pytest.mark.parametrize(
+    ("dataset", "bands"),
+    [
+        ("burn_scars", ["b02", "b03", "b04", "b8a", "b11", "b12"]),
+        ("cloudsen12", _S2_NO_CIRRUS),
+        ("sen1floods11-s2", _S2_NO_CIRRUS),
+        ("sen1floods11-s1", ["vv", "vh"]),
+        ("kuro_siwo", ["vv", "vh"]),
+        ("fotw", ["red", "green", "blue", "nir"]),
+        ("flair2", ["red", "green", "blue", "nir"]),
+        ("loveda", ["red", "green", "blue"]),
+    ],
+)
+def test_seg_preset_selects_each_dataset_bands(dataset: str, bands: list[str]) -> None:
+    from geo_eval_harness.config.presets import resolve_run_config
+    from geo_eval_harness.config.run import RunConfig
+    from geo_eval_harness.datasets import get_bench_dataset_class
+
+    config, _ = resolve_run_config(
+        RunConfig.model_validate({"model": {"name": "universat_base_seg"}, "datasets": [dataset]}),
+        dataset,
+    )
+    specs = get_bench_dataset_class(dataset).resolve_band_specs(config.input.bands)
+    assert [spec.name for spec in specs] == bands
+
+
 @pytest.mark.slow
 def test_every_vhr_pixel_reaches_the_encoder() -> None:
     # Re-drawing the pixels a 10 px sub-patch would skip (rows/cols 10-15 of each 16 px patch)

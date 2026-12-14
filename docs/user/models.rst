@@ -596,6 +596,7 @@ code loads through ``torch.hub`` from a pinned commit of
 
    $ geo-eval-harness run --model anysat_base --dataset m-eurosat --bands all
    $ geo-eval-harness run --model anysat_base_seg --dataset sen1floods11-s2
+   $ geo-eval-harness run --model anysat_base_seg_fine --dataset sen1floods11-s2 --batch-size 16
 
 AnySat has one projector per modality, each built for a fixed band order and ground
 sampling distance (GSD). The wrapper adapts each input to its projector as follows:
@@ -620,7 +621,9 @@ For segmentation, hook ``output_tap``: it receives AnySat's output tokens as
 ``[B, 768, h, w]``.  A hook on the final cross-attention block itself never fires, because AnySat
 calls that block through a custom method.  The fusion blocks ``model.model.blocks.0``-``5`` give
 ``[B, 1 + h*w, 768]`` for single-modality inputs.  ``dense_output: true`` exposes AnySat's
-1536-channel sub-patch output through ``dense_tap``.
+1536-channel sub-patch output through ``dense_tap``.  The ``anysat_base_seg_fine`` preset uses it as the finest level of the
+``vit_fine`` neck, average-pooled to 4 cells per patch side (``dense_scale: 4``).  Its features are
+not cached, so the head trains on ``runtime.batch_size`` batches.
 
 AnySat's hub code imports a top-level ``src`` package, and so does UniverSat's.  The two
 models therefore cannot be loaded in the same process.  Presets refuse TreeSatAI and FLAIR, which are in AnySat's pretraining data; sub-meter SAR, for which AnySat has no projector; and ``m-pv4ger`` and ``m-brick-kiln``, which have no verified AnySat mapping.
@@ -628,12 +631,12 @@ models therefore cannot be loaded in the same process.  Presets refuse TreeSatAI
 UniverSat
 ^^^^^^^^^
 
-:class:`~geo_eval_harness.models.UniverSatBenchModel` wraps UniverSat (AnySat v2), loading model code via ``torch.hub`` from a pinned commit of `gastruc/UniverSat <https://github.com/gastruc/UniverSat>`_ and weights from a pinned commit of `g-astruc/UniverSat <https://huggingface.co/g-astruc/UniverSat>`_. Presets ``universat_base`` (classification), ``universat_base_seg`` (multi-layer segmentation hooking blocks 14, 9, 6, and 3), and ``universat_base_dense`` (per-pixel ``patch_linear`` probe on block 14 with ``output_px: 1``) embed channels by sensor and wavelength with ``bandspec_zscore`` normalization.
+:class:`~geo_eval_harness.models.UniverSatBenchModel` wraps UniverSat (AnySat v2), loading model code via ``torch.hub`` from a pinned commit of `gastruc/UniverSat <https://github.com/gastruc/UniverSat>`_ and weights from a pinned commit of `g-astruc/UniverSat <https://huggingface.co/g-astruc/UniverSat>`_. Presets ``universat_base`` (classification), ``universat_base_seg`` (multi-layer segmentation hooking blocks 14, 9, 6, and 3), and ``universat_base_dense`` (per-pixel ``patch_linear`` probe on block 14 with ``output_px: 1``) embed channels by sensor and wavelength with ``bandspec_zscore`` normalization. ``universat_base_seg`` selects each dataset's bands, so it needs no ``--bands``.
 
 .. code-block:: console
 
    $ geo-eval-harness run --model universat_base --dataset m-eurosat --bands all
-   $ geo-eval-harness run --model universat_base_seg --dataset sen1floods11-s2 --bands all
+   $ geo-eval-harness run --model universat_base_seg --dataset sen1floods11-s2
 
 Because UniverSat's hub code also imports a top-level ``src`` package, it cannot be loaded in the same Python process as AnySat.
 
