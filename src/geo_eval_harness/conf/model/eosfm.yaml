@@ -13,7 +13,7 @@ segmentation:
     - taps.0
   cache_features: false
 mlm:
-  architecture: EoS-FM ConvNeXt-V2 Atto specialist ensemble
+  architecture: EoS-FM ConvNeXt V2 ensemble
   description: Concatenation of the released checkpoint's 22 supervised specialist encoders. Each contributes
     a 320-channel final-stage map, yielding 7040 spatially averaged features in checkpoint order. The
     wrapper reproduces per-specialist band/expression matching and modality-aware nearest-band fallbacks.

@@ -1,7 +1,7 @@
 name: resnet101
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: ResNet-101
+  architecture: ResNet
   description: Headless timm ResNet-101 with global average pooling. The untagged timm name resolves to its default a1h_in1k checkpoint in timm 1.0.28.
   output_size: 2048
   pretrained: true

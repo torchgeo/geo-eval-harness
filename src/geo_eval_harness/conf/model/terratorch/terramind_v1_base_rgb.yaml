@@ -13,7 +13,7 @@ segmentation:
     - encoder.5
     - encoder.2
 mlm:
-  architecture: TerraMind v1 Base
+  architecture: TerraMind
   description: TerraMesh pretrained multimodal encoder with a single selected S2L2A, RGB, or S1GRD input
     branch. The base/large transformer widths are 768/1024; mean pooling retains that width. Channel subsets
     follow the selected branch's pretrained layout; native normalization converts declared units before

@@ -1,7 +1,7 @@
 name: convnextv2_base
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: ConvNeXt V2-Base
+  architecture: ConvNeXt V2
   description: Headless timm ConvNeXt V2-Base with global average pooling. The untagged timm name resolves to its default fcmae_ft_in22k_in1k checkpoint in timm 1.0.28.
   output_size: 1024
   pretrained: true

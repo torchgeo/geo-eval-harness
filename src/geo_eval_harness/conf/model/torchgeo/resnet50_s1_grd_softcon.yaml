@@ -2,7 +2,7 @@ name: tgeo_resnet50_s1grd_softcon
 target: geo_eval_harness.models.TorchGeoResNetBench
 mlm:
   input_adapter: torchgeo-checkpoint
-  architecture: ResNet-50
+  architecture: ResNet
   description: Headless backbone with global average pooling of the last feature map. Checkpoint consumes VV then VH. Model normalization converts backscatter to dB then applies the checkpoint z-score (mean -12.59 and -20.26, std 5.26 and 5.91). The bounded z-score then maps mean plus or minus two standard deviations to [0, 1].
   # The fc layer is replaced by Identity, so the width is the final feature count.
   output_size: 2048

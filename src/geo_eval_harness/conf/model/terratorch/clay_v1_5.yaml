@@ -40,7 +40,7 @@ dataset_overrides:
   openearthmap-sar:  # 0.15-0.5 m, tiles not georeferenced
     kwargs: {gsd: 0.3}
 mlm:
-  architecture: Clay v1.5 Large
+  architecture: Clay
   description: Wavelength- and GSD-conditioned masked-autoencoder encoder. The source encoder width is
     1024 for v1.5 Large and 768 for v1 Base; CLS and mean readouts preserve it. Band mapping supplies
     Clay's pretraining wavelengths rather than treating adapter pseudo-wavelengths as physical SAR wavelengths.

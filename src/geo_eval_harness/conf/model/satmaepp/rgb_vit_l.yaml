@@ -6,7 +6,7 @@ segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.23", "blocks.17", "blocks.11", "blocks.5"]
 mlm:
-  architecture: SatMAE++ ViT-Large/16
+  architecture: SatMAE++ Vision Transformer
   description: fMoW-RGB masked-autoencoder encoder. The released checkpoint expects OpenCV BGR order,
     which the wrapper constructs from semantic RGB bands. Mean token pooling returns the encoder width
     1024, not the pretraining decoder width.

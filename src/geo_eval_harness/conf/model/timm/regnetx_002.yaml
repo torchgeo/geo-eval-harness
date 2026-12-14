@@ -1,7 +1,7 @@
 name: regnetx_002
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: RegNetX-200MF
+  architecture: RegNet
   description: Headless timm RegNetX-200MF with global average pooling. The untagged timm name resolves to its default pycls_in1k checkpoint in timm 1.0.28.
   output_size: 368
   pretrained: true

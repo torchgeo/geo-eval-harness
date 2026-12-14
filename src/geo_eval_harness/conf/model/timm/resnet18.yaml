@@ -1,7 +1,7 @@
 name: resnet18
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: ResNet-18
+  architecture: ResNet
   description: Headless timm ResNet-18 with global average pooling. The untagged timm name resolves to its default a1_in1k checkpoint in timm 1.0.28.
   output_size: 512
   pretrained: true

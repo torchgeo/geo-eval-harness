@@ -1,7 +1,7 @@
 name: vit_large_patch16_dinov3
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: ViT-Large/16
+  architecture: Vision Transformer
   description: Headless timm ViT-Large/16 with average pooling over patch tokens. The model name pins the lvd1689m checkpoint. Patch tokens are averaged and prefix tokens (5 class and register tokens) are excluded, so use_cls_token is false.
   output_size: 1024
   pretrained: true

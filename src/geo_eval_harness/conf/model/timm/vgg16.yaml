@@ -1,7 +1,7 @@
 name: vgg16
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: VGG-16
+  architecture: VGG
   description: Headless timm VGG-16 with global average pooling. The untagged timm name resolves to its default tv_in1k checkpoint in timm 1.0.28. Output is the 4096-d ConvMlp pre-logits, not the 512-d final feature map.
   output_size: 4096
   pretrained: true

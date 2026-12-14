@@ -9,7 +9,7 @@ segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.23", "blocks.17", "blocks.11", "blocks.5"]
 mlm:
-  architecture: SatMAE++ ViT-Large/16
+  architecture: SatMAE++ Vision Transformer
   description: fMoW-Sentinel masked-autoencoder encoder with ten grouped S2 bands and bounded per-band
     DN scaling/quantization. Mean token pooling returns the encoder width 1024, not the pretraining decoder
     width.

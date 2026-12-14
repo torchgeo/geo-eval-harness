@@ -2,7 +2,7 @@ name: tgeo_vits14_dinov2_s2all_softcon
 target: geo_eval_harness.models.TorchGeoViTBench
 mlm:
   input_adapter: torchgeo-checkpoint
-  architecture: ViT-S/14 (DINOv2)
+  architecture: Vision Transformer
   description: Embedding is the mean of patch tokens after the final norm, excluding CLS. Positional embeddings interpolate to the run's patch grid and partial edge patches are zero-padded. Checkpoint consumes 13 Sentinel-2 bands in band-number order. A missing B10 is zero-filled. Model normalization converts to Sentinel-2 DN then applies the checkpoint's per-band z-score. The bounded z-score then maps mean plus or minus two standard deviations to [0, 1].
   # timm embed_dim. Pooling mean or cls keeps this width, while pool=both would double it.
   output_size: 384

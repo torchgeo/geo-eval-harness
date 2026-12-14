@@ -1,7 +1,7 @@
 name: tgeo_scalemae_large_fmow_cls
 target: geo_eval_harness.models.TorchGeoScaleMAEBench
 mlm:
-  architecture: Scale-MAE ViT-L/16
+  architecture: Scale-MAE Vision Transformer
   description: Requires exactly three ordered RGB bands. Embedding is the CLS token by default, or the mean of patch tokens when pool is mean, both 1024 wide. The positional grid is fixed to image_size, a multiple of 16, and conditioned on the ground-resolution scale res. Dataset overrides in this preset change res, image_size and pool but not the output width. Model normalization divides by 255 then applies ImageNet mean and std.
   # ViT-L embed_dim. CLS and mean pooling are both this wide, including the per-dataset pool overrides.
   output_size: 1024

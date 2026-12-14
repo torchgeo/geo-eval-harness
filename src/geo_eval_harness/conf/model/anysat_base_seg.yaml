@@ -75,7 +75,7 @@ dataset_overrides:
   bright-post-sar:
     kwargs: {refuse: "AnySat has no sub-meter SAR modality"}
 mlm:
-  architecture: AnySat ViT-Base
+  architecture: AnySat Vision Transformer
   description: Modality-specific projectors and a 768-dimensional shared transformer. The public pooled
     embedding retains this width for both classification and dense-probe presets. Projectors reorder bands,
     derive SAR ratios, and resample to modality GSD; dates use the configured constant day of year.

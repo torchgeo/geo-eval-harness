@@ -1,7 +1,7 @@
 name: efficientnet_b1
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: EfficientNet-B1
+  architecture: EfficientNet
   description: Headless timm EfficientNet-B1 with global average pooling. The untagged timm name resolves to its default ra4_e3600_r240_in1k checkpoint in timm 1.0.28.
   output_size: 1280
   pretrained: true

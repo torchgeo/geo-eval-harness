@@ -1,7 +1,7 @@
 name: convnext_base_dinov3
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: ConvNeXt-Base
+  architecture: ConvNeXt
   description: Headless timm ConvNeXt-Base with global average pooling. The model name pins the dinov3_lvd1689m checkpoint.
   output_size: 1024
   pretrained: true

@@ -1,7 +1,7 @@
 name: convnext_large
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: ConvNeXt-Large
+  architecture: ConvNeXt
   description: Headless timm ConvNeXt-Large with global average pooling. The untagged timm name resolves to its default fb_in22k_ft_in1k checkpoint in timm 1.0.28.
   output_size: 1536
   pretrained: true

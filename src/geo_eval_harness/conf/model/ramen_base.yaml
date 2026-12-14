@@ -35,7 +35,7 @@ dataset_overrides:
   loveda: {kwargs: {input_gsd: 0.3, target_gsd: 10.0}}
   hotosm_buildings: {kwargs: {input_gsd: 0.3, target_gsd: 3.0}}
 mlm:
-  architecture: RAMEN ViT-Base
+  architecture: RAMEN Vision Transformer
   description: Resolution-adjustable masked-autoencoder encoder pretrained on FLAIR-HUB, WorldStrat, and
     MMEarth. Each routed optical/SAR sensor yields a mean-pooled 768-dimensional vector; public inference
     concatenates all modality vectors, so output width is 768 times the resolved modality count. SAR requires

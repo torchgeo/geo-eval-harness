@@ -30,7 +30,7 @@ dataset_overrides:
   infrabench-cls: {input: {normalization: dataset}}
   openearthmap-sar: {input: {normalization: dataset}}
 mlm:
-  architecture: SMARTIES ViT-large/16
+  architecture: SMARTIES Vision Transformer
   description: Spectrum-aware masked-autoencoder encoder. Per-band spectral projections are averaged and
     scaled by the pretraining maximum band count 12. CLS/mean pooling retains the variant's encoder width;
     both concatenates two widths. Native normalization uses sensor-specific pretraining scaling and percentile

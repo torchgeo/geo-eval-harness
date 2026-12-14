@@ -1,7 +1,7 @@
 name: tgeo_panopticon
 target: geo_eval_harness.models.TorchGeoPanopticonBench
 mlm:
-  architecture: Panopticon ViT-B/14
+  architecture: Panopticon Vision Transformer
   description: Channel-agnostic ViT-B/14. Each input channel carries a wavelength token in nm, or a negative polarization code for SAR (vv -1, vh -2, hh -3, hv -4), built from the dataset BandSpec. Inputs are bilinearly resized to 224 pixels, and a fixed img_size must be a multiple of 14. TorchGeo declares no Normalize for these weights.
   # Teacher ViT-B embed_dim, confirmed by a random-init forward pass.
   output_size: 768

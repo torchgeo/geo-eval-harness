@@ -41,7 +41,6 @@ _NON_HYPERPARAMETER_KWARGS = {
     "backbone_name",
     "factory",
     "model_name",
-    "modality",
     "pretrained",
     "target_size",
     "weights_class",

@@ -1,7 +1,7 @@
 name: tgeo_deo_swin_s2
 target: geo_eval_harness.models.TorchGeoDEOBench
 mlm:
-  architecture: DEO Swin-B
+  architecture: DEO Swin Transformer
   description: "Frozen-by-default DEO Swin-B using its s2 patch embedding. Embedding is the spatial mean of the final NHWC Swin map. Inputs are bilinearly resized to 224 pixels, and the size must be a multiple of 32. S2 mode selects ten Sentinel-2 bands by name: red, green, blue, rededge1 to 3, nir, nir_narrow, swir1, swir2. Model normalization converts to Sentinel-2 DN and applies DEO-FM's fMoW-Sentinel statistics, RGB included."
   # Wrapper asserts a final NHWC map with 1024 channels before the spatial mean.
   output_size: 1024

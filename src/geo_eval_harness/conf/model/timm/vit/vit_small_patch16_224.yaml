@@ -1,7 +1,7 @@
 name: vit_small_patch16_224
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: ViT-Small/16
+  architecture: Vision Transformer
   description: Headless timm ViT-Small/16 with average pooling over patch tokens. The untagged timm name resolves to its default augreg_in21k_ft_in1k checkpoint in timm 1.0.28. Patch tokens are averaged and prefix tokens (class token) are excluded, so use_cls_token is false.
   output_size: 384
   pretrained: true

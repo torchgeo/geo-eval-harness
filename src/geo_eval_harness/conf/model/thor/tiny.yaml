@@ -38,7 +38,7 @@ dataset_overrides:
   treesatai:  # aerial 0.2 m, 304 px; S1/S2 cover 60 m, 6 px at 10 m
     kwargs: {input_gsd: 0.2, patch_size: 2}
 mlm:
-  architecture: THOR FlexiViT-tiny
+  architecture: THOR FlexiViT
   description: Sentinel-1/2/3 pretrained encoder. Mean-pooled band-group vectors are concatenated with
     merge=concat; output width is the variant width times the number of active groups, not a universal
     ViT width. Ignored bands and routing use the wrapper's route_bands helper. SAR requires dB units.

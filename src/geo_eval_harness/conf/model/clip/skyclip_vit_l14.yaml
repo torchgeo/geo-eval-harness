@@ -13,7 +13,7 @@ segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.23", "blocks.17", "blocks.11", "blocks.5"]
 mlm:
-  architecture: vit_large_patch14_clip_quickgelu_224
+  architecture: Vision Transformer
   description: Remote-sensing CLIP vision encoder. The proj readout returns projection_dim image-embedding
     features rather than the transformer's hidden width. The wrapper selects RGB and applies the configured
     display-scale normalization.

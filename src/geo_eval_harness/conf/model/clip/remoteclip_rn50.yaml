@@ -14,7 +14,7 @@ input:
 segmentation:
   layers: ["stages.3", "stages.2", "stages.1", "stages.0"]
 mlm:
-  architecture: resnet50_clip
+  architecture: CLIP ResNet
   description: Remote-sensing CLIP vision encoder. The ResNet mean-pooling path returns its 2048-channel
     final feature map, rather than its 1024-dimensional attention-pooled projection.
   pretrained: true

@@ -18,7 +18,7 @@ segmentation:
     - encoder_model.encoder.blocks.5
     - encoder_model.encoder.blocks.2
 mlm:
-  architecture: OlmoEarth v1_1 tiny patch_tokens
+  architecture: OlmoEarth
   description: Sensor-routed masked-image-modeling encoder with patch_tokens spatial/temporal mean pooling.
     The pinned checkpoint config.json supplies encoder embedding_size and, for v1.3, attention_pooler_config.pooler_dim/student_dims.
     time_steps replicates a single input image internally. Normalization and missing-band handling run

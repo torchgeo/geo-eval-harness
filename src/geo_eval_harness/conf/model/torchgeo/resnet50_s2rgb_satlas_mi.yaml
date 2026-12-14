@@ -1,7 +1,7 @@
 name: tgeo_resnet50_s2rgb_satlas_mi
 target: geo_eval_harness.models.TorchGeoResNetBench
 mlm:
-  architecture: ResNet-50
+  architecture: ResNet
   description: Headless backbone with global average pooling of the last feature map. Pretrained on Sentinel-2 RGB (B04, B03, B02). Model normalization rescales to TCI and divides by 255. Datasets without TCI-scale optical bands use dataset normalization in this preset. TorchGeo provides no checkpoint band list the harness can map, so the first convolution is adapted when the selected channel count is not 3.
   # The fc layer is replaced by Identity, so the width is the final feature count.
   output_size: 2048

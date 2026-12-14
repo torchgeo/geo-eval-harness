@@ -1,7 +1,7 @@
 name: wide_resnet50_2
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: Wide ResNet-50-2
+  architecture: ResNet
   description: Headless timm Wide ResNet-50-2 with global average pooling. The untagged timm name resolves to its default racm_in1k checkpoint in timm 1.0.28.
   output_size: 2048
   pretrained: true

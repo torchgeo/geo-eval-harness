@@ -1,7 +1,7 @@
 name: regnetx_008
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: RegNetX-800MF
+  architecture: RegNet
   description: Headless timm RegNetX-800MF with global average pooling. The untagged timm name resolves to its default tv2_in1k checkpoint in timm 1.0.28.
   output_size: 672
   pretrained: true

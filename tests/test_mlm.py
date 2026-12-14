@@ -205,7 +205,7 @@ def test_terramind_input_and_model_parameters_use_mlm_fields():
     item = model_to_stac(config, "eurosat")
     metadata = MLModelProperties.model_validate(item.properties)
     assert metadata.input[0].name == "S2L2A imagery"
-    assert "mlm:hyperparameters" not in item.properties
+    assert item.properties["mlm:hyperparameters"] == {"modality": "S2L2A"}
     assert "geo-eval:configuration" not in item.properties
 
 

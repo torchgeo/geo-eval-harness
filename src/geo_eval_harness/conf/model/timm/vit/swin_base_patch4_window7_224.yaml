@@ -1,7 +1,7 @@
 name: swin_base_patch4_window7_224
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: Swin-B
+  architecture: Swin Transformer
   description: Headless timm Swin-B with global average pooling. The untagged timm name resolves to its default ms_in22k_ft_in1k checkpoint in timm 1.0.28.
   output_size: 1024
   pretrained: true

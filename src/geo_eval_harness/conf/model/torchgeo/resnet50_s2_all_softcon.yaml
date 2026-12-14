@@ -2,7 +2,7 @@ name: tgeo_resnet50_s2all_softcon
 target: geo_eval_harness.models.TorchGeoResNetBench
 mlm:
   input_adapter: torchgeo-checkpoint
-  architecture: ResNet-50
+  architecture: ResNet
   description: Headless backbone with global average pooling of the last feature map. Checkpoint consumes 13 Sentinel-2 bands in band-number order. A missing B10 is zero-filled. Model normalization converts to Sentinel-2 DN then applies the checkpoint's per-band z-score. The bounded z-score then maps mean plus or minus two standard deviations to [0, 1].
   # The fc layer is replaced by Identity, so the width is the final feature count.
   output_size: 2048

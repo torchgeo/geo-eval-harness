@@ -1,7 +1,7 @@
 name: efficientnetv2_m
 target: geo_eval_harness.models.TimmPatchBenchModel
 mlm:
-  architecture: EfficientNetV2-M
+  architecture: EfficientNet V2
   description: Headless timm EfficientNetV2-M with global average pooling. The untagged timm name resolves to its default in21k_ft_in1k checkpoint in timm 1.0.28.
   output_size: 1280
   pretrained: true
