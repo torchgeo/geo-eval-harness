@@ -73,7 +73,7 @@ def sincos_1d(dim: int, positions: torch.Tensor) -> torch.Tensor:
 @cache
 def _pinv_resize_matrix(old: int, new: int) -> torch.Tensor:
     """Pseudo-inverse ``(new², old²)`` of bicubic kernel resizing (FlexiViT, Beyer et al., 2023)."""
-    basis = torch.eye(old * old).reshape(-1, 1, old, old)
+    basis = torch.eye(old * old, device="cpu").reshape(-1, 1, old, old)
     resized = F.interpolate(basis, (new, new), mode="bicubic", antialias=True)
     return torch.linalg.pinv(resized.reshape(old * old, new * new))
 
