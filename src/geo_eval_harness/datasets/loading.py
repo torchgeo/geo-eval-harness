@@ -110,7 +110,7 @@ def get_bench_dataset_class(name: str) -> type[BenchDataset]:
     """Look up a dataset by name and return its :class:`BenchDataset` class.
 
     Args:
-        name: Dataset identifier (e.g. ``"m-eurosat"``, ``"burn_scars"``).
+        name: Dataset identifier (e.g. ``"eurosat-spatial"``, ``"flair2"``).
 
     Returns:
         The registered :class:`BenchDataset` subclass.

@@ -26,7 +26,7 @@ Unreleased
 
 * ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
 
-* CrossEarth-SAR presets run segmentation in float32 (``amp: off``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
+* CrossEarth-SAR presets run segmentation in float32 (``amp: "off"``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
 
 * ``clip/remoteclip_rn50`` defaults to ``pool: mean`` (2048-d averaged features) instead of the 1024-d attention-pooled projection.
 

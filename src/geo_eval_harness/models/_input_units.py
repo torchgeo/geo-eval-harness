@@ -1,8 +1,8 @@
 """Detect dataset input units and convert to the pretrained model's scale.
 
-Wrappers convert raw S2 DN, reflectance, or uint8 values to their pretraining scale.
-SAR wrappers convert linear power to dB when required by their normalization policy.
-They then apply model-specific per-band normalization.
+Wrappers convert raw S2 DN, Landsat C2 L2 counts, reflectance, or uint8 values to their
+pretraining scale. SAR wrappers convert linear power to dB when required by their normalization
+policy. They then apply model-specific per-band normalization.
 """
 
 from collections.abc import Callable, Sequence
@@ -34,13 +34,16 @@ class InputUnit(StrEnum):
 
 
 def detect_input_unit(bands: list[BandSpec]) -> InputUnit:
-    """Guess the source unit from per-band ``max`` magnitudes.
+    """Infer one source unit from declared ``BandSpec.unit`` values and per-band ``max`` magnitudes.
 
-    Heuristic:
+    Per sensor group:
 
-    * any optical band with ``max > 1000`` -> :attr:`S2_DN`
-    * else any optical band with ``max > 10`` -> :attr:`UINT8`
+    * any band declaring ``unit == "landsat_c2_l2_dn"`` -> :attr:`LANDSAT_C2_L2_DN`
+    * else any band with ``max > 1000`` -> :attr:`S2_DN`
+    * else any band with ``max > 10`` -> :attr:`UINT8`
     * otherwise -> :attr:`REFLECTANCE_0_1`
+
+    Raises ``ValueError`` when sensor groups disagree on the inferred unit.
     """
     by_sensor: dict[str, list[BandSpec]] = {}
     for band in bands:
@@ -101,8 +104,10 @@ def to_s2_dn(images: torch.Tensor, src: InputUnit) -> torch.Tensor:
 def to_uint8(images: torch.Tensor, src: InputUnit) -> torch.Tensor:
     """Bring values into uint8 scale (~``[0, 255]``).
 
-    Used to feed pretrained backbones whose ``Normalize`` was calibrated
-    for uint8-divided-by-255 inputs (fMoW / NAIP / Satlas).
+    Returns values on the ``0..255`` scale without dividing by 255;
+    callers expecting divided-by-255 inputs (such as
+    ``build_model_native_normalizer`` for :attr:`InputUnit.UINT8`) use
+    :func:`to_reflectance` instead.
     """
     if src == InputUnit.UINT8:
         return images

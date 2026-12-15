@@ -19,7 +19,7 @@ evaluation path is taken:
      - Methods
      - Primary metric
    * - Classification (single-label)
-     - ``knn5``, ``linear``
+     - ``knn5``, ``linear``, ``linear-fewshot`` (optional)
      - accuracy
    * - Classification (multi-label)
      - ``knn5``, ``linear``
@@ -28,9 +28,9 @@ evaluation path is taken:
      - ``seg-<head>`` (linear, conv_block, fpn, dpt, patch_linear, upernet, unet)
      - mIoU
 
-Optionally, intrinsic-dimension metrics
-(:doc:`/api/intrinsic_dim`) can be emitted alongside the standard
-classification rows with YAML ``intrinsic_dim: {enabled: true}``.
+For single-label classification, ``--methods few_shot`` fits a linear probe on a fixed number of training examples per class and reports test accuracy for each episode. Episodes do not use the validation split. See the :ref:`few-shot protocol <few-shot-protocol>` for sampling and regularization selection.
+
+An embedding may have hundreds of coordinates even when the data vary along far fewer independent directions. To estimate that number, set ``intrinsic_dim: {enabled: true}`` in the run YAML. See :doc:`/api/intrinsic_dim` for the estimators and where their results are saved.
 
 Feature extraction (classification)
 -----------------------------------
@@ -107,7 +107,7 @@ Procedure
 Key details
 ^^^^^^^^^^^
 
-* The runner uses the requested ``knn_k`` without tuning it.
+* The runner does not tune ``knn_k``. It uses ``min(knn_k, n_train)`` neighbors, where ``n_train`` is the number of training examples. With three training examples and ``knn_k: 5``, all three vote, but the CSV method remains ``knn5``.
 * No validation use — the validation split is extracted but ignored.
 * Neighbors come from exact brute-force L2 search in PyTorch, which runs on CPU or GPU.
 * Feature vectors are cast to ``float32``.
@@ -149,8 +149,7 @@ Multi-label datasets fit one sigmoid output per class with binary cross-entropy 
 * **Solver (sweep):** L-BFGS with strong-Wolfe line search,
   ``max_iter=2000``, ``tol=1e-6``.
 * **Solver (final):** same, but ``max_iter=4000`` for tighter convergence.
-* **Alternative solver:** mini-batch Adam is available; L-BFGS is the
-  default.
+* **Solver selection:** ``run`` uses L-BFGS. Only the Python :class:`~geo_eval_harness.linear.LogisticRegression` constructor accepts ``solver="adam"`` for mini-batch optimization. There is no solver option in the run YAML or CLI.
 * **No feature standardization by default** — embeddings are used as-is.
   ``classification.feature_standardize: true`` z-scores each dimension with
   training-split statistics first (method name ``linear-std``).
@@ -179,26 +178,24 @@ Hyperparameters
      - ``false``
      - z-score embeddings with train-split statistics before KNN and the linear probe
 
+Classification calibration
+--------------------------
+
+KNN and linear probes, including few-shot probes, report how closely predicted probabilities match observed frequencies on the test split.
+
+* **Single-label:** group predictions by the probability assigned to the predicted class. Within each bin, compare mean confidence with the fraction of predictions that are correct.
+* **Multilabel:** for each label, bin its predicted probabilities and compare each bin's mean probability with the fraction of positive examples. Compute each calibration error separately per label, then average it equally across labels with both positive and negative test examples. This differs from the micro-averaged primary metric. If no label qualifies, the calibration errors are ``NaN``.
+
+The CSV reports three summaries of the absolute gaps between predicted and observed frequencies: expected calibration error (``ece``), root mean square calibration error (``rms_ce``), and maximum calibration error (``mce``). The first two weight bins by their sample counts. By default, KNN uses the requested ``knn_k + 1`` bins and linear probes use 15.
+
+For the standard linear probe, temperature scaling fits a single temperature on validation logits and reports additional test calibration errors with the ``_ts`` suffix. It requires a held-out validation split. With the default settings, pass ``--temp-scale --no-refit-train-val`` together so the final fit does not reuse the validation examples.
+
 Segmentation probes
 -------------------
 
-All segmentation methods share a common skeleton:
-:class:`~geo_eval_harness.segmentation_probe.SegmentationProbe` registers
-forward hooks on the configured
-:attr:`segmentation.layers <geo_eval_harness.segmentation_probe.SegmentationProbe>`
-to capture intermediate feature maps.  See :doc:`segmentation-layers`
-for verified layer names per timm backbone family.
+:class:`~geo_eval_harness.segmentation_probe.SegmentationProbe` uses forward hooks to collect the outputs of ``segmentation.layers`` in coarse-to-fine order. The probe converts channels-last maps to ``(B, C, H, W)`` and reshapes pooled vectors to ``(B, C, 1, 1)``. For token sequences, it uses the wrapper's ``tokens_to_grid`` method if available. Otherwise, it accounts for prefix tokens before reshaping the patch tokens into a square grid. See :doc:`segmentation-layers` for layer names, layout declarations, and examples.
 
-Each layer's feature map is reshaped into a spatial tensor
-``(B, C, H, W)``:
-
-* 2-D ``(B, C)`` is reshaped to ``(B, C, 1, 1)``.
-* 3-D ViT-style ``(B, L, C)`` is reshaped to ``(B, C, √L, √L)``
-  (assuming a square spatial grid).
-* 4-D ``(B, C, H, W)`` is used directly.
-
-The probe head is then trained end-to-end (backbone frozen) using
-:class:`~geo_eval_harness.segmentation_task.SegmentationSolver`.
+:class:`~geo_eval_harness.segmentation_task.SegmentationSolver` trains the head and optional neck. The backbone stays frozen unless the run enables LoRA or full fine-tuning.
 
 Linear segmentation probe
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -360,7 +357,7 @@ Training knobs
      - Description
    * - ``layers``
      - *(per model)*
-     - Backbone layer names to hook.  For FPN / DPT, deepest layer first.
+     - Backbone layer names to hook, in coarse-to-fine order for all heads.
    * - ``neck``
      - ``none``
      - ``vit`` adds the ViT neck before a ``linear``, ``fpn``, ``upernet`` or ``unet`` head (four same-resolution layers, or one layer for a single-map pyramid); ``vit_fine`` takes the finest level from a fourth, finer layer.
@@ -435,18 +432,13 @@ Feature caching
      - Description
    * - ``cache_features``
      - ``true``
-     - Pre-extract backbone features once per split into RAM.  Stored
-       layer-first as contiguous ``(N, C, H, W)`` ``float16`` tensors
-       (:class:`~geo_eval_harness.segmentation_probe.CachedFeaturesDataset`).
-       GPU transfer is a single memcpy per layer.  Eliminates backbone
-       re-runs across epochs — the dominant speedup.
+     - Extract frozen backbone features once per split in float32 and cache one contiguous ``(N, C, H, W)`` tensor per layer (:class:`~geo_eval_harness.segmentation_probe.CachedFeaturesDataset`) for reuse across epochs.
    * - ``cache_dtype``
      - ``float16``
-     - Storage dtype for cached features.  ``float16`` halves RAM;
-       autocast upcasts during the head forward pass.
+     - Storage dtype for cached features. ``float16`` uses half the memory of ``float32`` but can overflow when the features are converted for storage.
    * - ``amp``
      - ``fp16``
-     - CUDA float16 autocast for the head, and for the backbone when features are not cached; cached features are extracted in float32.  ``off`` runs in float32 for backbones that overflow float16 (requires ``cache_dtype: float32`` with cached features).
+     - CUDA float16 autocast applies to the head and, without caching, the backbone. To run in float32, set ``amp: "off"`` and, if caching features, ``cache_dtype: float32``.
 
 Common configuration
 --------------------
