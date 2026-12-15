@@ -248,7 +248,10 @@ all four files -- ``results/models/<name>.csv``,
    (dataset, method, model, name, normalization, image_size, interpolation,
     partition, bands, num_classes, res, pool, config_hash)
 
-Resume checks each method separately, so ``--methods linear`` never requires a KNN row. Profile and intrinsic-dimension passes do not change ``config_hash``; each requested metric must be present before a pass is skipped.
+Resume checks each method separately, so ``--methods linear`` never requires a KNN row. Optional measurements leave the classification scores' ``config_hash`` unchanged. Their own hashes include the following settings in addition to the classification hash:
+
+* Device profiles include ``profile.n_warmup`` and ``profile.n_measure``. The optional CPU throughput and latency rows use ``n_warmup``, ``n_measure``, ``batch_size``, and ``time_budget_s`` from ``profile.cpu_throughput`` instead, so enabling CPU measurements reuses a completed device profile.
+* Intrinsic-dimension and feature-spectrum rows include ``intrinsic_dim.max_samples`` (``null`` for no limit). Resume checks each metric by name, so adding estimators or splits only computes the missing metrics.
 
 Resume requires an exact ``config_hash`` match. The hash covers the resolved model, preprocessing, and evaluation settings plus ``runtime.seed`` and ``runtime.batch_size``, since batch size can change floating-point results, and ``runtime.matmul_precision`` when it is not ``highest``. It excludes ``runtime.device``, ``classification.knn_device``, and ``runtime.workers``, so completed results and profile measurements are reused on another device or worker count; use ``--no-resume`` or a separate output file to remeasure performance.
 

@@ -14,7 +14,7 @@ from geo_eval_harness.config.presets import merge_settings, resolve_run_config
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.main import dataset_metadata
-from geo_eval_harness.resume import resume_config_hash
+from geo_eval_harness.resume import measurement_config_hash, resume_config_hash
 
 
 class _DictTensorDataset(Dataset):
@@ -84,13 +84,15 @@ def _hash_for(cfg: RunConfig, ds_name: str | None = None) -> str:
 def _resume_row(cfg: RunConfig, *, method: str, metric_name: str) -> dict[str, object]:
     ds_name = cfg.datasets[0]
     resolved, preset = resolve_run_config(cfg, ds_name)
+    ds_cls = get_bench_dataset_class(ds_name)
+    base = resume_config_hash(resolved, preset, task=ds_cls.task)
     return {
         **dataset_metadata(
             resolved,
             ds_name,
-            get_bench_dataset_class(ds_name),
+            ds_cls,
             preset,
-            resume_config_hash(resolved, preset, task=get_bench_dataset_class(ds_name).task),
+            measurement_config_hash(resolved, base, method, metric_name),
         ),
         "method": method,
         "metric_name": metric_name,
