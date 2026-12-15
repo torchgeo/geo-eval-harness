@@ -84,8 +84,8 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"profile": {"enabled": True, "cpu_throughput": {"enabled": True}}},
-        {"intrinsic_dim": {"enabled": True}},
+        {"profile": {"enabled": True, "n_measure": 7, "cpu_throughput": {"enabled": True}}},
+        {"intrinsic_dim": {"enabled": True, "max_samples": None}},
         {"datasets": ["m-forestnet"]},
         {"output": {"resume": True}},
         {"output": {"epoch_metrics": "curves.jsonl"}},
@@ -382,7 +382,7 @@ def test_profile_resume_requires_every_enabled_metric(tmp_path: Path, *, cpu_ena
     if cpu_enabled:
         expected |= {"throughput_samples_per_sec_cpu", "latency_ms_per_batch_p50_cpu"}
     path = tmp_path / "profile.csv"
-    metadata = _resume_row(config, method="profile", metric_name="params_m")
+    metadata = _resume_row(config, method="knn5", metric_name="accuracy")
     rows = [_resume_row(config, method="profile", metric_name=name) for name in sorted(expected)]
     pd.DataFrame(rows).to_csv(path, index=False)
     completed = ResumeState(*load_completed(str(path)))

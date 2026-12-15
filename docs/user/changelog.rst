@@ -12,6 +12,8 @@ Unreleased
 
 * Classification runs read the training split in dataset order instead of shuffling it, so intrinsic-dimension subsamples of the training split and the batch timed by ``profile`` change.
 
+* ``run --resume`` checks profile timing settings and ``intrinsic_dim.max_samples`` before reusing measurements. Since older profile, intrinsic-dimension, and feature-spectrum rows lack these settings in their hashes, the runner recomputes them once when requested, even with default settings. Matching classification scores remain reusable.
+
 * ``dynamic_earthnet``, ``m-forestnet``, ``spacenet2``, and ``spacenet7`` declare ``wavelength_um`` for every optical band, so wavelength-aware models such as DOFA, Panopticon, and RAMEN use the sensor's band centers instead of Sentinel-2 fallbacks or rejecting the band.
 
 * ``forestnet`` and ``m-forestnet`` use Landsat 8 OLI band centers, not the Sentinel-2 values inherited from GeoBench V2's band codes, so DOFA, Panopticon, and RAMEN see blue, red, and SWIR 2 at 0.482, 0.655, and 2.201 um.

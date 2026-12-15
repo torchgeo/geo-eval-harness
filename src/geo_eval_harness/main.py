@@ -60,6 +60,8 @@ from geo_eval_harness.results import (
     segmentation_setup_columns,
 )
 from geo_eval_harness.resume import (
+    CPU_PROFILE_METRICS,
+    DEVICE_PROFILE_METRICS,
     FEW_SHOT_KEY_COLS,
     KEY_COLS,
     DatasetRunPlan,
@@ -67,6 +69,7 @@ from geo_eval_harness.resume import (
     few_shot_config_hash,
     filter_completed_metric_rows,
     load_completed,
+    measurement_config_hash,
     normalize_bands_value,
     plan_dataset_run,
     resume_config_hash,
@@ -495,6 +498,17 @@ def intrinsic_dim_metrics(
     return values
 
 
+def measurement_row(
+    cfg: RunConfig, common_meta: ResultMetadata, method: str, name: str, value: float
+) -> dict[str, Any]:
+    """Build an optional measurement row with its own resume hash."""
+    meta: ResultMetadata = {
+        **common_meta,
+        "config_hash": measurement_config_hash(cfg, common_meta["config_hash"], method, name),
+    }
+    return EvaluationResult(**meta, method=method, metric_name=name, metric_value=value).to_row()
+
+
 def evaluate_intrinsic_dim(
     splits: dict[str, np.ndarray],
     cfg: RunConfig,
@@ -525,9 +539,7 @@ def evaluate_intrinsic_dim(
         )
         values = intrinsic_dim_metrics(X, split_name, cfg, common_meta, only_metrics)
         rows.extend(
-            EvaluationResult(
-                **common_meta, method="intrinsic_dim", metric_name=name, metric_value=value
-            ).to_row()
+            measurement_row(cfg, common_meta, "intrinsic_dim", name, value)
             for name, value in values.items()
         )
     return rows
@@ -538,10 +550,12 @@ def evaluate_profile(
     sample_loader: DataLoader[Any],
     cfg: RunConfig,
     common_meta: ResultMetadata,
+    missing_metrics: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Measure backbone throughput, memory, and parameter count as CSV rows.
 
-    One row per metric, with ``method="profile"``.
+    One row per metric, with ``method="profile"``. On resume, ``missing_metrics`` selects
+    which of the device and CPU measurements to run.
 
     ``cfg.profile.cpu_throughput.enabled`` adds CPU metrics with a ``_cpu`` suffix.
     Its ``time_budget_s`` setting bounds the extra measurement.
@@ -554,11 +568,13 @@ def evaluate_profile(
     sample = batch["image"].to(device)
     doy = batch.get("doy")
 
-    metrics = measure_profile(
-        model, sample, device, n_warmup=n_warmup, n_measure=n_measure, doy=doy
-    )
+    metrics = {}
+    if missing_metrics is None or missing_metrics & DEVICE_PROFILE_METRICS:
+        metrics = measure_profile(
+            model, sample, device, n_warmup=n_warmup, n_measure=n_measure, doy=doy
+        )
 
-    if cpu_cfg.enabled:
+    if cpu_cfg.enabled and (missing_metrics is None or missing_metrics & CPU_PROFILE_METRICS):
         metrics.update(
             measure_cpu_throughput(
                 model,
@@ -575,9 +591,7 @@ def evaluate_profile(
 
     # None means the measurement is unavailable or exceeded its time budget.
     return [
-        EvaluationResult(
-            **common_meta, method="profile", metric_name=name, metric_value=float(value)
-        ).to_row()
+        measurement_row(cfg, common_meta, "profile", name, float(value))
         for name, value in metrics.items()
         if value is not None
     ]
@@ -1106,7 +1120,9 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
         yield "intrinsic_dim", id_rows
 
     if not plan.skip_profile:
-        profile_rows = evaluate_profile(model, train_loader, cfg, common_meta)
+        profile_rows = evaluate_profile(
+            model, train_loader, cfg, common_meta, missing_metrics=plan.profile_missing_metrics
+        )
         yield "profiles", profile_rows
 
 
