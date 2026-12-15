@@ -19,8 +19,8 @@ Reduce the loader batch size or use CPU:
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --batch-size 32
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --device cpu
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 32
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --device cpu
 
 For segmentation, ``runtime.batch_size`` controls image loading and uncached training; ``segmentation.batch_size`` controls training on cached features. Reduce the setting for the path you use.
 
@@ -48,13 +48,7 @@ Missing EuroSAT spatial splits
 Missing V1 JSON metadata
 ------------------------
 
-V1 tar shards require ``.meta.json`` metadata; custom HDF5 samples require the ``metadata_json`` attribute. Download a verified subset with:
-
-.. code-block:: console
-
-   $ geo-eval-harness download geobench_v1 --datasets m-eurosat
-
-Omit ``--datasets`` to download the full V1 collection. Downloads use :file:`data/classification_v1.0_wds/`. See :doc:`datasets` for the JSON schema.
+V1 tar shards require ``.meta.json`` metadata; custom HDF5 samples require the ``metadata_json`` attribute. If the metadata is missing, use the dataset's download command to get the verified shards under :file:`data/classification_v1.0_wds/`. See :doc:`datasets` for the file format and download options.
 
 Documentation network warnings
 ------------------------------

@@ -6,12 +6,14 @@
 [![Python 3.12+](https://img.shields.io/pypi/pyversions/geo-eval-harness.svg)](https://pypi.org/project/geo-eval-harness/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/torchgeo/geo-eval-harness/blob/main/LICENSE)
 
-Evaluate geospatial image models with classification and segmentation tasks. Configure runs with CLI flags or validated YAML.
+We propose geo-eval-harness as a community informed and maintained evaluation harness for pretrained models in the Earth Observation (EO) domain. Following the Position Paper ["No One Knows the State-of-the-Art in Geospatial Foundation Models"](https://neurips.cc/virtual/2026/loc/atlanta/poster/140061), our goal is to provide more consistent and reproducible evaluations of models in EO. We make all the experimental results from this harness public on [this website](https://research.taylorgeospatial.org/satml-leaderboard/#/leaderboard). If you find any bugs, mistakes in results, or generally have comments or feedback, we encourage you to reach out via Issues or Pull Requests.
 
-- Image classification uses frozen embeddings with KNN-5 or logistic regression.
-- Segmentation supports frozen backbones, LoRA, and full fine-tuning with linear, convolutional, FPN, DPT, UPerNet, and U-Net heads.
-- Runs append results to CSV files. `--resume` skips completed evaluations with matching configurations.
-- Custom models implement `BenchModel._forward_patch_features`. See the [custom model guide](https://torchgeo.org/geo-eval-harness/user/eval_own_model.html) and [contribution guide](https://torchgeo.org/geo-eval-harness/user/contribute_model.html).
+**[Documentation](https://torchgeo.org/geo-eval-harness/)** · **[Contribute a model](https://torchgeo.org/geo-eval-harness/user/eval_own_model.html#add-your-model-to-the-catalog)** · **[Contribute a dataset](https://torchgeo.org/geo-eval-harness/user/contribute_dataset.html)**
+
+- Image classification defaults to KNN-5 and logistic regression over frozen embeddings, and also supports few-shot linear probing (`few_shot`).
+- Segmentation supports frozen backbones, LoRA, and full fine-tuning with linear, patch-linear, convolutional, FPN, DPT, UPerNet, and U-Net heads.
+- Runs append results to CSV files, and `--resume` skips completed evaluations whose effective configuration matches.
+- To evaluate your own model locally, see [Run your own model with the harness](https://torchgeo.org/geo-eval-harness/user/eval_own_model.html).
 
 ## Installation
 
@@ -27,37 +29,44 @@ cd geo-eval-harness
 uv sync --extra dev
 ```
 
+With a `pip` install, run `geo-eval-harness` directly in that environment. In contrast, `uv sync` manages a separate `.venv` inside the checkout, so prefix the commands below with `uv run` (or activate `.venv`) to ensure you run the checkout rather than another installation.
+
 Requires Python 3.12+ and runs on **Linux**, **macOS**, and **Windows**.
 
 The Python package is `geo_eval_harness`; use `import geo_eval_harness` and `python -m geo_eval_harness`. TerraTorch models require the separate [source installation](https://torchgeo.org/geo-eval-harness/user/installation.html#terratorch-models).
 
 ## Download a dataset
 
-The runner expects datasets under `./data/`. To grab GeoBench V1:
+Download `eurosat-spatial` (EuroSAT with spatially disjoint splits) for the first run. Run the benchmark from the same working directory so it finds `./data/`.
 
 ```bash
-geo-eval-harness download geobench_v1
+geo-eval-harness download eurosat-spatial
 ```
 
-To download only the datasets needed for a run:
+## Run a basic experiment
+
+Random Convolutional Features (RCF) need no pretrained weights. By default, runs append to `results/models/<model name>.csv`, where a checkout keeps reference results. The installed package does not include those rows. Use a separate output directory for local runs:
 
 ```bash
-geo-eval-harness download geobench_v1 --datasets m-eurosat
+geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart
 ```
 
-V1 uses the [JSON-metadata mirror](https://huggingface.co/datasets/calebrob6/geobenchv1-webdataset) under `data/classification_v1.0_wds/`, with a pinned revision and archive SHA-256 verification.
+Open `outputs/quickstart/models/rcf.csv`. For `eurosat-spatial`, `metric_value` is the fraction of test images classified correctly, reported separately for `knn5` and `linear`. See the [Quickstart](https://torchgeo.org/geo-eval-harness/user/quickstart.html) to inspect the confidence bounds and resume an interrupted run.
 
-Download GeoBench V2 or an individual dataset by its catalog name:
+## Other datasets and models
+
+For other runs, choose a collection or an individual dataset by its catalog name:
 
 ```bash
 geo-eval-harness download geobench_v2
-geo-eval-harness download eurosat
+geo-eval-harness download flair2
+geo-eval-harness download resisc45
 geo-eval-harness download openearthmap-sar
 ```
 
 Hugging Face archive downloads use pinned commits and SHA-256 manifests in [`src/geo_eval_harness/checksums/`](https://github.com/torchgeo/geo-eval-harness/tree/main/src/geo_eval_harness/checksums). See the [dataset guide](https://torchgeo.org/geo-eval-harness/user/datasets.html) for download sources, splits, bands, and licenses.
 
-## Run a basic experiment
+To try a pretrained backbone on the same data, run ResNet-50. It may download weights on first use.
 
 ```bash
 # Inspect available presets and datasets without loading ML dependencies
@@ -65,23 +74,17 @@ geo-eval-harness models
 geo-eval-harness datasets
 
 # A single dataset with a pretrained ImageNet ResNet-50
-geo-eval-harness run --model timm/resnet50 --dataset m-eurosat
+geo-eval-harness run --model timm/resnet50 --dataset eurosat-spatial --output-dir outputs/quickstart
 ```
 
 By default, `run` prefers the current CUDA device, then MPS, then CPU. Use `--device cpu` to select CPU explicitly.
 
 ```bash
-geo-eval-harness run --model rcf --dataset m-eurosat --device cpu
-```
-
-Results are appended to `results/models/<model name>.csv`. The repository includes reference results; installing the package does not download them. Use `--output results/my_run.csv` or `output.file` in YAML to select a separate file. Re-run with `--resume` to skip completed rows whose configuration matches. Each evaluation is saved as it finishes.
-
-```bash
 # Linear-only probing, with explicit flags overriding the YAML
-geo-eval-harness run --config docs/examples/image-run.yaml --methods linear --device cpu
+geo-eval-harness run --config docs/examples/image-run.yaml --methods linear --device cpu --output-dir outputs/quickstart
 
 # Validate selections without loading a model or dataset
-geo-eval-harness run --model rcf --dataset m-eurosat --dry-run
+geo-eval-harness run --model rcf --dataset eurosat-spatial --dry-run
 ```
 
 The `docs/examples/` paths refer to a repository checkout. For an installed package, save a linked example locally and pass its path to `--config`. See [`image-run.yaml`](https://github.com/torchgeo/geo-eval-harness/blob/main/docs/examples/image-run.yaml) for an image configuration and `run --config-help` for the JSON schema. Omitted settings inherit
@@ -95,7 +98,7 @@ flags override YAML. This includes explicit `false`, `null`, and `[]`.
 The standalone `profile` command measures one fixed **real dataset batch** and writes JSON to stdout by default. The `flops` command uses **synthetic inputs**, does not load dataset samples, and appends compute measurements to a CSV:
 
 ```bash
-geo-eval-harness profile --model rcf --dataset m-eurosat --device cpu \
+geo-eval-harness profile --model rcf --dataset eurosat-spatial --device cpu \
   --batch-size 8 --warmup 1 --measurements 5 > profile.json
 
 geo-eval-harness flops --model rcf --device cpu --band-configs rgb \
@@ -108,33 +111,29 @@ Both accept `--config` and `--dry-run`. See
 [`docs/examples/profile.yaml`](https://github.com/torchgeo/geo-eval-harness/blob/main/docs/examples/profile.yaml),
 [`docs/examples/flops.yaml`](https://github.com/torchgeo/geo-eval-harness/blob/main/docs/examples/flops.yaml), and the
 [configuration reference](https://torchgeo.org/geo-eval-harness/user/configuration.html).
-Optional `profile` and `intrinsic_dim` passes within an image run retain their
-separate per-model CSVs unless `output.file` explicitly combines them.
+Within `run`, the optional `profile` and `intrinsic_dim` passes apply only to classification datasets. They write separate per-model CSVs unless `output.file` combines them.
 
 ## Handcrafted classification baseline
 
 The handcrafted model adds deterministic spectral and spatial measurements to the ImageStats baseline. The `handcrafted_level1`, `handcrafted_level2`, and `handcrafted_level3` presets select cumulative feature sets; `handcrafted` defaults to level 2. Feature width depends on the input bands and available spectral indices.
 
-Download the classification datasets and run the level sweep from this checkout:
+Unlike the ordinary `geo-eval-harness run` CLI, the sweep runner in `experiments/run_handcrafted.py` requires a CUDA device (except with `--dry-run` or `--report-only`). To run a bounded sweep from this checkout on one dataset without downloading the entire classification catalog, download `eurosat` and pass `--datasets` alongside a separate output directory:
 
 ```bash
-python -m geo_eval_harness download geobench_v1
-python -m geo_eval_harness download geobench_v2 --datasets benv2,treesatai,so2sat,forestnet
 python -m geo_eval_harness download eurosat
-python -m geo_eval_harness download resisc45
-python -m geo_eval_harness download aid
-python experiments/run_handcrafted.py
+python experiments/run_handcrafted.py --datasets eurosat --output-dir outputs/handcrafted-eurosat
 ```
 
-The sweep includes ImageStats as level 0 and every classification protocol in the current dataset catalog, including AID, multilabel datasets and EuroSAT's spatial split. It uses all bands with identity input normalization, with 224-pixel resizing, KNN-5, validation-selected C, train-plus-validation final refit, and 200 bootstrap draws.
+When `--datasets` is omitted, the sweep runs ImageStats as level 0 alongside every classification protocol in the current dataset catalog, so all registered classification datasets must be downloaded under `data/` beforehand. Across every dataset in the sweep, it uses all bands with identity input normalization, 224-pixel resizing, KNN-5, validation-selected C, train-plus-validation final refit, and 200 bootstrap draws.
 
-The sweep writes to `results/models/handcrafted_level*.csv` and a local `imagestats_handcrafted_control.csv` control file (the committed reference results in `results/models/` keep `handcrafted_level{1,2,3}.csv` alongside `imagestats.csv`). Feature lists and completion status are saved under `outputs/handcrafted/`. Resume skips matching completed rows; a missing linear or KNN result is reported as a failure. Summaries, including `--report-only`, select rows matching the requested configuration and devices. Use `--output-dir results/handcrafted-current` to keep a sweep separate.
+By default, the sweep writes to `results/models/handcrafted_level*.csv` and a local `imagestats_handcrafted_control.csv` control file (the committed reference results in `results/models/` keep `handcrafted_level{1,2,3}.csv` alongside `imagestats.csv`), while feature lists and completion status are saved under `outputs/handcrafted/`. Resume skips matching completed rows, and a missing linear or KNN result is reported as a failure. Summaries, including `--report-only`, select rows matching the requested datasets and configuration hashes, because `--devices` only controls execution and is excluded from the hash.
 
-Use `--levels 1 2`, `--datasets eurosat resisc45`, or `--dry-run` for a smaller run. The extractor also works through the normal CLI:
+Pass `--levels 1 2`, `--datasets eurosat resisc45`, or `--dry-run` to narrow a sweep. Because the extractor is also a regular model preset, you can run it on CPU or GPU through the standard CLI:
 
 ```bash
 python -m geo_eval_harness run --model handcrafted_level2 \
-  --dataset eurosat --bands all --normalization none
+  --dataset eurosat --bands all --normalization none \
+  --output-dir outputs/handcrafted-smoke
 ```
 
 All four presets default to all bands and identity normalization. Custom YAML can set `model: {name: handcrafted, kwargs: {level: 3}}`; preprocessing belongs under `input`, not constructor kwargs.
@@ -143,13 +142,9 @@ All four presets default to all bands and identity normalization. Custom YAML ca
 
 ## Learn more
 
-- **[Documentation](https://torchgeo.org/geo-eval-harness/)** — full
-  configuration reference, available models, dataset tables, multi-band
-  experiments, evaluation methodology, output schema, dev / release
-  workflow, and troubleshooting.
+- **[Documentation](https://torchgeo.org/geo-eval-harness/)** — configuration, models, datasets, evaluation methods, results, and contributor guides.
 - **[AGENTS.md](https://github.com/torchgeo/geo-eval-harness/blob/main/AGENTS.md)**
-  — contributor guide and house style.
-- **[Cleanlab analysis](https://github.com/torchgeo/geo-eval-harness/blob/main/experiments/cleanlab/README.md)** — standalone dataset auditing, probability extraction, and review galleries, with separate dependencies.
+  — contributor guide and style.
 
 <!-- skip-on-docs-landing-end -->
 

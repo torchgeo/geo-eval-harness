@@ -1,34 +1,54 @@
 Quickstart
 ==========
 
-Install ``geo-eval-harness`` (see :doc:`installation`), download a dataset,
-and run a frozen-backbone benchmark. Commands accept explicit flags or
-strict YAML; module entry points use the same interface.
+Follow :doc:`installation` to install ``geo-eval-harness``. If you use a uv checkout, activate its environment or prefix the CLI commands with ``uv run``.
 
 Download data
 -------------
 
 Datasets live under ``./data/`` relative to the current working directory.
-For a small first run, download EuroSAT V1:
+For a first run, download ``eurosat-spatial`` (EuroSAT with spatially disjoint splits):
 
 .. code-block:: console
 
-   $ geo-eval-harness download m-eurosat
-
-You can also download multiple named datasets or a collection:
-
-.. code-block:: console
-
-   $ geo-eval-harness download m-eurosat m-pv4ger
-   $ geo-eval-harness download geobench_v1 --datasets m-eurosat
-   $ geo-eval-harness download geobench_v2 --datasets benv2,burn_scars
-   $ geo-eval-harness download eurosat
-
-``download geobench_v1`` without a subset fetches the entire V1
-classification collection. V1 uses JSON-metadata tar shards. Benchmark runs require local data and report a download command if it is missing. See :doc:`datasets` for names and destination directories.
+   $ geo-eval-harness download eurosat-spatial
 
 Run a benchmark
 ---------------
+
+Run Random Convolutional Features (RCF) from the same directory. RCF needs no pretrained weights. By default, image runs append to :file:`results/models/<model name>.csv`, where a checkout stores reference results. The installed package does not include those rows. Use ``--output-dir`` to keep your results separate:
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart
+
+With ``--device auto`` (the default), image runs prefer the current CUDA device, then MPS, then CPU.
+
+Resume and inspect results
+--------------------------
+
+Each evaluation appends a row to :file:`outputs/quickstart/models/rcf.csv` as it finishes. To inspect the two probes separately and distinguish runs with different settings, display one row per measurement:
+
+.. code-block:: python
+
+   import pandas as pd
+
+   df = pd.read_csv("outputs/quickstart/models/rcf.csv")
+   print(df[["name", "dataset", "method", "metric_name", "metric_value",
+             "ci_lower", "ci_upper", "config_hash"]])
+
+For ``eurosat-spatial``, both the five-nearest-neighbor classifier (``knn5``) and the linear probe (``linear``) report held-out accuracy. A ``metric_value`` of 0.82 means that the probe classified 82% of test images correctly. The 95% confidence bounds come from 200 bootstrap resamples of the test set. See :doc:`methodology` for the evaluation procedure and :doc:`results-format` for the CSV columns and resume keys.
+
+If interrupted, repeat the same command with ``--resume`` to skip completed measurements:
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart --resume
+
+To write all selected measurements to one CSV instead of using per-model files, specify an exact path with ``--output``.
+
+Other datasets and models
+-------------------------
 
 Inspect the catalogs without loading models or data:
 
@@ -37,31 +57,26 @@ Inspect the catalogs without loading models or data:
    $ geo-eval-harness models
    $ geo-eval-harness models rcf
    $ geo-eval-harness datasets
-   $ geo-eval-harness datasets m-eurosat
+   $ geo-eval-harness datasets eurosat-spatial
 
-Run Random Convolutional Features on EuroSAT V1 with KNN-5, linear probing,
-and 200 bootstrap resamples:
-
-.. code-block:: console
-
-   $ geo-eval-harness run --model rcf --dataset m-eurosat \
-       --output results/my_run.csv
-
-With the default ``--device auto``, image runs prefer the current CUDA device, then MPS, then CPU. A pretrained backbone may download its weights on first use.
+To also run a 13-class aerial segmentation dataset, download ``flair2`` from GeoBench V2 and run the pretrained ResNet-50 on both datasets (classification on ``eurosat-spatial``, segmentation on ``flair2``). The first run may download weights; segmentation runs much faster on a GPU:
 
 .. code-block:: console
 
+   $ geo-eval-harness download flair2
    $ geo-eval-harness run --model timm/resnet50 \
-       --dataset m-eurosat --dataset m-pv4ger --device cpu
+       --dataset eurosat-spatial --dataset flair2 --output-dir outputs/quickstart
+
+See :doc:`datasets` for collection downloads and subsets. For example, ``download geobench_v2`` without a subset fetches the default GeoBench V2 collection.
 
 Select just the probe you need:
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --device cpu \
-       --methods knn --bootstrap-samples 100
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --device cpu \
-       --methods linear
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --device cpu \
+       --methods knn --bootstrap-samples 100 --output-dir outputs/probes
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --device cpu \
+       --methods linear --output-dir outputs/probes
 
 Use ``--knn-device cpu`` to keep KNN on CPU while extracting features on
 another device.
@@ -75,14 +90,14 @@ Save the following as ``my-run.yaml``:
 
    model:
      name: rcf
-   datasets: [m-eurosat]
+   datasets: [eurosat-spatial]
    classification:
      methods: [knn]
      bootstrap_samples: 100
    runtime:
      device: cpu
    output:
-     file: results/my_run.csv
+     file: outputs/my_run.csv
 
 Validate without loading a model or data, then execute:
 
@@ -91,10 +106,21 @@ Validate without loading a model or data, then execute:
    $ geo-eval-harness run --config my-run.yaml --dry-run
    $ geo-eval-harness run --config my-run.yaml
 
-Explicit flags override YAML. Omitted YAML fields inherit model and dataset
-defaults; explicit ``null``, ``false``, and ``[]`` are preserved.
-See :doc:`configuration` and :file:`docs/examples/image-run.yaml` for calibration,
-segmentation, temporal inputs, optional profiling, and intrinsic dimension.
+Explicit flags override YAML. Omitted YAML fields inherit model and dataset defaults; explicit ``null``, ``false``, and ``[]`` are preserved.
+
+Run segmentation from YAML
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Save :download:`image-run.yaml </examples/image-run.yaml>` in the current directory. This example uses pretrained ResNet-50 on ``eurosat-spatial`` by default. If you downloaded ``flair2`` above, switch to segmentation by overriding just the dataset:
+
+.. code-block:: console
+
+   $ geo-eval-harness run --config image-run.yaml --dataset flair2 --output-dir outputs/segmentation --dry-run
+   $ geo-eval-harness run --config image-run.yaml --dataset flair2 --output-dir outputs/segmentation
+
+The example omits ``segmentation.layers`` so FPN uses the ResNet-50 preset's four spatial layers. Setting ``layers: []`` clears that selection and leaves the decoder without feature maps. Look for ``seg-fpn`` and ``mIoU`` in :file:`outputs/segmentation/models/resnet50.csv`.
+
+See :doc:`configuration` for calibration, segmentation, temporal inputs, optional profiling, and intrinsic dimension.
 
 Profile a model
 ---------------
@@ -104,7 +130,7 @@ JSON to stdout:
 
 .. code-block:: console
 
-   $ geo-eval-harness profile --model rcf --dataset m-eurosat --device cpu \
+   $ geo-eval-harness profile --model rcf --dataset eurosat-spatial --device cpu \
        --batch-size 8 --warmup 1 --measurements 5 > profile.json
 
 For synthetic per-sample compute accounting without dataset samples:
@@ -115,32 +141,3 @@ For synthetic per-sample compute accounting without dataset samples:
        --seg-heads --output results/my_compute_cost.csv
 
 See :doc:`configuration` for the distinct profile and FLOPs YAML schemas.
-
-Resume and inspect results
---------------------------
-
-Re-run the same image command with ``--resume`` to skip completed
-method/config combinations:
-
-.. code-block:: console
-
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --device cpu \
-       --output results/my_run.csv --resume
-
-Without an explicit output file, image metrics append to
-``results/models/<model name>.csv``. The repository contains reference CSVs at that location; they are not included in the installed package. Use ``--output`` to keep your run separate from a checkout's reference results. Optional image-run
-profile and intrinsic-dimension measurements normally use their own
-directories, but an explicit output file combines them with image metrics.
-Each evaluation is saved when it finishes.
-
-Rows follow :class:`~geo_eval_harness.results.EvaluationResult` and can be
-loaded with pandas:
-
-.. code-block:: python
-
-   import pandas as pd
-
-   df = pd.read_csv("results/my_run.csv")
-   print(df.groupby(["dataset", "method"])["metric_value"].mean())
-
-See :doc:`results-format` for the full schema and resume keys.
