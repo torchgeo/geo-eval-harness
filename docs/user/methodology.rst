@@ -188,7 +188,7 @@ KNN and linear probes, including few-shot probes, report how closely predicted p
 
 The CSV reports three summaries of the absolute gaps between predicted and observed frequencies: expected calibration error (``ece``), root mean square calibration error (``rms_ce``), and maximum calibration error (``mce``). The first two weight bins by their sample counts. By default, KNN uses the requested ``knn_k + 1`` bins and linear probes use 15.
 
-For the standard linear probe, ``--temp-scale`` fits a single temperature on validation logits and reports additional test calibration errors with the ``_ts`` suffix. Use ``--no-refit-train-val`` to keep validation examples out of the final fit.
+For the standard linear probe, temperature scaling fits a single temperature on validation logits and reports additional test calibration errors with the ``_ts`` suffix. It requires a held-out validation split. With the default settings, pass ``--temp-scale --no-refit-train-val`` together so the final fit does not reuse the validation examples.
 
 Segmentation probes
 -------------------

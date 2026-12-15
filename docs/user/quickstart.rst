@@ -20,7 +20,7 @@ Run Random Convolutional Features (RCF) from the same directory. RCF needs no pr
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart
 
 With ``--device auto`` (the default), image runs prefer the current CUDA device, then MPS, then CPU.
 
@@ -43,7 +43,7 @@ If interrupted, repeat the same command with ``--resume`` to skip completed meas
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart --resume
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart --resume
 
 To write all selected measurements to one CSV instead of using per-model files, specify an exact path with ``--output``.
 
@@ -59,7 +59,9 @@ Inspect the catalogs without loading models or data:
    $ geo-eval-harness datasets
    $ geo-eval-harness datasets eurosat-spatial
 
-To also run a 13-class aerial segmentation dataset, download ``flair2`` from GeoBench V2 and run the pretrained ResNet-50 on both datasets (classification on ``eurosat-spatial``, segmentation on ``flair2``). The first run may download weights; segmentation runs much faster on a GPU:
+To try segmentation as well as classification, download ``flair2`` and run pretrained ResNet-50 on both datasets. The model may download weights on first use.
+
+At the default 224-pixel input size, the cached ResNet-50 features and masks for all three FLAIR2 splits occupy about 25.7 GiB of host RAM. Peak usage is higher while the cache is being built. If memory is tight, use `Run segmentation from YAML`_ below and set ``cache_features: false`` under ``segmentation``. This recomputes features each epoch instead of keeping them in memory.
 
 .. code-block:: console
 
@@ -73,9 +75,9 @@ Select just the probe you need:
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --device cpu \
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --device cpu --batch-size 8 \
        --methods knn --bootstrap-samples 100 --output-dir outputs/probes
-   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --device cpu \
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --device cpu --batch-size 8 \
        --methods linear --output-dir outputs/probes
 
 Use ``--knn-device cpu`` to keep KNN on CPU while extracting features on
@@ -96,6 +98,7 @@ Save the following as ``my-run.yaml``:
      bootstrap_samples: 100
    runtime:
      device: cpu
+     batch_size: 8
    output:
      file: outputs/my_run.csv
 
@@ -111,7 +114,7 @@ Explicit flags override YAML. Omitted YAML fields inherit model and dataset defa
 Run segmentation from YAML
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Save :download:`image-run.yaml </examples/image-run.yaml>` in the current directory. This example uses pretrained ResNet-50 on ``eurosat-spatial`` by default. If you downloaded ``flair2`` above, switch to segmentation by overriding just the dataset:
+Save :download:`image-run.yaml </examples/image-run.yaml>` in the current directory. It enables feature caching by default. To run on ``flair2`` without the large host cache, change ``cache_features`` to ``false`` under ``segmentation`` in your copy. Then select the dataset on the command line:
 
 .. code-block:: console
 

@@ -208,8 +208,8 @@ In a repository checkout, default outputs append to tracked reference CSVs under
 Assuming `eurosat-spatial` is already downloaded above, validate the configuration without loading weights or data and run RCF (which requires no pretrained weights):
 
 ```bash
-geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart --dry-run
-geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart --dry-run
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart
 ```
 
 After this run completes, inspect `outputs/quickstart/models/rcf.csv`. For `eurosat-spatial`, the `knn5` and `linear` rows report `metric_name: accuracy`, where `metric_value` is the fraction of test images classified correctly and `ci_lower`/`ci_upper` give the 95% bootstrap confidence bounds. See [Results format](docs/user/results-format.rst) for the full schema.
@@ -218,15 +218,15 @@ Optional follow-up commands on `eurosat-spatial`:
 
 ```bash
 # Resume an interrupted run into the same scratch directory (skips completed matching rows)
-geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart --resume
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart --resume
 
 # Run from the checkout example YAML (timm/resnet50 on eurosat-spatial; writes outputs/quickstart/models/resnet50.csv)
 geo-eval-harness run --config docs/examples/image-run.yaml --output-dir outputs/quickstart --dry-run
 geo-eval-harness run --config docs/examples/image-run.yaml --output-dir outputs/quickstart --resume
 
 # Run only KNN (with minimal bootstrap) or only linear probing
-geo-eval-harness run --model rcf --dataset eurosat-spatial --methods knn --bootstrap-samples 100 --output-dir outputs/quickstart
-geo-eval-harness run --model rcf --dataset eurosat-spatial --methods linear --output-dir outputs/quickstart
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --methods knn --bootstrap-samples 100 --output-dir outputs/quickstart
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --methods linear --output-dir outputs/quickstart
 ```
 
 Filenames under `models/` use each preset's YAML `name` field rather than its selector path, so `timm/resnet50` writes `outputs/quickstart/models/resnet50.csv`. To target a specific GPU on a multi-GPU machine, pass `--device cuda:1`.

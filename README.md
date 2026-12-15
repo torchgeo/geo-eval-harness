@@ -48,7 +48,7 @@ geo-eval-harness download eurosat-spatial
 Random Convolutional Features (RCF) need no pretrained weights. By default, runs append to `results/models/<model name>.csv`, where a checkout keeps reference results. The installed package does not include those rows. Use a separate output directory for local runs:
 
 ```bash
-geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/quickstart
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart
 ```
 
 Open `outputs/quickstart/models/rcf.csv`. For `eurosat-spatial`, `metric_value` is the fraction of test images classified correctly, reported separately for `knn5` and `linear`. See the [Quickstart](https://torchgeo.org/geo-eval-harness/user/quickstart.html) to inspect the confidence bounds and resume an interrupted run.
@@ -84,7 +84,7 @@ By default, `run` prefers the current CUDA device, then MPS, then CPU. Use `--de
 geo-eval-harness run --config docs/examples/image-run.yaml --methods linear --device cpu --output-dir outputs/quickstart
 
 # Validate selections without loading a model or dataset
-geo-eval-harness run --model rcf --dataset eurosat-spatial --dry-run
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --dry-run
 ```
 
 The `docs/examples/` paths refer to a repository checkout. For an installed package, save a linked example locally and pass its path to `--config`. See [`image-run.yaml`](https://github.com/torchgeo/geo-eval-harness/blob/main/docs/examples/image-run.yaml) for an image configuration and `run --config-help` for the JSON schema. Omitted settings inherit

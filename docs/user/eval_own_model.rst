@@ -1,7 +1,7 @@
 Run your own model with the harness
 ===================================
 
-Wrap any PyTorch model in ``BenchModel`` to benchmark it locally on the harness datasets. If you only need private results for your own experiments or publication, you can stop after :ref:`eval-results`; for official documentation we require you to share your wrapper, pretrained weights, and benchmark rows in the repository catalog. You can find more information about that here :ref:`add-your-model-to-the-catalog`.
+Wrap your PyTorch model in ``BenchModel`` to benchmark it locally. If you only need results for your own experiments or publication, stop after :ref:`eval-results`. To list the model in the shared catalog, contribute the wrapper and benchmark rows and link to publicly downloadable weights as described in :ref:`add-your-model-to-the-catalog`.
 
 .. _eval-prerequisites:
 
@@ -114,7 +114,9 @@ Segmentation layers and acquisition dates
 
 Classification needs a pooled ``(B, K)`` embedding from ``_forward_patch_features``. For segmentation, select intermediate feature maps with ``segmentation.layers`` and a compatible head. Follow :doc:`segmentation-layers` to identify the module names, order the layers, and declare the feature layout. For example presets, see :file:`src/geo_eval_harness/conf/model/timm/resnet18.yaml` and :file:`src/geo_eval_harness/conf/model/mmearth/convnextv2_atto.yaml`.
 
-If your model also uses image capture dates, override ``BenchModel.forward_batch(images, *, doy=None)`` while keeping ``_forward_patch_features`` for callers that pass image tensors alone. Datasets with capture dates attach an optional scalar ``doy`` (day of year, 1 to 366) to each sample, and both classification and segmentation runners pass it through; date-independent models ignore it. Never read a segmentation ``mask`` as model input, since it holds the ground-truth labels.
+If your model uses capture dates, override ``forward_batch(images, *, doy=None)`` and keep ``_forward_patch_features`` for callers that pass only images. Both runners pass raw images and, when available, the day of year (``doy``, 1 to 366). A segmentation ``mask`` holds the ground-truth labels and must never be used as input.
+
+If your override calls the encoder directly, pass ``self.normalize_inputs(images)`` to it, as :class:`~geo_eval_harness.models.TesseraBenchModel` does. If it calls ``self.forward_patch_features`` instead, pass the raw images: that method already applies the model's normalization.
 
 .. _create-a-model-config:
 .. _eval-model-config:
@@ -247,7 +249,7 @@ Update your local :file:`new_model_run.yaml` to select the packaged preset and *
 
 This selector replaces the entire local ``model`` block while ``datasets``, ``input``, and the scratch ``output.directory`` stay in the run file; keep only intentional run overrides while testing. A preset can also define defaults under ``input``, ``classification``, ``segmentation``, and ``dataset_overrides``, plus optional ``supported_datasets`` or ``supports_model_normalization: false`` to reject incompatible runs before loading data. For spatial encoders, list coarse-to-fine ``segmentation.layers`` in the preset.
 
-**4. Declare optional dependencies** in :file:`pyproject.toml` if your model needs packages beyond ``[project.dependencies]``, adding a new key under ``[project.optional-dependencies]`` and listing it in ``all``:
+**4. Declare optional dependencies** in :file:`pyproject.toml` if your model needs packages beyond the core dependencies. Put the dotted ``optional-dependencies.newmodel`` key under the existing ``[project]`` heading, alongside the other extras, and append ``geo-eval-harness[newmodel]`` to the existing ``optional-dependencies.all`` list:
 
 .. code-block:: toml
 
