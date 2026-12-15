@@ -425,6 +425,10 @@ The JSON includes effective preprocessing, device, precision, timing, and
 memory metadata. Local dataset samples must already be available.
 Use ``--device mps`` to profile on an Apple GPU. CUDA and MPS timings include synchronization after warmup and after each measured forward pass. Peak allocated and reserved memory are available on CUDA and on MPS with PyTorch 2.13 or later. Other devices and older MPS builds report null for these fields.
 
+In the JSON record, ``normalization`` reports the wrapper's normalization policy, while ``model_config.input.normalization`` retains the requested setting used to compute ``model_config_hash``. For example, requesting ``dataset`` gives ``identity`` for ImageStats and ``model_native`` for OlmoEarth.
+
+The top-level ``input_normalization`` matches ``normalization`` unless the preset or your configuration sets ``model.kwargs.input_normalization``. For timm models, check this field for ``imagenet``, ``timm_default``, or ``none`` because these options override the shared preprocessing.
+
 Synthetic compute measurements
 -------------------------------
 

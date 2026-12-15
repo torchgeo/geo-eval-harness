@@ -24,7 +24,8 @@ from ..config.schema import resolve_output_path
 from ..datasets import BandSpec, get_bench_dataset_class, get_datasets
 from ..devices import gpu_name, resolve_device
 from ..errors import MissingDatasetError
-from ..model_profile import ProfileResult, profile_inference
+from ..model_profile import profile_inference
+from ..models.interface import BenchModel
 
 
 def _load_batch(
@@ -90,11 +91,15 @@ def _record(
     preset: ModelPreset,
     selected_bands: list[BandSpec],
     sample: torch.Tensor,
-    result: ProfileResult,
+    model: nn.Module,
 ) -> dict[str, Any]:
-    """Attach reproducibility metadata without serializing runtime objects."""
+    """Collect reproducibility metadata without serializing runtime objects."""
     device = sample.device
-    normalization = NORMALIZATIONS[config.input.normalization]
+    normalization = (
+        model.effective_normalization
+        if isinstance(model, BenchModel)
+        else NORMALIZATIONS[config.input.normalization]
+    )
     resolved_model_config = {
         "name": preset.name,
         "target": preset.target,
@@ -123,7 +128,6 @@ def _record(
         "torch_version": torch.__version__,
         "python_version": sys.version.split()[0],
         "scope": "encoder inference on one real dataset batch",
-        "profile": asdict(result),
     }
 
 
@@ -157,7 +161,8 @@ def run(config: ProfileConfig) -> None:
             count_flops=config.count_flops,
             doy=batch.get("doy"),
         )
-    record = _record(config, preset, selected_bands, sample, result)
+    record = _record(config, preset, selected_bands, sample, model)
+    record["profile"] = asdict(result)
     doy = batch.get("doy")
     if doy is not None:
         record["doy_sha256"] = hashlib.sha256(doy.detach().cpu().numpy().tobytes()).hexdigest()
