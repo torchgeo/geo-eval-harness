@@ -136,6 +136,52 @@ def test_wrapped_cache_provenance_includes_the_underlying_adapter(monkeypatch) -
     assert sample_cache._source_digest(ToySegmentation()) == plain
 
 
+def test_source_digest_tracks_wrapper_canonicalization_and_remapping(monkeypatch) -> None:
+    from geo_eval_harness.datasets import (
+        _tile_pairs,
+        _transforms,
+        geobench_v2,
+        kuro_siwo,
+        loveda,
+        openearthmap_sar,
+    )
+
+    v2 = geobench_v2.GeoBenchv2.__new__(geobench_v2.GeoBenchv2)
+    v2._inner = ToySegmentation()
+    v2._chained = geobench_v2._ChainedTransform(kuro_siwo.KuroSiwo().canonicalize_sample, None)
+
+    tiles = _tile_pairs.UInt8TilePairs(
+        [],
+        8,
+        openearthmap_sar.OpenEarthMapSAR.decode_mask,
+        _transforms.select_bands([0, 0], 1, None),
+    )
+
+    class TransformHolder(Dataset):
+        def __init__(self, transforms):
+            self.transforms = transforms
+
+    cases = [
+        (v2, kuro_siwo),
+        (tiles, openearthmap_sar),
+        (tiles, _transforms),
+        (TransformHolder(loveda._remap_labels), loveda),
+    ]
+    plain = sample_cache._source_digest(ToySegmentation())
+    source = sample_cache.inspect.getsource
+    for dataset, target_module in cases:
+        before = sample_cache._source_digest(dataset)
+        monkeypatch.setattr(
+            sample_cache.inspect,
+            "getsource",
+            lambda module, m=target_module: (
+                source(module) + "\n# changed\n" if module is m else source(module)
+            ),
+        )
+        assert sample_cache._source_digest(dataset) != before
+        assert sample_cache._source_digest(ToySegmentation()) == plain
+
+
 @pytest.mark.parametrize("mode", ["host", "gpu", "disk"])
 def test_sample_cache_preserves_snapshot_dates(tmp_path, mode: str) -> None:
     class DatedSamples(Dataset):

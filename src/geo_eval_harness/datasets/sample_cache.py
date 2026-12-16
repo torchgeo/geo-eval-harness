@@ -39,6 +39,15 @@ logger = logging.getLogger(__name__)
 SampleCacheMode = Literal["none", "disk", "host", "gpu"]
 _FORMAT_VERSION = 1
 _LOCK_STALE_SECONDS = 6 * 3600
+_SOURCE_ATTRS = (
+    "dataset",
+    "_inner",
+    "_chained",
+    "canonicalize",
+    "decode_mask",
+    "transform",
+    "transforms",
+)
 
 
 def _mask_dtype(masks: torch.Tensor) -> np.dtype:
@@ -50,16 +59,37 @@ def _mask_dtype(masks: torch.Tensor) -> np.dtype:
     return np.dtype(np.int64)
 
 
+def _source_objects(dataset: Dataset[Any]) -> list[Any]:
+    """Collect the classes and callables that produce or transform samples for ``dataset``."""
+    objects: list[Any] = []
+    seen_ids: set[int] = set()
+    queue: list[object] = [dataset]
+    while queue:
+        obj = queue.pop()
+        if obj is None or id(obj) in seen_ids:
+            continue
+        seen_ids.add(id(obj))
+        if isinstance(obj, (list, tuple)):
+            queue.extend(obj)
+            continue
+        if inspect.isroutine(obj) or isinstance(obj, type):
+            objects.append(obj)
+            owner = getattr(obj, "__self__", None)
+            if owner is not None:
+                objects.append(owner if isinstance(owner, type) else type(owner))
+            continue
+        objects.append(type(obj))
+        queue.extend(
+            child for attr in _SOURCE_ATTRS if (child := getattr(obj, attr, None)) is not None
+        )
+    return objects
+
+
 def _source_digest(dataset: Dataset[Any]) -> str:
-    """Hash the code that produces samples: the dataset's module and the loading transforms."""
+    """Hash the code that produces samples: dataset wrappers, transforms, and loading."""
     digest = hashlib.sha256()
-    objects = [type(dataset)]
-    inner = getattr(dataset, "dataset", None)
-    while isinstance(inner, Dataset):
-        objects.append(type(inner))
-        inner = getattr(inner, "dataset", None)
     seen = set()
-    for obj in [*objects, loading]:
+    for obj in [*_source_objects(dataset), loading]:
         module = inspect.getmodule(obj) or obj
         if module in seen:
             continue

@@ -15,7 +15,11 @@ _GRAY_MAX = 255
 
 
 class CaFFe(_V2Dataset):
-    """Grayscale calving-front segmentation (4 classes), served as a 3-channel RGB-like image.
+    """Grayscale calving-front segmentation (3 classes), served as a 3-channel RGB-like image.
+
+    Classes: rock, glacier, ocean/ice melange. GeoBench V2 labels N/A pixels as 0 and shifts real
+    classes to 1..3; :meth:`canonicalize_sample` maps 0 to ``ignore_label`` and 1..3 to 0..2 so
+    N/A pixels are excluded from loss and metrics.
 
     The imagery is single-channel SAR amplitude. Every model gets the same input by repeating the
     gray channel into ``red``/``green``/``blue`` band specs without wavelengths, like the RGB-only
@@ -26,7 +30,9 @@ class CaFFe(_V2Dataset):
 
     name = "caffe"
     task = "segmentation"
-    num_classes = 4
+    num_classes = 3
+    no_data_label = 0
+    ignore_label = 255
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 
@@ -53,7 +59,11 @@ class CaFFe(_V2Dataset):
 
     @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
-        """Repeat the ``(1, H, W)`` gray image into one identical channel per selected band."""
+        """Repeat the ``(1, H, W)`` gray image per selected band and ignore N/A mask pixels."""
         image = torch.as_tensor(sample["image"])
         sample["image"] = image.repeat(self._copies, *([1] * (image.ndim - 1)))
+        mask = sample.get("mask")
+        if mask is not None:
+            mask = torch.as_tensor(mask)
+            sample["mask"] = torch.where(mask == self.no_data_label, self.ignore_label, mask - 1)
         return sample
