@@ -182,6 +182,64 @@ def test_sweep_trains_from_images_without_a_cache() -> None:
     assert metrics["mIoU"] == pytest.approx(best, abs=1e-6)
 
 
+def test_sweep_isolates_diverged_head_and_per_head_grad_scaler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One diverged or overflowing head must not abort or skip updates for healthy heads."""
+    images, masks = _data()
+    probe = _probe(2)
+    loader = DataLoader(TensorDataset(images, masks), batch_size=3)
+    cache = probe.extract_segmentation_features(loader, cache_dtype=torch.float32)
+    initial_head1 = [p.detach().clone() for p in probe.sweep_head.head_parameters(1)]
+
+    # Corrupt head 0 to NaN and simulate head 0's GradScaler skipping its step on overflow.
+    with torch.no_grad():
+        probe.sweep_head.weight[0].fill_(float("nan"))
+    solver = _solver(probe, [1.0, 1e-2], [0.0])
+    head0_stepped = False
+
+    def skip_overflow(_optimizer: torch.optim.Optimizer) -> None:
+        nonlocal head0_stepped
+        head0_stepped = True
+
+    monkeypatch.setattr(solver.head_scalers[0], "step", skip_overflow)
+    torch.manual_seed(0)
+    best = solver.fit_cached(cache, val_cache=cache, batch_size=3, epochs=2, verbose=False)
+
+    assert head0_stepped
+    assert best is not None
+    assert math.isfinite(best)
+    assert solver.selected_head == 1
+    assert all(
+        math.isnan(epoch[0]) and math.isfinite(epoch[1]) for epoch in solver.head_val_history
+    )
+    assert all(math.isfinite(record.train_loss) for record in solver.epoch_history)
+    metrics = solver.evaluate_cached(cache, batch_size=3)
+    assert metrics["mIoU"] == pytest.approx(best, abs=1e-6)
+
+    # Head 1 must match a solo run trained from the exact same initialization.
+    solo = _probe(1)
+    solo.backbone.load_state_dict(probe.backbone.state_dict())
+    with torch.no_grad():
+        for param, value in zip(solo.sweep_head.head_parameters(0), initial_head1, strict=True):
+            param.copy_(value)
+    solo_solver = _solver(solo, [1e-2], [0.0])
+    torch.manual_seed(0)
+    solo_solver.fit_cached(cache, val_cache=cache, batch_size=3, epochs=2, verbose=False)
+    assert [epoch[0] for epoch in solo_solver.head_val_history] == pytest.approx(
+        [epoch[1] for epoch in solver.head_val_history], abs=1e-6
+    )
+
+    # If every head produces non-finite validation logits, evaluation still fails loudly.
+    all_bad = _probe(2)
+    with torch.no_grad():
+        all_bad.sweep_head.weight[0].fill_(float("nan"))
+        all_bad.sweep_head.weight[1].fill_(float("inf"))
+    all_bad_solver = _solver(all_bad, [1.0, 1e-2], [0.0])
+    with pytest.raises(FloatingPointError, match="All sweep heads produced non-finite"):
+        all_bad_solver.evaluate_cached(cache, batch_size=3)
+
+
 @pytest.mark.parametrize(
     "device",
     [
@@ -290,8 +348,10 @@ def test_build_returns_a_sweep_solver_with_the_protocol_config() -> None:
     assert probe.sweep_head is not None
     assert probe.sweep_head.n_heads == 6
     assert [
-        (g["lr"], g["weight_decay"]) for g in solver.optimizer.param_groups
+        (opt.param_groups[0]["lr"], opt.param_groups[0]["weight_decay"])
+        for opt in solver.head_optimizers
     ] == config.sweep_grid
+    assert len(solver.head_scalers) == 6
     assert config.method == "seg-patch_linear-std-sweep6"
 
 
