@@ -4,6 +4,10 @@ Changelog
 Unreleased
 ----------
 
+* ``kuro_siwo`` has 3 classes, no water, permanent water and flood, and its no-data pixels are ignored in the loss and metrics.
+
+* The ranking explorer, the results explorer, and the workflow that regenerated them are removed. Model rankings are published on the `SatML leaderboard <https://research.taylorgeospatial.org/satml-leaderboard/>`__.
+
 * ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
 
 * Runs with only few-shot episodes pending embed just the episodes' training samples and the test split on datasets that list their labels without reading images: the single-label GeoBench V1 sets, So2Sat and ForestNet from GeoBench V2, EuroSAT, EuroSAT-SAR, EuroSAT-L, RESISC45, UC Merced, AID, and Infra-Bench CLS.
@@ -24,7 +28,7 @@ Unreleased
 
 * ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
 
-* CrossEarth-SAR presets run segmentation in float32 (``amp: off``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
+* CrossEarth-SAR presets run segmentation in float32 (``amp: "off"``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
 
 * ``clip/remoteclip_rn50`` defaults to ``pool: mean`` (2048-d averaged features) instead of the 1024-d attention-pooled projection.
 

@@ -2,7 +2,8 @@
 
 Write dataset records and ``index.json`` to ``src/geo_eval_harness/_static/_dataset_geography/``.
 
-Use the registry so newly added datasets appear in the store.
+Records with coordinates use Natural Earth country boundaries. The extractor downloads
+the ZIP to the user cache if it is missing. ``--check`` reads packaged records offline.
 
 Usage::
 
@@ -10,7 +11,7 @@ Usage::
     python scripts/extract_dataset_geography.py --all
 
     # regenerate a single dataset without rescanning everything
-    python scripts/extract_dataset_geography.py --dataset m-eurosat
+    python scripts/extract_dataset_geography.py --dataset eurosat-spatial
 
     # report coverage without touching the store
     python scripts/extract_dataset_geography.py --check

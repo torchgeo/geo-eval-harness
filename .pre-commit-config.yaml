@@ -13,13 +13,10 @@ repos:
       - id: check-json
       - id: sort-simple-yaml
       - id: pretty-format-json
-        exclude: ^(docs/_static/_results_snapshots/|src/geo_eval_harness/_static/_dataset_geography/)
+        exclude: ^src/geo_eval_harness/_static/_dataset_geography/
       - id: debug-statements
       - id: check-added-large-files
         args: ["--maxkb=2000"]
-        # The results explorer and its snapshots are generated artifacts that
-        # inline every result row; they are legitimately tens of MB.
-        exclude: ^docs/_static/(_results_snapshots/.*\.json|results-explorer\.html)$
       - id: check-merge-conflict
       - id: trailing-whitespace
       - id: requirements-txt-fixer

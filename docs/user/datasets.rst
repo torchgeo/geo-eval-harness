@@ -86,11 +86,9 @@ The :doc:`/api/cli` accepts one or more dataset names. Collection aliases are av
 
 .. code-block:: console
 
-   $ geo-eval-harness download m-eurosat burn_scars resisc45            # selected datasets
-   $ geo-eval-harness download geobench_v1                              # all six V1 datasets
-   $ geo-eval-harness download geobench_v1 --datasets m-eurosat         # V1 subset
+   $ geo-eval-harness download eurosat-spatial flair2                   # selected datasets
    $ geo-eval-harness download geobench_v2                              # default V2 set
-   $ geo-eval-harness download geobench_v2 --datasets benv2,burn_scars  # V2 subset
+   $ geo-eval-harness download geobench_v2 --datasets flair2            # V2 subset
    $ geo-eval-harness download eurosat                                  # torchgeo EuroSAT
    $ geo-eval-harness download eurosat-sar                              # Sentinel-1 imagery and both splits
    $ geo-eval-harness download resisc45                                 # torchgeo RESISC45
@@ -238,8 +236,6 @@ V2 datasets are stored as ``.tortilla`` files hosted under ``aialliance/<name>``
      ``forestnet`` (V2) — the same Landsat-8 chips and split, repackaged
      by GeoBench V2; the only pair here with identical data.
 
-   The :doc:`results explorer <results-explorer>` and :doc:`ranking explorer <ranking_explorer>` label each of these datasets with its GeoBench version.
-
 GeoBench V2 — segmentation
 --------------------------
 
@@ -252,7 +248,7 @@ CLI name             #cls   bands notes                                        C
 ``dynamic_earthnet`` 7      16    Planet + Sentinel-2; needs a Planet band     :class:`~geo_eval_harness.datasets.DynamicEarthNet`
 ``flair2``           13     5     aerial RGB + NIR + elevation                 :class:`~geo_eval_harness.datasets.FLAIR2`
 ``fotw``             3      4     Fields of the World; unknown (3) ignored     :class:`~geo_eval_harness.datasets.FieldsOfTheWorld`
-``kuro_siwo``        4      3     SAR ``vv`` / ``vh`` + DEM (no RGB triplet)   :class:`~geo_eval_harness.datasets.KuroSiwo`
+``kuro_siwo``        3      3     SAR ``vv`` / ``vh`` + DEM; no-data ignored   :class:`~geo_eval_harness.datasets.KuroSiwo`
 ``pastis``           20     16    Sentinel-2 + Sentinel-1 (multi-modal)        :class:`~geo_eval_harness.datasets.PASTIS`
 ``spacenet2``        2      9     WorldView 8-band + pan                       :class:`~geo_eval_harness.datasets.SpaceNet2`
 ``spacenet7``        2      3                                                  :class:`~geo_eval_harness.datasets.SpaceNet7`
@@ -309,7 +305,7 @@ than being silently omitted.
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model imagestats --dataset ucmerced --device cpu
+   $ geo-eval-harness run --model imagestats --dataset ucmerced --device cpu --output-dir outputs/dataset_smoke
 
 ``hotosm_buildings`` provides binary building segmentation on RGB imagery. See `HOTOSM buildings — segmentation`_ for its training subset, split definitions, download, and memory requirements.
 
@@ -338,7 +334,7 @@ Membership is fixed, paired by basename, and ordered numerically. Missing or une
 
    $ geo-eval-harness download openearthmap-sar
    $ geo-eval-harness run --config docs/examples/openearthmap-sar-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/openearthmap-sar-run.yaml
+   $ geo-eval-harness run --config docs/examples/openearthmap-sar-run.yaml --output-dir outputs/dataset_smoke
 
 The :download:`example config </examples/openearthmap-sar-run.yaml>` uses a randomly initialized ResNet-18 with a linear segmentation head as a no-weight-download smoke configuration, not a published accuracy baseline.
 
@@ -370,7 +366,7 @@ Membership follows the official CSVs; missing files and CSVs with the wrong chip
 
    $ geo-eval-harness download sen1floods11-s1
    $ geo-eval-harness run --config docs/examples/sen1floods11-s1-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/sen1floods11-s1-run.yaml
+   $ geo-eval-harness run --config docs/examples/sen1floods11-s1-run.yaml --output-dir outputs/dataset_smoke
 
 Either id downloads the shared data: the 1,293 TIFFs referenced by the three split CSVs plus the CSVs, about **1.7 GB**, from ``https://storage.googleapis.com/sen1floods11/v1.1/`` over plain HTTPS (no ``gsutil``). Upstream publishes no checksums, so each file is verified against the packaged ``checksums/sen1floods11.sha256`` manifest. Re-running the download re-hashes local files and fetches only missing or corrupt ones. The :download:`example config </examples/sen1floods11-s1-run.yaml>` uses a randomly initialized ResNet-18 with a linear segmentation head as a no-weight-download smoke configuration, not a published accuracy baseline; :download:`sen1floods11-s2-run.yaml </examples/sen1floods11-s2-run.yaml>` is the S2 equivalent.
 
@@ -401,7 +397,7 @@ Missing files, invalid raster dimensions or dtypes, and labels outside ``0..3`` 
 
    $ geo-eval-harness download bright-post-sar
    $ geo-eval-harness run --config docs/examples/bright-post-sar-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/bright-post-sar-run.yaml
+   $ geo-eval-harness run --config docs/examples/bright-post-sar-run.yaml --output-dir outputs/dataset_smoke
 
 The :download:`example config </examples/bright-post-sar-run.yaml>` uses a randomly initialized ResNet-18 with a linear segmentation head as a smoke configuration that downloads no weights; it is not an accuracy baseline.
 
@@ -428,7 +424,7 @@ The data is torchgeo's ``OSCD`` layout under ``data/oscd-post/``. Only ``<city>/
 
    $ geo-eval-harness download oscd-post
    $ geo-eval-harness run --config docs/examples/oscd-post-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/oscd-post-run.yaml
+   $ geo-eval-harness run --config docs/examples/oscd-post-run.yaml --output-dir outputs/dataset_smoke
 
 The :download:`example config </examples/oscd-post-run.yaml>` uses a randomly initialized ResNet-18 with a linear head as a no-weight-download smoke test. The download is about 490 MB. torchgeo verifies the SHA-256 digests and extracts the archives, which leaves 1.2 GB on disk.
 
@@ -499,7 +495,7 @@ The classes, in model output order, are background, building, road, water, barre
 
    $ geo-eval-harness download loveda
    $ geo-eval-harness run --config docs/examples/loveda-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/loveda-run.yaml
+   $ geo-eval-harness run --config docs/examples/loveda-run.yaml --output-dir outputs/dataset_smoke
 
 The download fetches the MD5-verified ``Train.zip`` (4.0 GB) and ``Val.zip`` (2.4 GB) from `Zenodo record 5706578 <https://zenodo.org/records/5706578>`__ through torchgeo and needs about 13 GB of disk. The unlabeled ``Test.zip`` is not downloaded. The :download:`example config </examples/loveda-run.yaml>` is a no-weight-download smoke configuration, not an accuracy baseline.
 
@@ -516,13 +512,13 @@ Selecting datasets
 ------------------
 
 Repeat ``--dataset`` for multiple selections, or use ``--dataset all`` to
-evaluate every registered dataset. YAML accepts ``datasets: [m-eurosat, caffe]``:
+evaluate every registered dataset. YAML accepts ``datasets: [eurosat-spatial, flair2]``:
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset m-eurosat
-   $ geo-eval-harness run --model timm/resnet18 --dataset burn_scars --dataset pastis --dataset flair2
-   $ geo-eval-harness run --model timm/resnet18 --dataset all
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/examples
+   $ geo-eval-harness run --model timm/resnet18 --dataset burn_scars --dataset pastis --dataset flair2 --output-dir outputs/examples
+   $ geo-eval-harness run --model timm/resnet18 --dataset all --output-dir outputs/examples
 
 For classification datasets, a single-label sample's ``label`` is an integer index into ``class_names``; for multilabel datasets it is a multi-hot vector of length ``num_classes``.
 
@@ -549,7 +545,7 @@ distinguishable.
 .. code-block:: console
 
    $ # All 13 Sentinel-2 bands on EuroSAT with a pretrained timm ResNet-18
-   $ geo-eval-harness run --model timm/resnet18 --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model timm/resnet18 --dataset eurosat-spatial --bands all --output-dir outputs/examples
 
 Multi-modality (V2)
 -------------------
@@ -577,14 +573,12 @@ Every optical band declares its sensor's center wavelength in ``wavelength_um``;
 Data partitions
 ---------------
 
-V1 datasets, ``hotosm_buildings``, and ``open_cities`` support ``--partition``. HOTOSM and Open Cities use fixed training subsets by default; ``full`` selects their complete training splits. For V1, ``--partition`` selects a distributed partition JSON file. Other datasets reject non-default values.
+``hotosm_buildings``, ``open_cities``, and GeoBench V1 datasets support ``--partition``; other datasets reject non-default values. ``hotosm_buildings`` and ``open_cities`` train on fixed subsets under ``default`` (5,000 and 10,000 tiles, respectively) and use their complete training splits under ``full``:
 
 .. code-block:: console
 
-   $ # Train on 1% of the V1 training split, write to a separate CSV
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --partition 0.01x_train --output results/1pct.csv
+   $ # Train on the complete HOTOSM training split instead of the 5,000-tile default subset
+   $ geo-eval-harness run --model timm/resnet18 --dataset hotosm_buildings --partition full \
+       --output-dir outputs/hotosm-full
 
-Common partition values: ``default``, ``0.01x_train``, ``0.02x_train``,
-``0.05x_train``, ``0.10x_train``, ``0.20x_train``, ``0.50x_train``,
-``1.00x_train``.  The exact set available depends on which partition
-JSON files ship with the dataset.
+For GeoBench V1 datasets, ``--partition`` selects a distributed partition JSON file. Common V1 values are ``default``, ``0.01x_train``, ``0.02x_train``, ``0.05x_train``, ``0.10x_train``, ``0.20x_train``, ``0.50x_train``, and ``1.00x_train``, depending on the partition JSON files shipped with the dataset.

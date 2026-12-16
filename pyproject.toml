@@ -75,7 +75,6 @@ optional-dependencies.all = [
   "geo-eval-harness[olmoearth]",
 ]
 optional-dependencies.dev = [
-  "evaluma>=0.3",           # Ranking backend for scripts/regen_leaderboard.py.
   "geo-eval-harness[lora]", # Tests exercise the optional LoRA segmentation path.
   "mdformat>=0.7.22",
   "pre-commit>=4.3",

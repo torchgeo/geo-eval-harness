@@ -15,10 +15,10 @@ All evaluation runs append rows to CSV files under ``results/`` (or ``--output-d
      - Classification and segmentation metrics — appended on each metrics run.
    * - ``results/profiles/``
      - ``profile``
-     - Throughput/latency/param-count measurements — one-time per model+hardware.
+     - Throughput, latency, and parameter count for each model and classification dataset.
    * - ``results/intrinsic_dim/``
      - ``intrinsic_dim``
-     - Intrinsic-dimension and feature-spectrum estimates — one-time per model.
+     - Intrinsic-dimension and feature-spectrum estimates for each model, classification dataset, and selected split.
    * - ``results/few_shot/``
      - ``linear-fewshot`` (and ``-std``)
      - Few-shot linear probe episodes, one row each.
@@ -26,11 +26,7 @@ All evaluation runs append rows to CSV files under ``results/`` (or ``--output-d
      - Compute-cost schema
      - Per-sample GFLOPs, parameter counts, and timing from ``geo-eval-harness flops``, plus curated sweep notes, coverage, and provenance.
 
-Profile and intrinsic-dim rows are one-time model+hardware measurements, so
-they are kept out of the metrics file: rerunning a classification sweep
-(new dataset, fixed metric, etc.) only touches ``results/models/``, instead
-of also rewriting/diffing the expensive one-off profile and intrinsic-dim
-rows every time.
+``run`` writes ``profile`` and ``intrinsic_dim`` rows only for classification datasets and only when the corresponding pass is enabled. The standalone ``profile`` command writes JSON instead.
 
 Sample rows
 -----------
@@ -40,33 +36,11 @@ These illustrative rows show selected columns; they are not benchmark measuremen
 .. code-block:: text
 
    dataset,method,metric_name,metric_value,ci_lower,ci_upper,feature_dim,best_c,n_train,n_val,n_test,seed,model,name,normalization,image_size,interpolation,partition,bands,num_classes
-   m-eurosat,knn5,accuracy,0.8234,0.8123,0.8345,512,,21600,5400,5400,0,geo_eval_harness.models.RCFBench,rcf,bandspec_zscore,224,bilinear,default,rgb,10
-   m-eurosat,linear,accuracy,0.8567,0.8461,0.8673,512,0.1,21600,5400,5400,0,geo_eval_harness.models.RCFBench,rcf,bandspec_zscore,224,bilinear,default,rgb,10
-   burn_scars,seg-fpn,mIoU,0.6234,0.0,0.0,768,,1000,200,300,0,geo_eval_harness.models.TimmPatchBenchModel,resnet50,bandspec_zscore,224,bilinear,default,rgb,2
+   eurosat-spatial,knn5,accuracy,0.823,0.801,0.846,512,,16200,5400,5400,0,geo_eval_harness.models.RCFBench,rcf,bandspec_zscore,224,bilinear,default,rgb,10
+   eurosat-spatial,linear,accuracy,0.857,0.835,0.878,512,0.1,16200,5400,5400,0,geo_eval_harness.models.RCFBench,rcf,bandspec_zscore,224,bilinear,default,rgb,10
+   flair2,seg-upernet,mIoU,0.623,0.611,0.635,3840,,4049,1022,3022,0,geo_eval_harness.models.TimmPatchBenchModel,resnet50,bandspec_zscore,224,bilinear,default,rgb,13
 
-Datasets emit unnormalized tensors; each model wrapper normalizes inside
-:meth:`~geo_eval_harness.models.BenchModel.normalize_inputs` according to
-the strategy selected by ``input.normalization``. The CSV retains the internal
-names below: ``dataset`` maps to ``bandspec_zscore``, ``model`` to ``model_native``,
-and ``none`` to ``identity``.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 25 75
-
-   * - Strategy
-     - Behavior
-   * - ``bandspec_zscore``
-     - Per-channel z-score using ``BandSpec`` mean/std (default).
-   * - ``model_native``
-     - Convert to the wrapper's ``expected_input_unit``, then apply any
-       ``pretrain_mean`` / ``pretrain_std`` declared on the class.
-   * - ``minmax``
-     - Scale each channel to ``[0, 1]`` from BandSpec min/max.
-   * - ``minmax_zscore``
-     - Min-max scaling, then z-scoring with the correspondingly scaled dataset mean/std.
-   * - ``identity``
-     - No rescaling (for models that use raw inputs or whose forward owns normalization).
+Datasets return raw tensors, and each model wrapper handles normalization before or inside its forward pass according to ``input.normalization`` or its own fixed preprocessing. The CSV ``normalization`` column records the internal strategy name from :ref:`input-normalization` (``bandspec_zscore``, ``model_native``, ``minmax``, ``minmax_zscore``, or ``identity``), or the wrapper's ``fixed_normalization`` label when one is declared. One exception to note is :class:`~geo_eval_harness.models.TimmPatchBenchModel`: setting ``model.kwargs.input_normalization`` to ``imagenet``, ``timm_default``, or ``none`` overrides the transform that runs without changing this recorded column.
 
 Method values
 -------------
@@ -99,7 +73,7 @@ CSV schema
 ====================== ============================================================
 Column                 Description
 ====================== ============================================================
-``dataset``            Dataset CLI name (e.g. ``m-eurosat``).
+``dataset``            Dataset CLI name (e.g. ``eurosat-spatial``).
 ``method``             Probe or measurement name; see `Method values`_.
 ``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``, ``id_<estimator>_<split>`` for intrinsic-dimension rows, ``spectrum_<metric>_<split>`` for feature-spectrum rows, ``IoU_class_<index>`` for per-class IoU rows, or the measurement name on ``profile`` rows, such as ``gflops``).
 ``metric_value``       Point estimate.
@@ -116,7 +90,7 @@ Column                 Description
 ``seed``               RNG seed used for the run.
 ``model``              Fully-qualified class from the resolved preset's ``target``.
 ``name``               Human-readable model name from the resolved preset.
-``normalization``      Strategy applied by the model wrapper (see table above).
+``normalization``      Recorded normalization strategy (internal name from :ref:`input-normalization`, or ``fixed_normalization`` when a wrapper declares one). For :class:`~geo_eval_harness.models.TimmPatchBenchModel`, setting ``model.kwargs.input_normalization`` to ``imagenet``, ``timm_default``, or ``none`` bypasses shared preprocessing without changing this column.
 ``image_size``         Input resize size (``None`` if no resizing).
 ``interpolation``      Resize interpolation mode.
 ``partition``          Dataset training partition, such as ``default`` or ``full``.
@@ -189,7 +163,7 @@ Column                       Value on a segmentation row
 ``early_stopping_patience``  ``segmentation.early_stopping_patience``; empty when off.
 ============================ ==========================================================
 
-The setup columns join the de-duplication key of ``geo_eval_harness.results.load_results``, which excludes ``config_hash``. Runs with different training setups remain distinct. Numeric setup columns compare by value (``1e-3`` equals ``0.001``). Linear-probe rows with ``merge_val`` false also remain distinct from rows refit on train plus validation, and the ranking explorer ranks only the refit rows. Resume uses the configuration hash.
+The setup columns join the de-duplication key of ``geo_eval_harness.results.load_results``, which excludes ``config_hash``. Runs with different training setups remain distinct. Numeric setup columns compare by value (``1e-3`` equals ``0.001``). Linear-probe rows with ``merge_val`` false also remain distinct from rows refit on train plus validation. Resume uses the configuration hash.
 
 .. _segmentation-per-class-iou:
 
@@ -205,7 +179,9 @@ Per-epoch segmentation metrics
 
 Set ``output.epoch_metrics`` to a JSON Lines path to record segmentation training curves. Lines are appended, and parent directories are created. The file is output only, so it does not change ``config_hash`` or resume.
 
-Each epoch appends one ``"event": "epoch"`` line as soon as it completes, so a failed run keeps the epochs it finished. A completed fit then appends one ``"event": "selected"`` line. Every line carries ``run_id`` (unique per fit), ``timestamp`` (UTC), and the result-row identity ``dataset``, ``name``, ``method``, ``bands``, ``partition``, ``image_size``, ``seed``, and ``config_hash``. Join curves to result rows on ``config_hash`` and ``method``; use ``run_id`` to separate repeated runs.
+Each epoch appends one ``"event": "epoch"`` line as soon as it completes, so a failed run keeps the epochs it finished. A completed fit then appends one ``"event": "selected"`` line. Every line carries ``run_id`` (unique per fit), ``timestamp`` (UTC), and the result fields ``dataset``, ``name``, ``method``, ``bands``, ``partition``, ``image_size``, ``seed``, and ``config_hash``.
+
+To match training curves to test scores, filter the CSV to ``metric_name == "mIoU"`` to exclude per-class rows, then join on ``dataset``, ``config_hash``, and ``method``. Include ``dataset`` because different datasets can share the same configuration hash. If you repeat a fit with the same settings, ``run_id`` distinguishes the curves in the JSON Lines file, but the CSV omits it, so you cannot always match each curve to a unique result row.
 
 ====================== ============================================================
 Epoch field            Description
@@ -248,7 +224,9 @@ all four files -- ``results/models/<name>.csv``,
    (dataset, method, model, name, normalization, image_size, interpolation,
     partition, bands, num_classes, res, pool, config_hash)
 
-Resume checks each method separately, so ``--methods linear`` never requires a KNN row. Profile and intrinsic-dimension passes do not change ``config_hash``; each requested metric must be present before a pass is skipped.
+Resume checks each method separately, so ``--methods linear`` never requires a KNN row. For ``profile`` and ``intrinsic_dim``, resume also checks which metrics are present. For example, adding a split requests its missing estimates without repeating estimates for completed splits.
+
+The hash excludes both optional measurement sections. Changing ``profile.n_measure`` or ``intrinsic_dim.max_samples`` leaves the metric names and hash unchanged, so ``--resume`` can reuse measurements made with the old settings. Use a fresh ``--output-dir`` to keep the measurements separate, or ``--no-resume`` to repeat all requested work and append the results.
 
 Resume requires an exact ``config_hash`` match. The hash covers the resolved model, preprocessing, and evaluation settings plus ``runtime.seed`` and ``runtime.batch_size``, since batch size can change floating-point results, and ``runtime.matmul_precision`` when it is not ``highest``. It excludes ``runtime.device``, ``classification.knn_device``, and ``runtime.workers``, so completed results and profile measurements are reused on another device or worker count; use ``--no-resume`` or a separate output file to remeasure performance.
 

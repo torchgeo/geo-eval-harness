@@ -376,7 +376,7 @@ class SegmentationConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_precision(self) -> "SegmentationConfig":
-        """Reject ``amp: off`` with a float16 feature cache, which would still overflow."""
+        """Reject ``amp: "off"`` with a float16 feature cache, which can still overflow."""
         if self.amp == "off" and self.uses_feature_cache and self.cache_dtype == "float16":
             raise ValueError(
                 "amp 'off' with cached frozen features requires cache_dtype 'float32'; a float16 "

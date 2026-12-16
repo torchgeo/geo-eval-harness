@@ -11,9 +11,9 @@ from .geobench_v2 import _V2Dataset
 class KuroSiwo(_V2Dataset):
     """SAR flood mapping segmentation (3 classes).
 
-    Classes: no water, permanent water, flood. GeoBench V2 labels no-data pixels as 0 and shifts
-    real classes to 1..3; :meth:`canonicalize_sample` maps 0 to ``ignore_label`` and 1..3 to 0..2
-    so no-data pixels are excluded from loss and metrics.
+    Classes: no water, permanent water, flood. Upstream puts its no-data label first (index 0);
+    :meth:`canonicalize_sample` maps it to ``ignore_label``, the default
+    ``segmentation.ignore_index``, so it is excluded from loss and metrics.
 
     Upstream provides three SAR dates and a static DEM. Its stacked output fails when SAR and DEM
     have different channel counts. Join post-event SAR and optional DEM as ``(C, H, W)`` instead,
@@ -56,7 +56,7 @@ class KuroSiwo(_V2Dataset):
 
     @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
-        """Join post-event SAR and optional DEM as ``(C, H, W)`` and ignore no-data mask pixels.
+        """Join post-event SAR and optional DEM into a ``(C, H, W)`` image and ignore no-data.
 
         Place ``image_post`` channels before ``image_dem`` and remove the original keys. Replace
         ``dem_no_data`` (-32768) pixels in ``image_dem`` with the mean of valid DEM pixels in the

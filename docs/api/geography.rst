@@ -9,7 +9,7 @@ The installed package includes geographic metadata for registered datasets. Look
 
    from geo_eval_harness.geography import load_geography, list_geography
 
-   record = load_geography("m-eurosat")
+   record = load_geography("eurosat-spatial")
    records = list_geography()
 
 Pass ``store_dir`` to read a separate store.
@@ -36,7 +36,7 @@ Pass ``store_dir`` to read a separate store.
 Store generation
 ----------------
 
-See :doc:`/user/contribute_dataset` for generating and committing dataset records.
+See :ref:`dataset-geography-extraction` for supported coordinate layouts, an example reader for a new dataset, and how to prepare the country boundaries for offline extraction.
 
 .. autofunction:: extract_geography
 .. autofunction:: write_record
