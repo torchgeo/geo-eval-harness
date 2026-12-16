@@ -255,7 +255,8 @@ class MockKuroSiwo:
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         sample: dict[str, torch.Tensor] = {
             "invalid_data": torch.ones(1, self.h, self.w, dtype=torch.long),
-            "mask": torch.zeros(self.h, self.w, dtype=torch.long),
+            # Upstream class indices: 0 no data, 1 no water, 2 permanent water, 3 flood.
+            "mask": torch.arange(self.h * self.w).reshape(self.h, self.w) % 4,
         }
         if "sar" in self.band_order:
             sar_c = len(self.band_order["sar"])
@@ -316,6 +317,12 @@ class TestKuroSiwoCanonicalization:
         mocked_kuro_siwo.assert_called_once()
         assert mocked_kuro_siwo.call_args.kwargs["time_step"] == ["post"]
         assert mocked_kuro_siwo.call_args.kwargs["return_stacked_image"] is False
+
+    @pytest.mark.usefixtures("mocked_kuro_siwo")
+    def test_no_data_is_ignored_and_classes_shift(self) -> None:
+        mask = get_bench_dataset_class("kuro_siwo")().get_dataset("train")[0]["mask"]
+        expected = torch.tensor([255, 0, 1, 2]).repeat(64).reshape(16, 16)
+        torch.testing.assert_close(mask, expected)
 
     def test_resize_runs_after_canonicalization(self, mocked_kuro_siwo: MagicMock) -> None:
         """Resize needs a single image tensor, not separate modality keys."""
