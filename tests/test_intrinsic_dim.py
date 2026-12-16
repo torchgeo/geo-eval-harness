@@ -235,17 +235,17 @@ class TestDropZeroDistanceRows:
         out = _drop_zero_distance_rows(X)
         torch.testing.assert_close(out, X)
 
-    def test_duplicate_neighbors_are_removed_without_losing_unique_rows(
+    def test_duplicate_neighbors_keep_one_representative(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         X = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [3.0, 0.0], [7.0, 0.0]])
         with caplog.at_level(logging.INFO):
             out = _drop_zero_distance_rows(X)
-        torch.testing.assert_close(out, X[[0, 3, 4]])
-        distances = torch.cdist(out, out)
+        torch.testing.assert_close(out, X[[0, 1, 3, 4]])
+        distances = torch.cdist(out, out, compute_mode="donot_use_mm_for_euclid_dist")
         distances.fill_diagonal_(float("inf"))
         assert (distances.min(dim=1).values > 0).all()
-        assert "dropped 2 rows" in caplog.text
+        assert "dropped 1 rows" in caplog.text
 
 
 class TestDegenerateManifoldError:
