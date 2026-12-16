@@ -72,10 +72,12 @@ optional-dependencies.all = [
   "geo-eval-harness[dev]",
   "geo-eval-harness[docs]",
   "geo-eval-harness[lora]",
+  "geo-eval-harness[mlm]",
   "geo-eval-harness[olmoearth]",
 ]
 optional-dependencies.dev = [
   "geo-eval-harness[lora]", # Tests exercise the optional LoRA segmentation path.
+  "geo-eval-harness[mlm]",  # Validate the optional model metadata integration.
   "mdformat>=0.7.22",
   "pre-commit>=4.3",
   "pyproject-fmt>=2.21",
@@ -97,6 +99,10 @@ optional-dependencies.docs = [
 ]
 optional-dependencies.lora = [
   "peft>=0.21", # LoRA segmentation fine-tuning.
+]
+optional-dependencies.mlm = [
+  "stac-model>=0.6,<0.7",
+  "torch>=2.8",           # PT2 archives with embedded MLM metadata.
 ]
 optional-dependencies.olmoearth = [
   "olmoearth-pretrain-minimal>=0.1.5", # OlmoEarth v1.3 weights require this version.

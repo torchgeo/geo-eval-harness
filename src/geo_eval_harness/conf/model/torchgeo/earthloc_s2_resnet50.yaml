@@ -1,5 +1,14 @@
 name: tgeo_earthloc_s2_resnet50
 target: geo_eval_harness.models.TorchGeoEarthLocBench
+mlm:
+  architecture: ResNet with MixVPR aggregator
+  description: Pretrained on RGB (B4, B3, B2). Embedding is the L2-normalized 4096-dimensional MixVPR descriptor of the ResNet-50 backbone. Inputs are bilinearly resized to 320 pixels. Model normalization divides by 255 then applies ImageNet mean and std. TorchGeo provides no checkpoint band list the harness can map, so the first convolution is adapted when the selected channel count is not 3.
+  # Matches desc_dim in the EarthLoc weights metadata and a random-init forward pass.
+  output_size: 4096
+  pretrained: true
+  pretrained_source: EarthLoc
+  publication: https://arxiv.org/abs/2403.06758
+  weights_url: https://hf.co/torchgeo/earthloc/resolve/5a47f9ba5f0ef5ce23dae5b48a6177cd9b400a21/earthloc-287af725.pth
 kwargs:
   factory: earthloc
   weights_class: EarthLoc_Weights

@@ -1,5 +1,15 @@
 name: tgeo_vits14_dinov2_s1grd_softcon
 target: geo_eval_harness.models.TorchGeoViTBench
+mlm:
+  input_adapter: torchgeo-checkpoint
+  architecture: Vision Transformer
+  description: Embedding is the mean of patch tokens after the final norm, excluding CLS. Positional embeddings interpolate to the run's patch grid and partial edge patches are zero-padded. Checkpoint consumes VV then VH. Model normalization converts backscatter to dB then applies the checkpoint z-score (mean -12.59 and -20.26, std 5.26 and 5.91). The bounded z-score then maps mean plus or minus two standard deviations to [0, 1].
+  # timm embed_dim. Pooling mean or cls keeps this width, while pool=both would double it.
+  output_size: 384
+  pretrained: true
+  pretrained_source: SSL4EO-S12
+  publication: https://arxiv.org/abs/2405.20462
+  weights_url: https://huggingface.co/wangyi111/softcon/resolve/bae909781911f8ec034b4b959992fae17b973c0c/B2_vits14_softcon_enc.pth
 kwargs:
   factory: vit_small_patch14_dinov2
   weights_class: ViTSmall14_DINOv2_Weights

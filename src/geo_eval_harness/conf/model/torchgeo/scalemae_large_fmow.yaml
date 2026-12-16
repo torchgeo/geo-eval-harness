@@ -1,5 +1,14 @@
 name: tgeo_scalemae_large_fmow
 target: geo_eval_harness.models.TorchGeoScaleMAEBench
+mlm:
+  architecture: Scale-MAE Vision Transformer
+  description: Requires exactly three ordered RGB bands. Embedding is the CLS token by default, or the mean of patch tokens when pool is mean, both 1024 wide. The positional grid is fixed to image_size, a multiple of 16, and conditioned on the ground-resolution scale res. Dataset overrides in this preset change res, image_size and pool but not the output width. Model normalization divides by 255 then applies ImageNet mean and std.
+  # ViT-L embed_dim. CLS and mean pooling are both this wide, including the per-dataset pool overrides.
+  output_size: 1024
+  pretrained: true
+  pretrained_source: fMoW
+  publication: https://arxiv.org/abs/2212.14532
+  weights_url: https://hf.co/isaaccorley/vit_large_patch16_224_fmow_rgb_scalemae/resolve/75650aaca720ef9c6638d16f5b4375f0022c56c9/vit_large_patch16_224_fmow_rgb_scalemae-386989c9.pth
 kwargs:
   factory: scalemae_large_patch16
   weights_class: ScaleMAELarge16_Weights

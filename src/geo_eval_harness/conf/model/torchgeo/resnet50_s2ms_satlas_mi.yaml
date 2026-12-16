@@ -1,5 +1,15 @@
 name: tgeo_resnet50_s2ms_satlas_mi
 target: geo_eval_harness.models.TorchGeoResNetBench
+mlm:
+  input_adapter: torchgeo-checkpoint
+  architecture: ResNet
+  description: Headless backbone with global average pooling of the last feature map. Checkpoint consumes Sentinel-2 B04, B03, B02, B05, B06, B07, B08, B11, B12 in that order. Model normalization converts to Sentinel-2 DN, rescales RGB to TCI, and divides all nine channels by 255.
+  # The fc layer is replaced by Identity, so the width is the final feature count.
+  output_size: 2048
+  pretrained: true
+  pretrained_source: SatlasPretrain
+  publication: https://arxiv.org/abs/2211.15660
+  weights_url: https://hf.co/torchgeo/satlas/resolve/081d6607431bf36bdb59c223777cbb267131b8f2/sentinel2_resnet50_mi_ms-da5413d2.pth
 kwargs:
   factory: resnet50
   weights_class: ResNet50_Weights

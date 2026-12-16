@@ -1,5 +1,14 @@
 name: tgeo_croma_base_s1
 target: geo_eval_harness.models.TorchGeoCromaBench
+mlm:
+  architecture: CROMA Vision Transformer
+  description: Single-modality CROMA path through the radar encoder. Embedding is the mean over encoder tokens passed through the GAP-FFN head. Input is VV and VH only, in dB under model normalization. Inputs are bilinearly resized to 120 pixels. Model normalization clips each channel to the dataset BandSpec mean plus or minus two standard deviations and rescales to [0, 1], so it depends on dataset statistics rather than fixed constants.
+  # Output width of the GAP-FFN head for the selected encoder.
+  output_size: 768
+  pretrained: true
+  pretrained_source: SSL4EO-S12
+  publication: https://arxiv.org/abs/2311.00566
+  weights_url: https://hf.co/torchgeo/croma/resolve/387883f08af79d777167519c57cd826eda89a16f/CROMA_base-0238d814.pt
 flops_band_config: sar
 kwargs:
   factory: croma_base

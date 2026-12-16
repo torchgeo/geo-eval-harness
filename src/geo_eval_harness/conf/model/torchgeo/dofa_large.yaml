@@ -1,5 +1,15 @@
 name: tgeo_dofa_large
 target: geo_eval_harness.models.TorchGeoDOFABench
+mlm:
+  input_adapter: dofa
+  architecture: DOFA Vision Transformer
+  description: Wavelength-conditioned encoder. Embedding is the mean of patch tokens followed by fc_norm. Wavelengths are bound from the selected dataset bands, with 3.75 as DOFA's SAR placeholder. Inputs are bilinearly resized to 224 pixels. The positional grid is 14x14 unless img_size resamples it. TorchGeo declares no Normalize for these weights.
+  # DOFA embed_dim, as forward_features returns one pooled vector.
+  output_size: 1024
+  pretrained: true
+  pretrained_source: SatlasPretrain, Five-Billion-Pixels, HySpecNet-11k
+  publication: https://arxiv.org/abs/2403.15356
+  weights_url: https://hf.co/torchgeo/dofa/resolve/b8db318b64a90b9e085ec04ba8851233c5893666/dofa_large_patch16_224-0ff904d3.pth
 kwargs:
   factory: dofa_large_patch16_224
   weights_class: DOFALarge16_Weights

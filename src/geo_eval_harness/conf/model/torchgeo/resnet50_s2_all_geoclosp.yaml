@@ -1,5 +1,15 @@
 name: tgeo_resnet50_s2all_geoclosp
 target: geo_eval_harness.models.TorchGeoResNetBench
+mlm:
+  input_adapter: torchgeo-checkpoint
+  architecture: ResNet
+  description: Headless backbone with global average pooling of the last feature map. Checkpoint consumes 13 Sentinel-2 bands in band-number order. A missing B10 is zero-filled. Model normalization converts to Sentinel-2 DN then applies division by 10000.
+  # The fc layer is replaced by Identity, so the width is the final feature count.
+  output_size: 2048
+  pretrained: true
+  pretrained_source: CrisisLandMark
+  publication: https://arxiv.org/abs/2507.10403
+  weights_url: https://huggingface.co/DarthReca/CLOSP-Visual/resolve/3bb8677c21dac56bea2dd7baa08d7871272db440/geoclosp-rn_s2_encoder-94c37f4a.pth
 kwargs:
   factory: resnet50
   weights_class: ResNet50_Weights

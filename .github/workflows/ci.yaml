@@ -280,7 +280,7 @@ jobs:
       - name: Install with the lowest direct dependency versions
         run: |
           uv venv --python 3.12 "$RUNNER_TEMP/lowest-env"
-          uv pip install --python "$RUNNER_TEMP/lowest-env/bin/python" --resolution lowest-direct .
+          uv pip install --python "$RUNNER_TEMP/lowest-env/bin/python" --resolution lowest-direct ".[mlm]"
       - name: Exercise installed CLI outside the checkout
         working-directory: ${{ runner.temp }}
         run: |

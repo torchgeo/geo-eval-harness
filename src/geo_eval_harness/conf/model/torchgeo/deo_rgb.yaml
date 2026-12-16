@@ -1,5 +1,14 @@
 name: tgeo_deo_swin_rgb
 target: geo_eval_harness.models.TorchGeoDEOBench
+mlm:
+  architecture: DEO Swin Transformer
+  description: Frozen-by-default DEO Swin-B using its rgb patch embedding. Embedding is the spatial mean of the final NHWC Swin map. Inputs are bilinearly resized to 224 pixels, and the size must be a multiple of 32. RGB mode requires ordered red, green, blue, or one or two stacked channels with a non-native normalization. Model normalization converts to reflectance and applies DEO-FM's fMoW RGB statistics.
+  # Wrapper asserts a final NHWC map with 1024 channels before the spatial mean.
+  output_size: 1024
+  pretrained: true
+  pretrained_source: fMoW, fMoW-Sentinel
+  publication: https://arxiv.org/abs/2602.19863
+  weights_url: https://huggingface.co/SolaireTheSun/DEO/resolve/43bcb822955b8ceb3ca44ee2c4c0e059002bc0f8/DEO_swin_b.pth
 kwargs:
   mode: rgb
   auto_resize: true
