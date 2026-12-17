@@ -188,30 +188,16 @@ def test_build_seg_probe_requires_spatial_layers(mock_backbone):
         )
 
 
-def test_build_seg_solver_uses_criterion_ignore_index(mock_backbone):
-    """Metrics inherit the loss ignore_index when no separate override is set."""
-    config = SegmentationConfig(layers=["layer1"], head="linear", ignore_index=7, scheduler="none")
-    _, solver = build_seg_probe_and_solver(
-        mock_backbone,
-        num_classes=NUM_CLASSES,
-        config=config,
-        device=torch.device("cpu"),
-    )
-    assert solver.ignore_index == 7
+def test_solver_rejects_loss_that_counts_ignored_pixels(mock_backbone):
+    probe = make_probe(mock_backbone, ["layer1"])
+    with pytest.raises(ValueError, match="ignore_index=255"):
+        SegmentationSolver(probe, NUM_CLASSES, device="cpu", criterion=nn.CrossEntropyLoss())
 
 
-@pytest.mark.parametrize("ignore_index", [0, NUM_CLASSES - 1])
-def test_build_seg_solver_rejects_ignore_index_that_is_a_class_id(
-    mock_backbone, ignore_index: int
-) -> None:
-    config = SegmentationConfig(layers=["layer1"], head="linear", ignore_index=ignore_index)
-    with pytest.raises(ValueError, match="ignore_index"):
-        build_seg_probe_and_solver(
-            mock_backbone,
-            num_classes=NUM_CLASSES,
-            config=config,
-            device=torch.device("cpu"),
-        )
+def test_solver_rejects_class_id_reserved_for_ignored_pixels(mock_backbone):
+    probe = make_probe(mock_backbone, ["layer1"])
+    with pytest.raises(ValueError, match="Class ID 255"):
+        SegmentationSolver(probe, 256, device="cpu")
 
 
 def test_probe_dry_run_exception_handling():
@@ -311,15 +297,12 @@ def test_solver_fit_and_evaluate(mock_backbone, dummy_data):
 
 
 @pytest.mark.parametrize("collect_confusions", [False, True])
-@pytest.mark.parametrize(
-    ("as_dict", "mask_4d", "ignore_index"), [(False, False, 255), (True, True, -1)]
-)
+@pytest.mark.parametrize(("as_dict", "mask_4d"), [(False, False), (True, True)])
 def test_solver_evaluation_parity(
     *,
     collect_confusions: bool,
     as_dict: bool,
     mask_4d: bool,
-    ignore_index: int,
 ) -> None:
     """Both paths reset metrics and preserve optional outputs in sample order."""
     predictions = torch.tensor(
@@ -340,7 +323,6 @@ def test_solver_evaluation_parity(
             [[255, 255, 255], [255, 255, 255]],
         ]
     )
-    masks[masks == 255] = ignore_index
     images = nn.functional.one_hot(predictions, num_classes=3).permute(0, 3, 1, 2).float()
     backbone = nn.Sequential(nn.Conv2d(3, 3, 1, bias=False))
     probe = SegmentationProbe(backbone, ["0"], num_classes=3)
@@ -349,7 +331,7 @@ def test_solver_evaluation_parity(
             nn.init.dirac_(module.weight)
             if module.bias is not None:
                 nn.init.zeros_(module.bias)
-    solver = SegmentationSolver(probe, num_classes=3, device="cpu", ignore_index=ignore_index)
+    solver = SegmentationSolver(probe, num_classes=3, device="cpu")
     loader = make_loader(images, masks, as_dict=as_dict, mask_4d=mask_4d)
     cache = probe.extract_segmentation_features(loader, cache_dtype=torch.float32)
 
@@ -374,7 +356,7 @@ def test_solver_evaluation_parity(
     assert not probe.training
     assert not probe.backbone.training
 
-    metric_args = {"num_classes": 3, "ignore_index": ignore_index}
+    metric_args = {"num_classes": 3, "ignore_index": 255}
     expected_metrics = {
         "mIoU": multiclass_jaccard_index(predictions, masks, average="macro", **metric_args).item(),
         "fw_IoU": multiclass_jaccard_index(
@@ -891,7 +873,7 @@ def test_solver_records_peak_cuda_memory_per_epoch() -> None:
 def test_epoch_tracker_train_miou_matches_torchmetrics() -> None:
     generator = torch.Generator().manual_seed(0)
     optimizer = torch.optim.SGD([nn.Parameter(torch.zeros(1))], lr=1.0)
-    tracker = _EpochTracker(1, optimizer, "cpu", NUM_CLASSES, ignore_index=255)
+    tracker = _EpochTracker(1, optimizer, "cpu", NUM_CLASSES)
     all_logits, all_masks = [], []
     for _ in range(3):
         logits = torch.randn(2, NUM_CLASSES, 6, 6, generator=generator)

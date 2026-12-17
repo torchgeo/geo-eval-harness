@@ -7,7 +7,7 @@ from typing import Any, ClassVar, override
 import torch
 from torch.utils.data import Dataset
 
-from .base import BandSpec
+from .base import IGNORE_INDEX, BandSpec
 from .geobench_v2 import GeoBenchv2, _V2Dataset
 
 
@@ -43,8 +43,7 @@ class PASTIS(_V2Dataset):
     """Sentinel-2 + SAR crop type segmentation (19 classes).
 
     Includes ascending and descending SAR orbit passes (``s1_asc``, ``s1_desc``). GeoBench V2
-    labels void pixels as 19; :meth:`canonicalize_sample` maps them to ``ignore_label``, the
-    default ``segmentation.ignore_index``, so they are excluded from loss and metrics.
+    labels void pixels as 19; :meth:`canonicalize_sample` maps them to ``IGNORE_INDEX``.
     """
 
     band_order_strategy = "by_sensor"
@@ -54,7 +53,6 @@ class PASTIS(_V2Dataset):
     task = "segmentation"
     num_classes = 19
     void_label = 19
-    ignore_label = 255
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1455, "val": 482, "test": 496}
 
@@ -64,7 +62,7 @@ class PASTIS(_V2Dataset):
         mask = sample.get("mask")
         if mask is not None:
             mask = torch.as_tensor(mask)
-            sample["mask"] = mask.masked_fill(mask == self.void_label, self.ignore_label)
+            sample["mask"] = mask.masked_fill(mask == self.void_label, IGNORE_INDEX)
         return sample
 
     @override

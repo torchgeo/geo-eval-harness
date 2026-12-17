@@ -12,6 +12,7 @@ import pandas as pd
 from geo_eval_harness.config.presets import ModelPreset
 from geo_eval_harness.config.run import FeatureProfileConfig, RunConfig
 from geo_eval_harness.config.schema import Adaptation, ClassificationConfig, SegmentationConfig
+from geo_eval_harness.datasets.base import IGNORE_INDEX
 from geo_eval_harness.intrinsic_dim import FEATURE_SPECTRUM_METRICS
 
 if TYPE_CHECKING:
@@ -109,7 +110,7 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
         segmentation = config.segmentation
         payload["segmentation"] = segmentation.model_dump(
             mode="json", exclude=_unset_segmentation_fields(segmentation)
-        ) | {"selection_protocol": "best-validation-miou"}
+        ) | {"ignore_index": IGNORE_INDEX, "selection_protocol": "best-validation-miou"}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 

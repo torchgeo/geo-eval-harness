@@ -77,7 +77,7 @@ What each sample must return
 
 * **Single-label classification** (``multilabel = False``): ``"image"`` of shape ``(C, H, W)`` and ``"label"`` as a scalar integer class index in ``0..num_classes - 1`` (for example ``tensor(2)``, stacking to ``(B,)`` in a batch).
 * **Multi-label classification** (``multilabel = True``): ``"image"`` of shape ``(C, H, W)`` and ``"label"`` as a 1-D multi-hot vector of length ``num_classes`` (for example ``tensor([1, 0, 1, 0])`` for classes 0 and 2 in a 4-class task, stacking to ``(B, num_classes)`` in a batch).
-* **Segmentation**: ``"image"`` of shape ``(C, H, W)`` (or ``(T, C, H, W)`` for multiple frames) and ``"mask"`` as an integer ``(H, W)`` tensor with class IDs ``0..num_classes - 1``. Remap nodata or unknown pixels to a separate ignore value (usually ``255``, the default ``segmentation.ignore_index``). See :file:`tests/test_loveda.py` for an example checking raw ``float32`` images, remapped ``int64`` masks, and channel order.
+* **Segmentation**: ``"image"`` of shape ``(C, H, W)`` (or ``(T, C, H, W)`` for multiple frames) and ``"mask"`` as an integer ``(H, W)`` tensor with class IDs ``0..num_classes - 1``. In the wrapper, map nodata or unknown pixels to ``IGNORE_INDEX`` (``255``) from ``geo_eval_harness.datasets.base``. For example, PASTIS uses ``19`` for void pixels, so its wrapper maps ``19`` to ``255`` and keeps class IDs ``0..18``. See :file:`tests/test_loveda.py` for an example checking raw ``float32`` images, remapped ``int64`` masks, and channel order.
 
 Declaring BandSpec metadata
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -186,7 +186,7 @@ Check :file:`outputs/dataset_smoke/models/imagestats.csv` for the expected ``dat
 Segmentation smoke test
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-Save the :download:`LoveDA example </examples/loveda-run.yaml>` as :file:`my_dataset_seg_smoke.yaml` and update ``datasets``, ``input.bands``, and ``segmentation.ignore_index`` for your dataset. It runs a randomly initialized ``timm/resnet18`` for one epoch on CPU, so use it to check the pipeline rather than estimate pretrained model accuracy:
+Save the :download:`LoveDA example </examples/loveda-run.yaml>` as :file:`my_dataset_seg_smoke.yaml` and update ``datasets`` and ``input.bands`` for your dataset. It runs a randomly initialized ``timm/resnet18`` for one epoch on CPU, so use it to check the pipeline rather than estimate pretrained model accuracy:
 
 .. code-block:: console
 

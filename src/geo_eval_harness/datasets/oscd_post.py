@@ -13,7 +13,7 @@ from rasterio.windows import Window
 from torch.utils.data import Dataset
 from torchgeo.datasets.utils import Sample
 
-from .base import BandSpec, BenchDataset
+from .base import IGNORE_INDEX, BandSpec, BenchDataset
 
 RELEASE = "Onera Satellite Change Detection dataset"
 #: Official OSCD training cities, in the order of the release's ``train.txt``.
@@ -85,10 +85,10 @@ class OSCDTileDataset(Dataset[Sample]):
         if native.max() > 2:
             raise ValueError(f"OSCD: native labels outside {{1, 2}} in {label_path}")
         # Native 1/2 are no change/change; 0 only appears as padding.
-        mask = np.where(native == 0, 255, native.astype(np.int64) - 1)
+        mask = np.where(native == 0, IGNORE_INDEX, native.astype(np.int64) - 1)
         # Pixels already covered by the previous tile in the row or column are ignored.
-        mask[:overlap_rows] = 255
-        mask[:, :overlap_cols] = 255
+        mask[:overlap_rows] = IGNORE_INDEX
+        mask[:, :overlap_cols] = IGNORE_INDEX
         sample = {
             "image": torch.from_numpy(image.astype(np.float32)),
             "mask": torch.from_numpy(mask),

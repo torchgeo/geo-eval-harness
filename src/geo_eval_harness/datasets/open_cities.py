@@ -28,14 +28,13 @@ from rasterio.windows import Window
 from torch.utils.data import Dataset
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset, aerial_rgb_bands
+from .base import IGNORE_INDEX, BandSpec, BenchDataset, aerial_rgb_bands
 
 BASE_URL = "https://data.source.coop/open-cities/ai-challenge/train_tier_1"
 # source.coop answers 403 to Python's default urllib User-Agent.
 USER_AGENT = "geo-eval-harness"
 # Masks are written as GeoTIFF blocks of this size, which must be a multiple of 16.
 CHIP_SIZE = 512
-IGNORE_INDEX = 255
 # The alpha band is JPEG-compressed, so nodata edges carry alpha 1-127; four Zanzibar
 # scenes also store nodata as black RGB under opaque alpha.
 ALPHA_MIN = 128
