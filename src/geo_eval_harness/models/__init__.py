@@ -4,6 +4,7 @@ from ._input_units import InputUnit
 from ._normalization import NormalizationStrategy
 from .anysat import AnySatBenchModel
 from .clip_vision import CLIPVisionBench
+from .clipstral import ClipstralBench
 from .crossearth_sar import CrossEarthSARBench
 from .eosfm import EoSFMBenchModel
 from .handcrafted import HandcraftedBench
@@ -54,6 +55,7 @@ __all__: list[str] = [
     "AnySatBenchModel",
     "BenchModel",
     "CLIPVisionBench",
+    "ClipstralBench",
     "ConvBlockHead",
     "CrossEarthSARBench",
     "DPTHead",
