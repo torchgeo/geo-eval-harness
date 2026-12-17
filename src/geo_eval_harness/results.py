@@ -22,7 +22,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -69,6 +69,7 @@ SETUP_COLS = (
 #: Other columns keep the generic comparison (hex config hashes can parse as floats).
 NUMERIC_SETUP_COLS = frozenset(
     {
+        "time_steps",
         "epochs",
         "head_lr",
         "backbone_lr",
@@ -84,7 +85,13 @@ NUMERIC_SETUP_COLS = frozenset(
 #: is restored. The ``config_hash`` payload names the same protocol ``best-validation-miou``.
 SELECTION_METRIC = "val_miou"
 
-DEDUP_KEY_COLS = (*_BASE_DEDUP_KEY_COLS, *EPISODE_COLS, *SETUP_COLS)
+#: Time-series columns: the number of dates per sample, how they are chosen (``even``,
+#: ``monthly`` or ``all``) and, for segmentation, how per-date features are pooled. Empty on
+#: single-date datasets; ``temporal_pool`` is also empty for one date and ``time_steps`` for
+#: ``all``, whose length varies.
+TEMPORAL_COLS = ("time_steps", "temporal_sampling", "temporal_pool")
+
+DEDUP_KEY_COLS = (*_BASE_DEDUP_KEY_COLS, *EPISODE_COLS, *TEMPORAL_COLS, *SETUP_COLS)
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
@@ -135,6 +142,38 @@ def segmentation_setup_columns(seg: SegmentationConfig) -> dict[str, str | None]
         "early_stopping_patience": seg.early_stopping_patience,
     }
     return {col: format_setup_value(columns[col]) for col in SETUP_COLS}
+
+
+class TemporalCells(TypedDict):
+    """The :data:`TEMPORAL_COLS` cells of one result row."""
+
+    time_steps: str | None
+    temporal_sampling: str | None
+    temporal_pool: str | None
+
+
+def temporal_columns(
+    *,
+    multi_temporal: bool,
+    task: str,
+    time_steps: int | None,
+    temporal_pool: str,
+    temporal_sampling: str = "even",
+) -> TemporalCells:
+    """Return the :data:`TEMPORAL_COLS` cells of a run.
+
+    Multi-temporal datasets return one date when ``time_steps`` is unset, so their rows record
+    ``1`` rather than leaving the cell empty. ``monthly`` composites record twelve dates.
+    """
+    if not multi_temporal:
+        return {"time_steps": None, "temporal_sampling": None, "temporal_pool": None}
+    steps = {"even": 1 if time_steps is None else time_steps, "monthly": 12}.get(temporal_sampling)
+    pooled = task == "segmentation" and (steps is None or steps > 1)
+    return {
+        "time_steps": format_setup_value(steps),
+        "temporal_sampling": temporal_sampling,
+        "temporal_pool": temporal_pool if pooled else None,
+    }
 
 
 def _canonical_setup_cell(value: object) -> str:
@@ -229,7 +268,7 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
     """Keep one row per measurement group in :data:`DEDUP_KEY_COLS`.
 
     A hashed row wins over an unhashed one; among hashed rows the last appended wins.
-    Files without the episode or setup columns key them as empty.
+    Files without the episode, time-series or setup columns key them as empty.
     A train-only linear probe and one refit on train plus validation are separate groups.
     """
     missing = [c for c in _BASE_DEDUP_KEY_COLS if c not in df.columns]
@@ -241,7 +280,7 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
         _canonical_setup_cell if c in NUMERIC_SETUP_COLS else _canonical_key_cell
         for c in DEDUP_KEY_COLS
     ]
-    optional = [*EPISODE_COLS, *SETUP_COLS]
+    optional = [*EPISODE_COLS, *TEMPORAL_COLS, *SETUP_COLS]
     key_df[optional] = key_df[optional].astype(object).fillna("")
     key = key_df.apply(
         lambda row: tuple(fn(v) for fn, v in zip(cell_fns, row, strict=True)), axis=1
@@ -390,6 +429,10 @@ class EvaluationResult:
     # Keep resolution and pooling in the CSV for per-dataset resume keys (Scale-MAE).
     res: float | None = None
     pool: str | None = None
+    # TEMPORAL_COLS text from temporal_columns; empty on single-date datasets.
+    time_steps: str | None = None
+    temporal_sampling: str | None = None
+    temporal_pool: str | None = None
     # Segmentation setup (SETUP_COLS, text from segmentation_setup_columns; empty otherwise).
     adaptation: str | None = None
     decoder: str | None = None

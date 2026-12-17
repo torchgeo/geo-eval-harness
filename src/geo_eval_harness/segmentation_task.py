@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, override
+from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
 import torch
 import torch.nn as nn
@@ -31,6 +31,7 @@ from .segmentation_probe import (
     GPUTensorCache,
     NonFiniteFeaturesError,
     SegmentationProbe,
+    SeriesFeatureCache,
     check_finite_features,
 )
 
@@ -40,6 +41,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SegMetrics = dict[str, float]
+
+
+def _series_kwargs(batch: object) -> dict[str, torch.Tensor]:
+    """Return a batch's ``time_valid`` and ``timestamps`` series metadata, when present."""
+    if not isinstance(batch, dict):
+        return {}
+    fields = cast(dict[str, torch.Tensor | None], batch)
+    return {
+        key: value for key in ("time_valid", "timestamps") if (value := fields.get(key)) is not None
+    }
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -289,6 +300,7 @@ class SegmentationSolver:
         tracker: "_EpochTracker",
         *,
         doy: torch.Tensor | None = None,
+        series: dict[str, torch.Tensor] | None = None,
     ) -> None:
         """Take one optimizer step, or count and skip a batch whose backbone features overflowed.
 
@@ -297,7 +309,7 @@ class SegmentationSolver:
         self.optimizer.zero_grad()
         with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
             try:
-                logits = self.model(images, doy=doy)
+                logits = self.model(images, doy=doy, **(series or {}))
             except NonFiniteFeaturesError:  # allow-except: skip the batch before the head
                 tracker.nonfinite += 1
                 return
@@ -499,12 +511,12 @@ class SegmentationSolver:
 
             desc = f"Epoch {epoch + 1}/{epochs}"
             batches = tqdm(train_loader, desc=desc, disable=not verbose)
-            for images, masks, doy in self._image_batches(batches):
+            for images, masks, doy, series in self._image_batches(batches):
                 if self._skip_small_batch(len(images), skip_logged=skip_logged):
                     skip_logged = True
                     tracker.skipped += 1
                     continue
-                self._train_step(images, masks, tracker, doy=doy)
+                self._train_step(images, masks, tracker, doy=doy, series=series)
 
             self._check_nonfinite(tracker)
             self._require_training_step(epoch + 1, tracker.steps)
@@ -579,11 +591,12 @@ class SegmentationSolver:
         gpu_train = (
             train_cache
             if isinstance(train_cache, GPUTensorCache)
+            and not isinstance(train_cache, SeriesFeatureCache)
             else GPUTensorCache.from_cached(train_cache, self.device, amp=self.amp)
         )
         gpu_val = (
             GPUTensorCache.from_cached(val_cache, self.device, amp=self.amp)
-            if isinstance(val_cache, CachedFeaturesDataset)
+            if isinstance(val_cache, CachedFeaturesDataset | SeriesFeatureCache)
             else val_cache
         )
 
@@ -640,7 +653,7 @@ class SegmentationSolver:
 
     def evaluate_cached(
         self,
-        cache: CachedFeaturesDataset,
+        cache: "CachedFeaturesDataset | SeriesFeatureCache",
         batch_size: int = 64,
         *,
         collect_confusions: bool = False,
@@ -736,15 +749,15 @@ class SegmentationSolver:
                 yield logits, masks
             return
 
-        for images, masks, doy in self._image_batches(data):
+        for images, masks, doy, series in self._image_batches(data):
             with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                logits = self.model(images, doy=doy)
+                logits = self.model(images, doy=doy, **series)
             yield logits, masks
 
     def _image_batches(
         self, loader: Iterable[Any]
-    ) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]]:
-        """Yield device images, ``(B, H, W)`` targets, and optional dates from a loader."""
+    ) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, dict[str, torch.Tensor]]]:
+        """Yield device images, ``(B, H, W)`` targets, optional dates, and series metadata."""
         for batch in loader:
             if isinstance(batch, dict):
                 images, masks, doy = batch["image"], batch["mask"], batch.get("doy")
@@ -753,7 +766,7 @@ class SegmentationSolver:
             masks = masks.to(self.device, dtype=self._target_dtype)
             if masks.ndim == 4:
                 masks = masks.squeeze(1)
-            yield images.to(self.device), masks, doy
+            yield images.to(self.device), masks, doy, _series_kwargs(batch)
 
     def _eval_context(self, data: "BatchLoader | GPUTensorCache") -> AbstractContextManager[None]:
         """Merge LoRA adapters for uncached evaluation so inference matches the plain backbone."""

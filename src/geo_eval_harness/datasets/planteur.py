@@ -152,6 +152,7 @@ class PLANTEUR(BenchDataset, Dataset[dict[str, torch.Tensor]]):
     name = "planteur"
     data_dir = "planteur"
     task = "segmentation"
+    multi_temporal = True
     num_classes = 8
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1896, "val": 411, "test": 443}

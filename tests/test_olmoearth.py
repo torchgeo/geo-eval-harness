@@ -364,6 +364,44 @@ def test_tokens_to_grid_averages_each_location_over_modalities_and_band_sets(
         model.tokens_to_grid(tokens[:, 1:])
 
 
+def test_native_series_encodes_only_valid_dates_with_their_timestamps(
+    tiny_olmoearth: dict[str, Any],
+) -> None:
+    model = OlmoEarthBenchModel(
+        _rgb_bands(), model_size="nano", version="v1", native_time_series=True
+    )
+    series = torch.stack([torch.full((2, 3, 8, 8), 1000.0 * (t + 1)) for t in range(3)], dim=1)
+    timestamps = torch.tensor([[5, 10, 2018], [0, 0, 0], [10, 2, 2019]]).expand(2, 3, 3)
+    valid = torch.tensor([[True, False, True]] * 2)
+
+    model.forward_series(series, timestamps=timestamps, time_valid=valid)
+
+    sample = tiny_olmoearth["sample"]
+    torch.testing.assert_close(sample.timestamps, timestamps[:, [0, 2]])
+    group = model._sensor_groups[0]
+    expected = np.concatenate(
+        [model.normalize_sensor_group(series[:, t], group, time_steps=1) for t in (0, 2)], axis=3
+    )
+    np.testing.assert_array_equal(sample.sentinel2_l2a.numpy(), expected.astype(np.float32))
+    assert sample.sentinel2_l2a_mask.shape == (2, 8, 8, 2, group["num_band_sets"])
+    assert not sample.sentinel2_l2a_mask.any()
+
+
+def test_native_series_needs_the_same_valid_dates_across_a_batch(
+    tiny_olmoearth: dict[str, Any],
+) -> None:
+    del tiny_olmoearth
+    model = OlmoEarthBenchModel(
+        _rgb_bands(), model_size="nano", version="v1", native_time_series=True
+    )
+    with pytest.raises(ValueError, match="--batch-size 1"):
+        model.forward_series(
+            torch.zeros(2, 2, 3, 8, 8),
+            timestamps=torch.zeros(2, 2, 3, dtype=torch.long),
+            time_valid=torch.tensor([[True, False], [True, True]]),
+        )
+
+
 def test_rejects_sensor_groups_that_share_an_olmoearth_sample_field() -> None:
     """Aerial and S2 inputs share one sample field and must not overwrite each other."""
     from geo_eval_harness.models.olmoearth import _build_sensor_groups

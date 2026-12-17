@@ -185,6 +185,7 @@ class InputConfig(StrictModel):
     bands: StrictStr | list[StrictStr] = "rgb"
     partition: StrictStr = "default"
     time_steps: StrictInt | None = Field(default=None, gt=0)
+    temporal_sampling: Literal["even", "monthly", "all"] = "even"
     image_size: StrictInt | None = Field(default=224, gt=0)
     interpolation: Literal["area", "bilinear", "bicubic", "nearest"] = "bilinear"
     normalization: Literal["dataset", "model", "minmax", "minmax_zscore", "none"] = "dataset"
@@ -196,6 +197,15 @@ class InputConfig(StrictModel):
         if not value.strip():
             raise ValueError("partition must not be blank")
         return value
+
+    @model_validator(mode="after")
+    def validate_temporal_sampling(self) -> "InputConfig":
+        """Monthly composites and full series fix their own number of dates."""
+        if self.temporal_sampling != "even" and self.time_steps is not None:
+            raise ValueError(
+                f"temporal_sampling {self.temporal_sampling!r} sets its own dates; drop time_steps."
+            )
+        return self
 
     @field_validator("bands")
     @classmethod
@@ -316,7 +326,7 @@ class SegmentationConfig(StrictModel):
     learning_rate: StrictFloat = Field(default=1e-3, gt=0)
     epochs: StrictInt = Field(default=10, gt=0)
     batch_size: StrictInt = Field(default=64, gt=0)
-    temporal_pool: Literal["mean", "max"] = "mean"
+    temporal_pool: Literal["mean", "max", "ltae"] = "mean"
     scheduler: Literal["cosine", "none"] = "cosine"
     ignore_index: StrictInt = 255
     cache_features: StrictBool = True
