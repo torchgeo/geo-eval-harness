@@ -1478,6 +1478,42 @@ class FourBlockViT(nn.Module):
         return self.blocks(self.patch_embed(x).flatten(2).transpose(1, 2))
 
 
+def test_backbone_batch_size_runs_a_frozen_backbone_in_sub_batches() -> None:
+    torch.manual_seed(0)
+    backbone = FourBlockViT()
+    whole, split = (
+        SegmentationProbe(
+            backbone,
+            _VIT_LAYERS,
+            NUM_CLASSES,
+            head_type="upernet",
+            hidden_dim=16,
+            neck="vit",
+            backbone_batch_size=size,
+        )
+        for size in (None, 2)
+    )
+    split.load_state_dict(whole.state_dict())
+    calls: list[int] = []
+    backbone.register_forward_pre_hook(lambda _m, args: calls.append(args[0].shape[0]))
+    images = torch.randn(5, 3, 64, 64)
+    whole.eval()
+    split.eval()
+
+    calls.clear()
+    torch.testing.assert_close(split(images), whole(images))
+    assert calls == [2, 2, 1, 5]
+    loader = DataLoader(
+        TensorDataset(images, torch.randint(0, NUM_CLASSES, (5, 64, 64))), batch_size=5
+    )
+    for a, b in zip(
+        split.extract_segmentation_features(loader, cache_dtype=torch.float32).layer_tensors,
+        whole.extract_segmentation_features(loader, cache_dtype=torch.float32).layer_tensors,
+        strict=True,
+    ):
+        torch.testing.assert_close(a, b)
+
+
 @pytest.mark.parametrize("grid", [14, 16, 28])
 def test_vit_neck_rescales_one_grid_into_a_stride_pyramid(grid: int) -> None:
     from geo_eval_harness.models.segmentation_heads import ViTNeck
@@ -1548,6 +1584,25 @@ def test_vit_fine_neck_takes_the_finest_level_from_the_last_input() -> None:
     assert neck([*trunk, torch.randn(2, 8, 14, 14)])[-1].shape[-2:] == (56, 56)
 
 
+def test_vit_fine_neck_projects_a_wider_finest_level() -> None:
+    from geo_eval_harness.models.segmentation_heads import ViTNeck
+
+    neck = ViTNeck([8, 8, 8, 16], input_norm="none", native_finest=True)
+    trunk = [torch.randn(2, 8, 14, 14) for _ in range(3)]
+
+    levels = neck([*trunk, torch.randn(2, 16, 112, 112)])
+    assert [tuple(f.shape[1:]) for f in levels] == [
+        (8, 7, 7),
+        (8, 14, 14),
+        (8, 28, 28),
+        (8, 56, 56),
+    ]
+    with pytest.raises(ValueError, match="one channel count"):
+        ViTNeck([8, 8, 16, 16], native_finest=True)
+    with pytest.raises(ValueError, match="one channel count"):
+        ViTNeck([8, 8, 8, 16])
+
+
 def test_vit_neck_builds_a_simple_pyramid_from_one_map() -> None:
     from geo_eval_harness.models.segmentation_heads import ViTNeck
 
@@ -1590,6 +1645,29 @@ class FineOutputViT(FourBlockViT):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         trunk = super().forward(x)
         return trunk.mean() + self.fine(x).flatten(2).transpose(1, 2)
+
+
+class WideFineOutputViT(FineOutputViT):
+    """Like FineOutputViT, but the fine output block has twice the trunk's channels."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fine = nn.Conv2d(3, 16, kernel_size=4, stride=4)
+
+
+@pytest.mark.parametrize("head_type", ["linear", "upernet"])
+def test_probe_vit_fine_neck_sizes_the_head_for_a_wider_finest_layer(head_type: str) -> None:
+    layers = ["blocks.3", "blocks.2", "blocks.1", "fine"]
+    probe = SegmentationProbe(
+        WideFineOutputViT(),
+        layers,
+        NUM_CLASSES,
+        head_type=head_type,
+        hidden_dim=16,
+        neck="vit_fine",
+    )
+    assert probe.channels_list == [8, 8, 8, 16]
+    assert probe(torch.randn(2, 3, 64, 64)).shape == (2, NUM_CLASSES, 64, 64)
 
 
 def test_probe_vit_fine_neck_accepts_a_finer_last_layer() -> None:

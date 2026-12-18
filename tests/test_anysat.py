@@ -14,6 +14,7 @@ from typing import Any, cast
 import pytest
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 from geo_eval_harness.config.catalog import model_config_path
 from geo_eval_harness.config.presets import ModelPreset
@@ -252,6 +253,22 @@ def test_dense_output_feeds_both_taps(fake_hub: dict[str, Any]) -> None:
     torch.testing.assert_close(taps["tap"], taps["dense"][:, :4, ::2, ::2])
 
 
+def test_dense_scale_pools_the_dense_output(fake_hub: dict[str, Any]) -> None:
+    taps: dict[str, torch.Tensor] = {}
+    for scale in (None, 1):
+        model = _fake(_RGB, patch_size=10, input_gsd=1.0, dense_output=True, dense_scale=scale)
+        model.dense_tap.register_forward_hook(lambda _m, _i, o, k=scale: taps.__setitem__(k, o))
+        model.output_tap.register_forward_hook(
+            lambda _m, _i, o, k=f"tap{scale}": taps.__setitem__(k, o)
+        )
+        model(torch.randn(1, 3, 40, 40))
+    assert taps[1].shape == (1, 8, 4, 4)
+    torch.testing.assert_close(taps[1], F.avg_pool2d(taps[None], 2))
+    torch.testing.assert_close(taps["tap1"], taps["tapNone"])
+    with pytest.raises(ValueError, match="dense_scale must be positive"):
+        _fake(_RGB, patch_size=10, input_gsd=1.0, dense_output=True, dense_scale=0)
+
+
 def test_sar_ratio_uses_raw_values(fake_hub: dict[str, Any]) -> None:
     model = AnySatBenchModel(
         _S1_DB, pretrained=False, patch_size=10, input_gsd=10.0, ratio_stats=(0.5, 2.0)
@@ -303,7 +320,7 @@ def test_refuse_and_hub_namespace_guard(
         _fake(_S2)
 
 
-@pytest.mark.parametrize("name", ["anysat_base", "anysat_base_seg"])
+@pytest.mark.parametrize("name", ["anysat_base", "anysat_base_seg", "anysat_base_seg_fine"])
 def test_presets_build_for_every_dataset_override(fake_hub: dict[str, Any], name: str) -> None:
     preset = ModelPreset.model_validate(load_yaml(model_config_path(name)))
     assert preset.target == "geo_eval_harness.models.AnySatBenchModel"
