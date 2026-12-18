@@ -24,6 +24,34 @@ def _resize_bilinear(x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
     return F.interpolate(x, size=size, mode="bilinear", align_corners=False)
 
 
+def align_logits_to_input(logits: torch.Tensor, input_h: int, input_w: int) -> torch.Tensor:
+    """Align logits decoded on a padded or cropped backbone canvas to ``(input_h, input_w)``.
+
+    Crops bottom/right pixels when the backbone padded the input to a patch-size multiple, and
+    replicate-pads bottom/right pixels when the backbone dropped remainder border pixels. Supports
+    both ``(B, C, H, W)`` and sweep ``(N, B, C, H, W)`` tensors.
+    """
+    out_h, out_w = logits.shape[-2:]
+    if (out_h, out_w) == (input_h, input_w):
+        return logits
+    if out_h > input_h or out_w > input_w:
+        logits = logits[..., :input_h, :input_w]
+        out_h, out_w = logits.shape[-2:]
+    pad_h, pad_w = input_h - out_h, input_w - out_w
+    if pad_h > 0 or pad_w > 0:
+        if logits.ndim > 4:
+            # 5D replicate pad treats 3 dims as spatial; flatten leading dims to 4D first.
+            lead, channels = logits.shape[:-3], logits.shape[-3]
+            padded = F.pad(
+                logits.reshape(-1, channels, out_h, out_w),
+                (0, pad_w, 0, pad_h),
+                mode="replicate",
+            )
+            return padded.reshape(*lead, channels, input_h, input_w)
+        logits = F.pad(logits, (0, pad_w, 0, pad_h), mode="replicate")
+    return logits
+
+
 class LinearHead(nn.Module):
     """Per-layer BN + 1x1 conv heads with learned scale-weighted fusion.
 
