@@ -445,6 +445,9 @@ class OlmoEarthBenchModel(BenchModel):
         gsd_scale: Ground size of an input pixel relative to a native pixel:
             the tile side before the run's resize over the resized side, which
             the runner supplies.  1.0 for unresized tiles.
+        native_time_series: Encode a ``(B, T, C, H, W)`` series in one pass with its
+            acquisition timestamps (:meth:`forward_series`), instead of the segmentation
+            probe encoding each date alone and pooling the features.
     """
 
     #: The runner supplies ``gsd_scale`` so a resize changes ``input_res`` with the pixels.
@@ -469,6 +472,7 @@ class OlmoEarthBenchModel(BenchModel):
         embedding: EmbeddingSource | None = None,
         missing_bands: MissingBands | None = None,
         gsd_scale: float = 1.0,
+        native_time_series: bool = False,
         **_kwargs: Any,
     ) -> None:
         super().__init__(bands=bands, **_kwargs)
@@ -527,6 +531,7 @@ class OlmoEarthBenchModel(BenchModel):
         self.landsat_scale_factor = landsat_scale_factor
         self.norm_from_pretrained = norm_from_pretrained
         self.min_image_size = min_image_size
+        self.native_time_series = native_time_series
 
         pretrained = load_model_from_path(_fetch_checkpoint(version, model_size))
         # Preserve segmentation tap paths while retaining only the inference encoder.
@@ -622,25 +627,27 @@ class OlmoEarthBenchModel(BenchModel):
         span = (2.0 * m * std_t).clamp(min=1e-6)
         return (g_images - low) / span
 
-    def _to_nhwtc(self, g_images: torch.Tensor) -> np.ndarray:
+    def _to_nhwtc(self, g_images: torch.Tensor, time_steps: int | None = None) -> np.ndarray:
         """``(B, C, H, W)`` tensor -> ``(B, H, W, T, C)`` numpy, replicating frames.
 
-        ``T`` is ``self.time_steps``; for ``time_steps > 1`` the single input
+        ``T`` is ``time_steps`` (default ``self.time_steps``); for ``T > 1`` the single input
         frame is repeated into each temporal slot.
         """
+        steps = self.time_steps if time_steps is None else time_steps
         g_nhwc = g_images.permute(0, 2, 3, 1).cpu().numpy()
         g_nhwtc = g_nhwc[:, :, :, None, :]
-        if self.time_steps > 1:
-            g_nhwtc = np.repeat(g_nhwtc, self.time_steps, axis=3)
+        if steps > 1:
+            g_nhwtc = np.repeat(g_nhwtc, steps, axis=3)
         return g_nhwtc
 
-    def _build_mask(
+    def _build_mask(  # noqa: PLR0913 - mask dimensions.
         self,
         B: int,
         H: int,
         W: int,
         num_band_sets: int,
         device: torch.device,
+        time_steps: int | None = None,
     ) -> torch.Tensor:
         """Per-band-set ``(B, H, W, T, num_band_sets)`` mask — all visible.
 
@@ -648,11 +655,12 @@ class OlmoEarthBenchModel(BenchModel):
         be 5-D because the encoder's ``apply_embedding_to_modality`` does
         ``mask[..., idx]`` for each band-set index.
         """
-        return torch.zeros(
-            B, H, W, self.time_steps, num_band_sets, dtype=torch.float32, device=device
-        )
+        steps = self.time_steps if time_steps is None else time_steps
+        return torch.zeros(B, H, W, steps, num_band_sets, dtype=torch.float32, device=device)
 
-    def normalize_sensor_group(self, images: torch.Tensor, group: dict[str, Any]) -> np.ndarray:
+    def normalize_sensor_group(
+        self, images: torch.Tensor, group: dict[str, Any], *, time_steps: int | None = None
+    ) -> np.ndarray:
         """Normalize and impute one sensor's channels in the OlmoEarth layout."""
         g_images = images[:, group["src_indices"]]  # (B, Csensor, H, W)
 
@@ -671,7 +679,7 @@ class OlmoEarthBenchModel(BenchModel):
                 g_images = linear_power_to_db(g_images)
 
             g_images = self._pad_group(g_images, group["dst_indices"], group["channels"])
-            g_nhwtc = self._to_nhwtc(g_images)
+            g_nhwtc = self._to_nhwtc(g_images, time_steps)
             g_nhwtc = self.normalizer.normalize(group["modality"], g_nhwtc)
         else:
             # Dataset statistics apply to raw values, without DN rescaling or clipping.
@@ -679,7 +687,7 @@ class OlmoEarthBenchModel(BenchModel):
                 g_images, group["src_means"], group["src_stds"]
             )
             g_images = self._pad_group(g_images, group["dst_indices"], group["channels"])
-            g_nhwtc = self._to_nhwtc(g_images)
+            g_nhwtc = self._to_nhwtc(g_images, time_steps)
             missing = np.isnan(g_nhwtc)
             if self.missing_bands == "impute" and missing.any():
                 from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.data.missing_bands import (
@@ -691,34 +699,33 @@ class OlmoEarthBenchModel(BenchModel):
 
         return g_nhwtc
 
-    @override
-    def _forward_patch_features(
-        self,
-        images: torch.Tensor,
-    ) -> torch.Tensor:
-        """Extract image-level embeddings from raw inputs."""
-        from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.nn.flexi_vit import PoolingType
-        from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.utils.datatypes import (
-            MaskedOlmoEarthSample,
-        )
-
-        device = images.device
-        B, _, H, W = images.shape
-
+    def _fit_patch_grid(self, images: torch.Tensor) -> torch.Tensor:
+        """Upsample small inputs to ``min_image_size`` and pad to a multiple of ``patch_size``."""
+        _, _, H, W = images.shape
         if self.min_image_size is not None and (self.min_image_size > H or self.min_image_size > W):
             new_h = max(H, self.min_image_size)
             new_w = max(W, self.min_image_size)
             images = F.interpolate(
                 images, size=(new_h, new_w), mode="bilinear", align_corners=False
             )
-            B, _, H, W = images.shape
+            _, _, H, W = images.shape
 
         # v1.1's linear patch embedding requires H and W to be divisible by patch_size.
         pad_h = (self.patch_size - H % self.patch_size) % self.patch_size
         pad_w = (self.patch_size - W % self.patch_size) % self.patch_size
         if pad_h > 0 or pad_w > 0:
             images = F.pad(images, (0, pad_w, 0, pad_h))
-            B, _, H, W = images.shape
+        return images
+
+    @override
+    def _forward_patch_features(
+        self,
+        images: torch.Tensor,
+    ) -> torch.Tensor:
+        """Extract image-level embeddings from raw inputs."""
+        device = images.device
+        images = self._fit_patch_grid(images)
+        B, _, H, W = images.shape
 
         timestamps = torch.zeros(B, self.time_steps, 3, dtype=torch.long, device=device)
         timestamps[:, :, 0] = 15
@@ -733,6 +740,59 @@ class OlmoEarthBenchModel(BenchModel):
             mask = self._build_mask(B, H, W, group["num_band_sets"], device)
             sample_kwargs[field] = torch.from_numpy(g_nhwtc).float().to(device)
             sample_kwargs[f"{field}_mask"] = mask
+
+        return self._encode(sample_kwargs, timestamps)
+
+    def forward_series(
+        self,
+        series: torch.Tensor,
+        *,
+        timestamps: torch.Tensor | None,
+        time_valid: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Encode a ``(B, T, C, H, W)`` series with its ``(day, month - 1, year)`` timestamps.
+
+        Only dates marked in ``time_valid`` reach the encoder, whose inference pass would
+        otherwise attend to masked tokens. The samples of a batch must share those dates.
+        """
+        if not self.native_time_series:
+            raise ValueError("forward_series needs native_time_series=True.")
+        if timestamps is None:
+            raise ValueError("A native OlmoEarth time series needs acquisition timestamps.")
+        if time_valid is not None:
+            valid = time_valid.to(device=series.device, dtype=torch.bool)
+            if not bool((valid == valid[:1]).all()):
+                raise ValueError(
+                    "A native OlmoEarth batch needs the same valid dates in every sample; "
+                    "use --batch-size 1."
+                )
+            series = series[:, valid[0]]
+            timestamps = timestamps[:, valid[0].to(timestamps.device)]
+        device = series.device
+        B, T = series.shape[:2]
+        frames = self._fit_patch_grid(self.normalize_inputs(series.flatten(0, 1)))
+        _, _, H, W = frames.shape
+
+        sample_kwargs: dict[str, Any] = {}
+        for group in self._sensor_groups:
+            g_nhwtc = self.normalize_sensor_group(frames, group, time_steps=1)
+            g_nhwtc = g_nhwtc.reshape(B, T, H, W, -1).transpose(0, 2, 3, 1, 4)
+            field = group["sample_field"]
+            sample_kwargs[field] = (
+                torch.from_numpy(np.ascontiguousarray(g_nhwtc)).float().to(device)
+            )
+            sample_kwargs[f"{field}_mask"] = self._build_mask(
+                B, H, W, group["num_band_sets"], device, time_steps=T
+            )
+
+        return self._encode(sample_kwargs, timestamps.to(device=device, dtype=torch.long))
+
+    def _encode(self, sample_kwargs: dict[str, Any], timestamps: torch.Tensor) -> torch.Tensor:
+        """Run the encoder on one masked sample and pool its embeddings."""
+        from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.nn.flexi_vit import PoolingType
+        from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.utils.datatypes import (
+            MaskedOlmoEarthSample,
+        )
 
         sample = MaskedOlmoEarthSample(timestamps=timestamps, **sample_kwargs)
 

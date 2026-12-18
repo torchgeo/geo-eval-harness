@@ -36,6 +36,7 @@ _FLAG_OVERRIDES = (
     FlagOverride("normalization", ("input", "normalization")),
     FlagOverride("partition", ("input", "partition")),
     FlagOverride("time_steps", ("input", "time_steps")),
+    FlagOverride("temporal_sampling", ("input", "temporal_sampling")),
     FlagOverride("methods", ("classification", "methods")),
     FlagOverride("knn_k", ("classification", "knn_k")),
     FlagOverride("knn_device", ("classification", "knn_device")),

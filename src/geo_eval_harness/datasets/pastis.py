@@ -2,13 +2,82 @@
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, cast, override
 
 import torch
 from torch.utils.data import Dataset
 
 from .base import BandSpec
 from .geobench_v2 import GeoBenchv2, _V2Dataset
+
+#: Date slots of an ``all`` series; PASTIS tiles have at most 61 Sentinel-2 acquisitions.
+_MAX_DATES = 64
+#: The twelve calendar months before the last acquisitions (October 2019), as ``YYYYMM``.
+_COMPOSITE_MONTHS = ("201811", "201812", *(f"2019{month:02d}" for month in range(1, 11)))
+
+
+def _s2_dates(dataset: GeoBenchv2, index: int) -> list[str]:
+    """Return the ``YYYYMMDD`` dates of one sample's Sentinel-2 acquisitions."""
+    data_frame = getattr(dataset._inner, "data_df", None)
+    if data_frame is None:
+        raise TypeError("PASTIS loader does not expose acquisition metadata.")
+    rows = data_frame.read(index)
+    return [str(int(date)) for date in rows.loc[rows["tortilla:id"] == "s2", "dates"].iloc[0]]
+
+
+def _timestamp(date: str) -> list[int]:
+    """Return a ``YYYYMMDD`` date as OlmoEarth's ``(day, month - 1, year)``."""
+    return [int(date[6:]), int(date[4:6]) - 1, int(date[:4])]
+
+
+class _SeriesDataset(Dataset[dict[str, Any]]):
+    """Return every Sentinel-2 acquisition, or calendar-month medians, with ``time_valid``.
+
+    ``all`` left-aligns the acquisitions in :data:`_MAX_DATES` slots. ``monthly`` takes the
+    per-pixel median of each month in :data:`_COMPOSITE_MONTHS`, dated the 15th; a month
+    without acquisitions stays zero and invalid. ``timestamps`` holds each slot's
+    ``(day, month - 1, year)``, zero for empty slots.
+    """
+
+    def __init__(self, dataset: Dataset[Any], source: GeoBenchv2, sampling: str) -> None:
+        self.dataset = dataset
+        self.source = source
+        self.sampling = sampling
+
+    def __len__(self) -> int:
+        return len(self.source)
+
+    @override
+    def __getitem__(self, index: int) -> dict[str, Any]:
+        dates = _s2_dates(self.source, index)
+        if not 1 < len(dates) <= _MAX_DATES:
+            raise ValueError(f"PASTIS sample {index} has {len(dates)} acquisitions.")
+        # Upstream subsamples longer series and cannot pad its dates past a series' length, so it
+        # loads exactly this sample's acquisitions.
+        cast(Any, self.source._inner).num_time_steps = len(dates)
+        sample = self.dataset[index]
+        frames: torch.Tensor = sample["image"]
+        if self.sampling == "all":
+            image = frames.new_zeros(_MAX_DATES, *frames.shape[1:])
+            image[: len(dates)] = frames
+            valid = torch.arange(_MAX_DATES) < len(dates)
+            timestamps = torch.zeros(_MAX_DATES, 3, dtype=torch.long)
+            timestamps[: len(dates)] = torch.tensor([_timestamp(date) for date in dates])
+        else:
+            months = [date[:6] for date in dates]
+            image = frames.new_zeros(len(_COMPOSITE_MONTHS), *frames.shape[1:])
+            valid = torch.zeros(len(_COMPOSITE_MONTHS), dtype=torch.bool)
+            for slot, month in enumerate(_COMPOSITE_MONTHS):
+                picks = [i for i, m in enumerate(months) if m == month]
+                if picks:
+                    image[slot] = frames[picks].median(dim=0).values
+                    valid[slot] = True
+            timestamps = torch.tensor([_timestamp(f"{month}15") for month in _COMPOSITE_MONTHS])
+            timestamps[~valid] = 0
+        sample["image"] = image
+        sample["time_valid"] = valid
+        sample["timestamps"] = timestamps
+        return sample
 
 
 class _DatedSnapshotDataset(Dataset[dict[str, Any]]):
@@ -27,15 +96,11 @@ class _DatedSnapshotDataset(Dataset[dict[str, Any]]):
         return sample
 
     def _doy(self, index: int) -> torch.Tensor:
-        data_frame = getattr(self.dataset._inner, "data_df", None)
-        if data_frame is None:
-            raise TypeError("PASTIS loader does not expose acquisition metadata.")
-        rows = data_frame.read(index)
-        dates = rows.loc[rows["tortilla:id"] == "s2", "dates"].iloc[0]
-        if not len(dates):
+        dates = _s2_dates(self.dataset, index)
+        if not dates:
             raise ValueError("PASTIS snapshot has no aligned Sentinel-2 acquisition date.")
         # _load_image selects index 0 for num_time_steps=1, not the documented last frame.
-        date = datetime.strptime(str(int(dates[0])), "%Y%m%d")
+        date = datetime.strptime(dates[0], "%Y%m%d")
         return torch.tensor(date.timetuple().tm_yday, dtype=torch.long)
 
 
@@ -49,6 +114,7 @@ class PASTIS(_V2Dataset):
 
     band_order_strategy = "by_sensor"
     multi_temporal = True
+    temporal_samplings: ClassVar[tuple[str, ...]] = ("monthly", "all")
 
     name = "pastis"
     task = "segmentation"
@@ -76,8 +142,19 @@ class PASTIS(_V2Dataset):
         bands: tuple[str, ...] | None = None,
         transform: Callable[..., Any] | None = None,
         time_steps: int | None = None,
+        temporal_sampling: str = "even",
     ) -> Dataset[Any]:
-        """Return snapshots with aligned S2 dates, leaving temporal protocols unchanged."""
+        """Return snapshots with aligned S2 dates, an even series, or a dated S2 series."""
+        if temporal_sampling != "even":
+            if any(b.sensor != "s2" for b in self.select_band_specs(bands)):
+                raise ValueError(f"temporal_sampling {temporal_sampling!r} needs S2 bands only.")
+            series = super().get_dataset(
+                split, partition=partition, bands=bands, transform=transform, time_steps=_MAX_DATES
+            )
+            source = getattr(series, "dataset", series)
+            if not isinstance(source, GeoBenchv2):
+                raise TypeError("PASTIS series dates require the GeoBench V2 adapter.")
+            return _SeriesDataset(series, source, temporal_sampling)
         dataset = super().get_dataset(
             split, partition=partition, bands=bands, transform=transform, time_steps=time_steps
         )

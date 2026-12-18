@@ -266,6 +266,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
     bands: "str | Iterable[str] | None" = "rgb",
     time_steps: int | None = None,
     shuffle_train: bool = True,
+    temporal_sampling: str = "even",
 ) -> tuple[Any, ...]:
     """Load benchmark dataset splits and dataloaders.
 
@@ -289,6 +290,8 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
             multi-temporal wrappers (PASTIS, PLANTEUR); ``None`` keeps each dataset's
             own default.
         shuffle_train: If ``False``, the training loader keeps the dataset order.
+        temporal_sampling: ``"even"`` keeps ``time_steps`` evenly spaced dates; other values
+            must be in the dataset's :attr:`~.base.BenchDataset.temporal_samplings`.
 
     Returns:
         Either ``(train_dataset, train_loader, test_loader)`` or, when
@@ -317,6 +320,13 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
     if time_steps is not None:
         # Only multi-temporal wrappers accept a time axis.
         common["time_steps"] = time_steps
+    if temporal_sampling != "even":
+        if temporal_sampling not in bench.temporal_samplings:
+            raise ValueError(
+                f"Dataset {dataset_name!r} does not support temporal_sampling "
+                f"{temporal_sampling!r}."
+            )
+        common["temporal_sampling"] = temporal_sampling
     try:
         train_ds = bench.get_dataset("train", partition=partition_name, **common)
         val_ds = bench.get_dataset("val", partition="default", **common)

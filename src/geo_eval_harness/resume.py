@@ -79,7 +79,8 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     ``gradient_checkpointing`` and the probe sweep count only when set, ``amp`` only when not
     ``fp16``, ``runtime.matmul_precision`` only when not ``highest``, and ``neck_norm`` only when
     a neck uses it, so a run that leaves them unset matches rows stored without them.
-    ``task`` comes from the resolved dataset class. Only segmentation hashes cover the
+    ``input.temporal_sampling`` counts only when not ``even``. ``task`` comes from the resolved
+    dataset class. Only segmentation hashes cover the
     ``segmentation`` section and the best-validation model-selection protocol, so segmentation
     settings such as a preset's ``segmentation.layers`` never change the hash of classification,
     profile, or intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
@@ -97,7 +98,10 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
             "target": _canonical_key_cell(model_cfg.target),
             "kwargs": model_cfg.kwargs,
         },
-        "input": config.input.model_dump(mode="json"),
+        "input": config.input.model_dump(
+            mode="json",
+            exclude={"temporal_sampling"} if config.input.temporal_sampling == "even" else None,
+        ),
         "classification": config.classification.model_dump(
             mode="json", exclude=classification_exclude
         ),

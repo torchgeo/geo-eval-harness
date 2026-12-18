@@ -58,6 +58,7 @@ from geo_eval_harness.results import (
     model_results_path,
     per_class_iou,
     segmentation_setup_columns,
+    temporal_columns,
 )
 from geo_eval_harness.resume import (
     FEW_SHOT_KEY_COLS,
@@ -109,6 +110,9 @@ class ResultMetadata(TypedDict):
     bootstrap: int
     res: float | None
     pool: str | None
+    time_steps: str | None
+    temporal_sampling: str | None
+    temporal_pool: str | None
     feature_dim: NotRequired[int]
     n_train: NotRequired[int]
     n_val: NotRequired[int]
@@ -610,6 +614,7 @@ def evaluate_segmentation(
         raise ValueError("Segmentation benchmarks require a non-empty validation loader.")
     device = torch.device(cfg.runtime.device)
     seed, verbose = cfg.runtime.seed, cfg.runtime.verbose
+    from geo_eval_harness.segmentation_probe import CachedFeaturesDataset
     from geo_eval_harness.segmentation_task import (
         SweepSegmentationSolver,
         build_seg_probe_and_solver,
@@ -625,8 +630,9 @@ def evaluate_segmentation(
         logger.info("Caching backbone features for train and val splits...")
         train_cache = probe.extract_segmentation_features(train_loader, cache_dtype=cache_dtype)
         val_cache = probe.extract_segmentation_features(val_loader, cache_dtype=cache_dtype)
-        test_cache = probe.extract_segmentation_features(test_loader, cache_dtype=cache_dtype)
         if seg_cfg.feature_standardize:
+            # Standardization is rejected with temporal_pool 'ltae', the only series cache.
+            assert isinstance(train_cache, CachedFeaturesDataset)
             probe.fit_standardizer(train_cache)
         solver.fit_cached(
             train_cache=train_cache,
@@ -636,6 +642,10 @@ def evaluate_segmentation(
             verbose=verbose,
             on_epoch=on_epoch,
         )
+        # Unpooled series caches are large: free train and val before caching the test split.
+        del train_cache, val_cache
+        probe.release_series_budget()
+        test_cache = probe.extract_segmentation_features(test_loader, cache_dtype=cache_dtype)
         eval_result = solver.evaluate_cached(
             test_cache,
             batch_size=probe_batch_size,
@@ -1172,6 +1182,13 @@ def dataset_metadata(
         "bootstrap": cfg.classification.bootstrap_samples,
         "res": model_cfg.kwargs.get("res"),
         "pool": model_cfg.kwargs.get("pool"),
+        **temporal_columns(
+            multi_temporal=ds_cls.multi_temporal,
+            task=ds_cls.task,
+            time_steps=cfg.input.time_steps,
+            temporal_pool=cfg.segmentation.temporal_pool,
+            temporal_sampling=cfg.input.temporal_sampling,
+        ),
     }
 
 
@@ -1182,6 +1199,8 @@ def _cache_segmentation_loaders(
     mode = cfg.runtime.sample_cache
     if mode == "none":
         return LoaderSplits(loaders.train, loaders.val, loaders.test)
+    if cfg.input.temporal_sampling != "even":
+        raise ValueError("runtime.sample_cache keeps no time_valid mask; use 'none'.")
     from geo_eval_harness.datasets.sample_cache import cache_loader
 
     num_classes = get_bench_dataset_class(ds_name).num_classes
@@ -1243,6 +1262,7 @@ def run_dataset(
         time_steps=cfg.input.time_steps,
         # A fixed training order makes few-shot episodes identical across models.
         shuffle_train=ds_cls.task == "segmentation",
+        temporal_sampling=cfg.input.temporal_sampling,
     )
 
     bench = ds_cls()

@@ -200,9 +200,6 @@ class _V2Dataset(BenchDataset):
     #: Override upstream loader defaults here, including ``return_stacked_image``.
     upstream_kwargs: ClassVar[dict[str, object]] = {}
 
-    #: Whether the upstream loader accepts a time axis (``num_time_steps``).
-    multi_temporal: ClassVar[bool] = False
-
     @classmethod
     @override
     def data_root(cls) -> Path:
