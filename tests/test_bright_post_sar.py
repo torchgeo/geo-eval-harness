@@ -9,7 +9,8 @@ import torch
 from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.datasets.bright_post_sar import BRIGHTPostSAR, BRIGHTPostSARRGB
 from geo_eval_harness.datasets.loading import download_command
-from geo_eval_harness.models._input_units import InputUnit, detect_input_unit
+from geo_eval_harness.errors import UnsupportedNormalizationError
+from geo_eval_harness.models._input_units import detect_input_unit
 from geo_eval_harness.models._normalization import build_normalizer
 from tests.support.data import write_bright_post_sar_files
 
@@ -51,7 +52,10 @@ def test_packaged_splits_match_sizes_and_are_disjoint() -> None:
 
 def test_sar_band_is_uint8_and_zscores_to_unit_scale() -> None:
     (band,) = BRIGHTPostSAR.bands
-    assert detect_input_unit(BRIGHTPostSAR.bands) == InputUnit.UINT8
+    assert band.min == 0
+    assert band.max == 255
+    with pytest.raises(UnsupportedNormalizationError, match="non-optical"):
+        detect_input_unit(BRIGHTPostSAR.bands)
     images = band.mean + band.std * torch.randn(
         4, 1, 32, 32, generator=torch.Generator().manual_seed(0)
     )

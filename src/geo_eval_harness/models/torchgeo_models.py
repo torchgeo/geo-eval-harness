@@ -36,7 +36,7 @@ from ._input_units import (
     InputUnit,
     convert_unit,
     detect_input_unit,
-    to_reflectance,
+    to_rgb_display_scale,
     to_s2_dn,
 )
 from ._normalization import NormalizationStrategy, build_normalizer
@@ -247,7 +247,7 @@ class _TorchGeoBackboneBench(BenchModel):
         weights = _resolve_torchgeo_weights(weights_class, weights_member)
         order = checkpoint_band_order(weights.meta) if self.input_conv_path is not None else ()
         native = kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE
-        self.handles_own_normalization = bool(order) and native
+        self.handles_own_normalization = self.handles_own_normalization or (bool(order) and native)
         if self.expected_input_unit is None and self.weights_input_unit is not None:
             self.expected_input_unit = _UNIT_EXPECTED_SOURCE.get(self.weights_input_unit)
         if (
@@ -287,7 +287,9 @@ class _TorchGeoBackboneBench(BenchModel):
         )
         self._dataset_input_unit = (
             detect_input_unit(self.bands)
-            if native and self._weights_target_unit is not None and not order
+            if native
+            and not self.handles_own_normalization
+            and self._weights_target_unit is not None
             else None
         )
         if self.input_conv_path is not None and not order:
@@ -885,7 +887,7 @@ class TorchGeoDEOBench(BenchModel):
             normalized = self._generic_normalizer(selected)
             return normalized if self._stack_index is None else normalized[:, self._stack_index]
         if self.mode == "rgb":
-            inputs = to_reflectance(selected, self._input_unit).clamp(0.0, 1.0)
+            inputs = to_rgb_display_scale(selected, self._input_unit).clamp(0.0, 1.0)
         else:
             # All ten channels, RGB included, are raw Sentinel-2 DN (normalize_s2).
             inputs = to_s2_dn(selected, self._input_unit)
@@ -963,6 +965,8 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
             self.weights_input_unit = None
         self.modality = modality
         self.std_multiplier = std_multiplier
+        if _kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE:
+            self.handles_own_normalization = True
         super().__init__(
             bands=bands,
             factory=factory,
