@@ -5,9 +5,10 @@ from typing import override
 import torch
 from torch import nn
 
-from geo_eval_harness.config.schema import NECK_HEADS, SegmentationConfig
+from geo_eval_harness.config.schema import NECK_HEADS, Adaptation, SegmentationConfig
 from geo_eval_harness.model_profile import _count_gflops
 from geo_eval_harness.models import anyup
+from geo_eval_harness.segmentation_lora import apply_lora, has_lora_adapters
 from geo_eval_harness.segmentation_probe import SegmentationProbe
 
 
@@ -19,8 +20,13 @@ def resolve_pyramid_neck(model: nn.Module, settings: SegmentationConfig) -> Segm
     """
     if settings.neck != "none" or settings.head not in NECK_HEADS:
         return settings
-    inspect = settings.model_copy(
-        update={"head": "linear", "neck": "none", "head_dropout": 0.0, "upsampler": "none"}
+    inspect = SegmentationConfig(
+        layers=list(settings.layers),
+        head="linear",
+        neck="none",
+        head_dropout=0.0,
+        upsampler="none",
+        temporal_pool=settings.temporal_pool,
     )
     probe = _build_seg_probe(model, 1, inspect)
     try:
@@ -46,6 +52,20 @@ def _build_seg_probe(
     model: nn.Module, num_classes: int, settings: SegmentationConfig
 ) -> SegmentationProbe:
     """Build the benchmark architecture with explicit float32 profiling precision."""
+    adaptation = settings.adaptation
+    if adaptation is Adaptation.LORA and not has_lora_adapters(model):
+        if settings.lora_target_modules is None:
+            raise ValueError(
+                "segmentation.probe.lora_rank requires segmentation.probe.lora_target_modules"
+            )
+        assert settings.lora_rank is not None
+        apply_lora(
+            model,
+            settings.lora_target_modules,
+            settings.lora_rank,
+            settings.lora_alpha,
+            last_blocks=settings.lora_last_blocks,
+        )
     return SegmentationProbe(
         backbone=model,
         layer_names=list(settings.layers),
@@ -55,8 +75,10 @@ def _build_seg_probe(
         neck_norm=settings.neck_norm,
         head_dropout=settings.head_dropout,
         upsampler=settings.upsampler,
-        freeze_backbone=True,
+        freeze_backbone=adaptation is Adaptation.FROZEN,
         temporal_pool=settings.temporal_pool,
+        sweep_heads=len(settings.sweep_grid),
+        feature_standardize=settings.feature_standardize,
         amp=False,
     )
 

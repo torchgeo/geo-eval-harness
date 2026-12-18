@@ -113,6 +113,10 @@ def test_sar_band_defaults_and_explicit_overrides() -> None:
     assert explicit.input.band_source == "cloudsen12"
     assert explicit.input.band_configs == ["rgb"]
     assert explicit.segmentation.band_configs == []
+    with pytest.raises(ValidationError, match=r"segmentation\.band_configs"):
+        FlopsConfig.model_validate(
+            {"model": model, "segmentation": {"band_configs": ["rgb"]}}
+        ).resolve()
 
 
 def test_explicit_null_target_and_empty_kwargs_preserve_selection() -> None:
@@ -153,3 +157,29 @@ def test_custom_constructor_is_not_imported() -> None:
     )
     _, preset = config.resolve()
     assert preset.kwargs == config.model.kwargs
+
+
+@pytest.mark.parametrize(
+    ("model_name", "expected_target"),
+    [
+        ("timm/vit/vit_large_patch16_dinov3", 512),
+        ("terratorch/prithvi_eo_v1_100", 512),
+    ],
+)
+def test_explicit_image_size_updates_preset_resize_target(
+    model_name: str, expected_target: int
+) -> None:
+    resolved, preset = FlopsConfig.model_validate(
+        {"model": {"name": model_name}, "input": {"image_size": 512}}
+    ).resolve()
+    assert resolved.input.image_size == 512
+    assert preset.kwargs["target_size"] == expected_target
+
+    explicit_target, explicit_preset = FlopsConfig.model_validate(
+        {
+            "model": {"name": model_name, "kwargs": {"target_size": 256}},
+            "input": {"image_size": 512},
+        }
+    ).resolve()
+    assert explicit_target.input.image_size == 512
+    assert explicit_preset.kwargs["target_size"] == 256
