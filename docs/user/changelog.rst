@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* Segmentation datasets mark ignored pixels with ``255``. Remove ``segmentation.ignore_index`` from run YAML and omit ``ignore_index`` when constructing either segmentation solver. Pass ``backbone_lr`` and ``early_stopping_patience`` by keyword. Existing runs that used ``255`` keep the same resume hash.
+
 * ``kuro_siwo`` has 3 classes, no water, permanent water and flood, and its no-data pixels are ignored in the loss and metrics.
 
 * The ranking explorer, the results explorer, and the workflow that regenerated them are removed. Model rankings are published on the `SatML leaderboard <https://research.taylorgeospatial.org/satml-leaderboard/>`__.

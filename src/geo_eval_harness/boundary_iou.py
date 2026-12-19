@@ -7,6 +7,7 @@ import torch
 import torch.nn.functional as F
 from torchmetrics import Metric
 
+from .datasets.base import IGNORE_INDEX
 from .devices import float64_device
 
 
@@ -41,7 +42,10 @@ class MulticlassBoundaryIoU(Metric):
     union: torch.Tensor
 
     def __init__(
-        self, num_classes: int, ignore_index: int | None = 255, dilation_ratio: float = 0.02
+        self,
+        num_classes: int,
+        ignore_index: int | None = IGNORE_INDEX,
+        dilation_ratio: float = 0.02,
     ) -> None:
         super().__init__()
         if num_classes < 1 or not 0 < dilation_ratio <= 1:

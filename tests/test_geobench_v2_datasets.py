@@ -420,6 +420,7 @@ class MockPASTIS:
     def __getitem__(self, idx):
         del idx
         sample: dict[str, torch.Tensor] = {"mask": torch.zeros(self.h, self.w, dtype=torch.long)}
+        sample["mask"][0, :2] = torch.tensor([18, 19])
         for sensor, bands in self.band_order.items():
             sample[f"image_{sensor}"] = torch.full(
                 (*self.time, len(bands), self.h, self.w), self.sensor_values[sensor]
@@ -455,6 +456,7 @@ class TestPASTISSampleConstruction:
         sample = bench.get_dataset("train", bands=bands)[0]
         assert "image" in sample
         assert sample["image"].shape == (expected_channels, 16, 16)
+        assert sample["mask"][0, :3].tolist() == [18, 255, 0]
         assert sample["doy"].item() == 260
         assert not [k for k in sample if k.startswith("image_")]
         assert mocked_pastis.called

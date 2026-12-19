@@ -74,7 +74,8 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
                 "sweep_learning_rates",
                 "sweep_weight_decays",
             },
-        ),
+        )
+        | {"ignore_index": 255},
         "runtime": config.runtime.model_dump(mode="json", include={"seed", "batch_size"}),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)

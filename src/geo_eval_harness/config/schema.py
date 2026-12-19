@@ -318,7 +318,6 @@ class SegmentationConfig(StrictModel):
     batch_size: StrictInt = Field(default=64, gt=0)
     temporal_pool: Literal["mean", "max"] = "mean"
     scheduler: Literal["cosine", "none"] = "cosine"
-    ignore_index: StrictInt = 255
     cache_features: StrictBool = True
     cache_dtype: Literal["float16", "float32"] = "float16"
     amp: Literal["fp16", "off"] = "fp16"
