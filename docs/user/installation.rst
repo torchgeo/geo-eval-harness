@@ -88,6 +88,7 @@ Extra             Pulls in
 ``dev``           Contributor tooling: linters, type checkers, tests, pre-commit
 ``docs``          Sphinx and the extensions that build this documentation
 ``lora``          ``peft`` for LoRA segmentation fine-tuning (also included in ``dev``)
+``mlm``           ``pystac`` and ``stac-model`` for STAC MLM model metadata
 ``olmoearth``     ``olmoearth-pretrain-minimal`` for the OlmoEarth backbone
 ``all``           every extra above
 ================  ==============================================================

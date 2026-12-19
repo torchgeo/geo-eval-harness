@@ -8,7 +8,7 @@ import importlib
 from copy import deepcopy
 from typing import Any, Literal
 
-from pydantic import Field, StrictBool, StrictInt, StrictStr
+from pydantic import Field, StrictBool, StrictInt, StrictStr, model_validator
 
 from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.errors import UnsupportedNormalizationError
@@ -23,6 +23,8 @@ from .schema import (
     StrictModel,
     load_yaml,
 )
+
+_DERIVED_OUTPUT_ADAPTERS = frozenset({"image-stats", "handcrafted", "thor", "ramen"})
 
 NORMALIZATIONS = {
     "dataset": "bandspec_zscore",
@@ -75,7 +77,15 @@ class ModelMLM(StrictModel):
         "handcrafted",
         "thor",
         "ramen",
+        "panopticon",
     ] = "passthrough"
+
+    @model_validator(mode="after")
+    def validate_output_size(self) -> "ModelMLM":
+        """Require a declared width unless the input adapter derives it from the bands."""
+        if self.output_size is None and self.input_adapter not in _DERIVED_OUTPUT_ADAPTERS:
+            raise ValueError(f"output_size is required for input_adapter {self.input_adapter!r}")
+        return self
 
 
 class ModelPreset(PresetDefaults):

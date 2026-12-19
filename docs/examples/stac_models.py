@@ -8,8 +8,6 @@ import pystac
 import torch
 import yaml
 from stac_model.schema import MLModelProperties
-from stac_model.torch.export import save
-from torch.export.pt2_archive._package import load_pt2
 
 from geo_eval_harness.config.presets import NORMALIZATIONS, build_model, resolve_run_config
 from geo_eval_harness.config.run import RunConfig
@@ -33,6 +31,9 @@ EXAMPLES = (
 
 def package_rcf(config: RunConfig, item: pystac.Item, output: Path) -> None:
     """Verify real inference and a PT2 round trip with MLM metadata embedded."""
+    from stac_model.torch.export import save
+    from torch.export.pt2_archive._package import load_pt2
+
     dataset = config.datasets[0]
     effective, preset = resolve_run_config(config, dataset)
     bands = get_bench_dataset_class(dataset).resolve_band_specs(effective.input.bands)

@@ -41,4 +41,3 @@ mlm:
   publication: https://arxiv.org/abs/2506.19585
   weights_url: https://huggingface.co/gsumbul/SMARTIES-v1-ViT-B/resolve/d72333ccfd98d109d1375f88dcf61fd7202106d2/model.safetensors
   weights_type: safetensors
-  native_preprocessing: geo_eval_harness.models.SmartiesBench._normalizer

@@ -19,12 +19,15 @@ from geo_eval_harness.config.presets import (
     NORMALIZATIONS,
     ModelPreset,
     load_model_preset,
+    model_constructor,
     recorded_normalization,
     resolve_run_config,
 )
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.config.schema import InputConfig, ModelConfig
 from geo_eval_harness.datasets import get_bench_dataset_class
+from geo_eval_harness.errors import UnsupportedNormalizationError
+from geo_eval_harness.models.interface import BenchModel
 
 _REPOSITORY = "https://github.com/torchgeo/geo-eval-harness"
 _RAW = "https://raw.githubusercontent.com/torchgeo/geo-eval-harness/main"
@@ -39,12 +42,25 @@ _INTERPOLATION_TYPES = {
 _NON_HYPERPARAMETER_KWARGS = {
     "auto_resize",
     "backbone_name",
+    "checkpoint_md5",
+    "checkpoint_path",
     "factory",
+    "filename",
     "model_name",
     "pretrained",
+    "protocol",
+    "refuse",
+    "repo",
+    "repo_id",
+    "repo_ref",
+    "revision",
+    "source_revision",
     "target_size",
     "weights_class",
     "weights_member",
+    "weights_repo",
+    "weights_revision",
+    "weights_sha256",
 }
 
 
@@ -76,6 +92,10 @@ def _band_metadata(band: BandSpec) -> dict[str, Any]:
     return data
 
 
+def _terramind_modality(preset: ModelPreset) -> str:
+    return str(preset.kwargs.get("modality", "S2L2A"))
+
+
 def _input_details(
     preset: ModelPreset, bands: list[BandSpec], settings: InputConfig
 ) -> dict[str, Any]:
@@ -83,11 +103,16 @@ def _input_details(
         raise ValueError(f"{preset.name!r} has no reviewed MLM annotations.")
     if preset.mlm.input_adapter == "dofa":
         wrappers = import_module("geo_eval_harness.models.torchgeo_models")
-        return {"wavelengths_um": wrappers._resolve_dofa_wavelengths(bands, None)}
+        wavelengths = preset.kwargs.get("wavelengths")
+        return {"wavelengths_um": wrappers._resolve_dofa_wavelengths(bands, wavelengths)}
+    if preset.mlm.input_adapter == "panopticon":
+        wrappers = import_module("geo_eval_harness.models.torchgeo_models")
+        return {"chn_ids": wrappers._resolve_panopticon_chn_ids(bands)}
     if preset.mlm.input_adapter == "terramind":
         wrappers = import_module("geo_eval_harness.models.terratorch_models")
-        modality = preset.kwargs["modality"]
-        preferred = ("s1", "sar") if modality in {"S1GRD", "S1RTC"} else ("s2",)
+        modality = _terramind_modality(preset)
+        sar = modality in wrappers._TERRAMIND_SAR_MODALITIES
+        preferred = wrappers._SAR_SENSORS if sar else ("s2",)
         indices, names = wrappers.select_src_bands(
             bands, list(wrappers.TERRAMIND_MODALITY_BANDS[modality]), preferred_sensors=preferred
         )
@@ -105,7 +130,13 @@ def _input_details(
                 preset.kwargs["weights_member"],
                 native=settings.normalization == "model",
             )
-            return {"checkpoint_bands": list(order), "source_indices": mapping.indices}
+            details: dict[str, Any] = {
+                "checkpoint_bands": list(order),
+                "source_indices": mapping.indices,
+            }
+            if mapping.pad_cirrus:
+                details["pad_cirrus"] = True
+            return details
     return {}
 
 
@@ -123,7 +154,7 @@ def _output_size(preset: ModelPreset, bands: list[BandSpec]) -> int:
     if adapter == "thor":
         module = import_module("geo_eval_harness.models.thor")
         groups = module.route_bands(bands, preset.kwargs.get("ignore_bands", ()))
-        width = module.THOR_VARIANTS[preset.kwargs["variant"]].embed_dim
+        width = module.THOR_VARIANTS[preset.kwargs.get("variant", "base")].embed_dim
         return width * (len(groups) if preset.kwargs.get("merge", "concat") == "concat" else 1)
     if adapter == "ramen":
         module = import_module("geo_eval_harness.models.ramen")
@@ -163,7 +194,7 @@ def _model_input(
         "pre_processing_function": None,
     }
     if preset.mlm is not None and preset.mlm.input_adapter == "terramind":
-        data["name"] = f"{preset.kwargs['modality']} imagery"
+        data["name"] = f"{_terramind_modality(preset)} imagery"
     policy = recorded_normalization(preset, NORMALIZATIONS[settings.normalization])
     preprocessing = preset.mlm.preprocessing if preset.mlm is not None else None
     if policy == "model_native" and preset.mlm is not None:
@@ -196,10 +227,7 @@ def _model_input(
 
 
 def _add_assets(item: pystac.Item, selection: str, preset: ModelPreset, source_root: str) -> None:
-    module, _, _ = preset.target.rpartition(".")
-    source_path = module.replace(".", "/")
-    if module == "geo_eval_harness.models":
-        source_path += "/__init__"
+    source_path = model_constructor(preset).__module__.replace(".", "/")
     item.add_asset(
         "model",
         pystac.Asset(
@@ -261,13 +289,35 @@ def _apply_properties(
     item: pystac.Item,
     properties: MLModelProperties,
     hyperparameters: dict[str, Any] | None,
+    descriptions: tuple[str, str],
 ) -> None:
     MLModelExtension.ext(item, add_if_missing=True).apply(properties)
+    # stac-model 0.6 omits these schema-valid descriptions from its typed models.
+    item.properties["mlm:input"][0]["description"] = descriptions[0]
+    item.properties["mlm:output"][0]["description"] = descriptions[1]
     if hyperparameters is not None:
         # stac-model 0.6 omits this valid MLM property from its typed model.
         item.properties["mlm:hyperparameters"] = hyperparameters
     if properties.pretrained is False:
         item.properties["mlm:pretrained_source"] = None
+
+
+def _validate_normalization_compatibility(preset: ModelPreset, requested: str) -> None:
+    preset.validate_normalization(requested)
+    constructor = model_constructor(preset)
+    if constructor.__name__ == "TesseraBenchModel" and requested != NORMALIZATIONS["model"]:
+        raise UnsupportedNormalizationError("Tessera V2 requires --normalization model.")
+    if (
+        requested == NORMALIZATIONS["model"]
+        and preset.supports_model_normalization is not True
+        and getattr(constructor, "expected_input_unit", None) is None
+        and getattr(constructor, "fixed_normalization", None) is None
+        and not getattr(constructor, "handles_own_normalization", False)
+        and getattr(constructor, "normalize_inputs", None) is BenchModel.normalize_inputs
+    ):
+        raise UnsupportedNormalizationError(
+            f"{preset.name!r} does not support --normalization model; use --normalization dataset"
+        )
 
 
 def model_to_stac(
@@ -298,9 +348,11 @@ def model_to_stac(
     effective, preset = resolve_run_config(config, dataset)
     if preset.mlm is None:
         raise ValueError(f"{config.model.name!r} has no reviewed MLM annotations.")
+    if preset.kwargs.get("refuse"):
+        raise ValueError(f"{config.model.name!r} refuses {dataset!r}: {preset.kwargs['refuse']}")
     if effective.input.time_steps is not None:
         raise ValueError("Initial MLM definitions describe single-image inputs, not time series.")
-    preset.validate_normalization(NORMALIZATIONS[effective.input.normalization])
+    _validate_normalization_compatibility(preset, NORMALIZATIONS[effective.input.normalization])
     bench = get_bench_dataset_class(dataset)
     bands = bench.resolve_band_specs(effective.input.bands)
     if len({(b.sensor, b.name) for b in bands}) != len(bands):
@@ -336,7 +388,7 @@ def model_to_stac(
         model_properties["hyperparameters"] = hyperparameters
     properties = MLModelProperties.model_validate(model_properties)
     item = pystac.Item(
-        id=f"{preset.name}--{dataset}",
+        id=f"{model_properties['name']}--{dataset}",
         geometry=None,
         bbox=None,
         datetime=timestamp,
@@ -361,7 +413,12 @@ def model_to_stac(
         sort_keys=True,
     ).encode()
     item.id = f"{item.id}--{sha256(identity).hexdigest()[:12]}"
-    _apply_properties(item, properties, hyperparameters)
+    _apply_properties(
+        item,
+        properties,
+        hyperparameters,
+        (model_properties["input"][0]["description"], model_properties["output"][0]["description"]),
+    )
     _add_references(item, metadata.publication, bands)
     item.add_link(
         pystac.Link(

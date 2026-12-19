@@ -101,8 +101,8 @@ optional-dependencies.lora = [
   "peft>=0.21", # LoRA segmentation fine-tuning.
 ]
 optional-dependencies.mlm = [
+  "pystac>=1.9,<2",
   "stac-model>=0.6,<0.7",
-  "torch>=2.8",           # PT2 archives with embedded MLM metadata.
 ]
 optional-dependencies.olmoearth = [
   "olmoearth-pretrain-minimal>=0.1.5", # OlmoEarth v1.3 weights require this version.
