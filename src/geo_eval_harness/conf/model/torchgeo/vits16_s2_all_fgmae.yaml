@@ -3,7 +3,7 @@ target: geo_eval_harness.models.TorchGeoViTBench
 mlm:
   input_adapter: torchgeo-checkpoint
   architecture: Vision Transformer
-  description: Embedding is the mean of patch tokens after the final norm, excluding CLS. Positional embeddings interpolate to the run's patch grid and partial edge patches are zero-padded. Checkpoint consumes 13 Sentinel-2 bands in band-number order. A missing B10 is zero-filled. Model normalization converts to Sentinel-2 DN then applies division by 10000.
+  description: ViT-S/16 pretrained with FG-MAE. Embedding is the mean of patch tokens after the final norm, excluding CLS. Positional embeddings interpolate to the run's patch grid and partial edge patches are zero-padded. Checkpoint consumes 13 Sentinel-2 bands in band-number order. A missing B10 is zero-filled. Model normalization converts to Sentinel-2 DN then applies division by 10000.
   # timm embed_dim. Pooling mean or cls keeps this width, while pool=both would double it.
   output_size: 384
   pretrained: true

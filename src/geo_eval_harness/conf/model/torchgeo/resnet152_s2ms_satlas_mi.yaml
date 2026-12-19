@@ -3,7 +3,7 @@ target: geo_eval_harness.models.TorchGeoResNetBench
 mlm:
   input_adapter: torchgeo-checkpoint
   architecture: ResNet
-  description: Headless backbone with global average pooling of the last feature map. Checkpoint consumes Sentinel-2 B04, B03, B02, B05, B06, B07, B08, B11, B12 in that order. Model normalization converts to Sentinel-2 DN, rescales RGB to TCI, and divides all nine channels by 255.
+  description: Headless ResNet-152 backbone with global average pooling of the last feature map. Pretrained via multi-image temporal SatlasPretrain checkpoint (evaluated as a single-image backbone). Checkpoint consumes Sentinel-2 B04, B03, B02, B05, B06, B07, B08, B11, B12 in that order. Model normalization converts to Sentinel-2 DN, rescales RGB to TCI, divides RGB by 255 and the remaining six bands by 8160, and clamps all nine channels to [0, 1].
   # The fc layer is replaced by Identity, so the width is the final feature count.
   output_size: 2048
   pretrained: true

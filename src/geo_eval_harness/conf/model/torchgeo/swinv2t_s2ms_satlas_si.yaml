@@ -3,7 +3,7 @@ target: geo_eval_harness.models.TorchGeoSwinBench
 mlm:
   input_adapter: torchgeo-checkpoint
   architecture: Swin Transformer V2
-  description: Headless backbone with Swin's global average pooling over final-stage tokens. Inputs are bilinearly resized to 256 pixels. Checkpoint consumes Sentinel-2 B04, B03, B02, B05, B06, B07, B08, B11, B12 in that order. Model normalization converts to Sentinel-2 DN, rescales RGB to TCI, and divides all nine channels by 255.
+  description: Headless SwinV2-T backbone with Swin's global average pooling over final-stage tokens. Inputs are bilinearly resized to 256 pixels. Pretrained via single-image SatlasPretrain checkpoint. Checkpoint consumes Sentinel-2 B04, B03, B02, B05, B06, B07, B08, B11, B12 in that order. Model normalization converts to Sentinel-2 DN, rescales RGB to TCI, divides RGB by 255 and the remaining six bands by 8160, and clamps all nine channels to [0, 1].
   # The head is replaced by Identity, so the width is the final-stage embedding (random-init forward confirmed).
   output_size: 768
   pretrained: true

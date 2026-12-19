@@ -2,7 +2,7 @@ name: tgeo_swinv2b_naip_satlas_si
 target: geo_eval_harness.models.TorchGeoSwinBench
 mlm:
   architecture: Swin Transformer V2
-  description: Headless backbone with Swin's global average pooling over final-stage tokens. Inputs are bilinearly resized to 256 pixels. Pretrained on 3-channel aerial RGB. Model normalization divides 8-bit values by 255. TorchGeo provides no checkpoint band list the harness can map, so the first convolution is adapted when the selected channel count is not 3.
+  description: Headless SwinV2-B backbone with Swin's global average pooling over final-stage tokens. Inputs are bilinearly resized to 256 pixels. Pretrained via single-image SatlasPretrain checkpoint on 3-channel aerial RGB. Model normalization converts inputs to 8-bit scale and divides by 255. TorchGeo provides no checkpoint band list the harness can map, so the first convolution is adapted when the selected channel count is not 3.
   # The head is replaced by Identity, so the width is the final-stage embedding (random-init forward confirmed).
   output_size: 1024
   pretrained: true
