@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from geo_eval_harness.config.schema import Adaptation, SegmentationConfig
+from geo_eval_harness.config.schema import Adaptation, SegmentationConfig, TemporalConfig
 from geo_eval_harness.devices import float64_device
 from geo_eval_harness.resume import EPISODE_COLS, KEY_COLS, _canonical_key_cell
 
@@ -439,6 +439,51 @@ class FewShotResult(EvaluationResult):
 
     shots: int
     episode_seed: int
+
+
+@dataclass(kw_only=True)
+class TemporalResult(EvaluationResult):
+    """A time-series segmentation row, stored in ``temporal/<model name>.csv``.
+
+    The :data:`TEMPORAL_COLS` cells are text from :func:`temporal_setup_columns`.
+    """
+
+    input_config: str
+    temporal_steps: str | None = None
+    cloud_mask: str
+    encoder_mode: str
+    aggregator: str
+    positional_encoding: str
+    decoder_widths: str
+    label_ratio: str
+
+
+#: Temporal axes of :class:`TemporalResult`; they extend the dedup key of temporal rows.
+TEMPORAL_COLS = (
+    "input_config",
+    "temporal_steps",
+    "cloud_mask",
+    "encoder_mode",
+    "aggregator",
+    "positional_encoding",
+    "decoder_widths",
+    "label_ratio",
+)
+
+
+def temporal_setup_columns(temporal: TemporalConfig) -> dict[str, str | None]:
+    """Map a temporal config to the :data:`TEMPORAL_COLS` cells of its result rows."""
+    columns: dict[str, object] = {
+        "input_config": temporal.input_config,
+        "temporal_steps": temporal.steps,
+        "cloud_mask": "scl" if temporal.cloud_mask else "none",
+        "encoder_mode": temporal.encoder_mode,
+        "aggregator": temporal.aggregator,
+        "positional_encoding": temporal.positional_encoding,
+        "decoder_widths": "-".join(str(width) for width in temporal.decoder_widths),
+        "label_ratio": temporal.label_ratio,
+    }
+    return {col: format_setup_value(columns[col]) for col in TEMPORAL_COLS}
 
 
 def _replace_csv(path: str, contents: str) -> None:
