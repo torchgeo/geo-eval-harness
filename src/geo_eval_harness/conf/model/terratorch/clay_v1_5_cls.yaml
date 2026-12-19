@@ -16,9 +16,9 @@ segmentation:
     - clay_encoder.transformer.layers.5.1
 mlm:
   architecture: Clay
-  description: Wavelength- and GSD-conditioned masked-autoencoder encoder. The source encoder width is
-    1024 for v1.5 Large and 768 for v1 Base; CLS and mean readouts preserve it. Band mapping supplies
-    Clay's pretraining wavelengths rather than treating adapter pseudo-wavelengths as physical SAR wavelengths.
+  description: Wavelength- and GSD-conditioned Clay v1.5 Large masked-autoencoder encoder (1024-d) with
+    CLS-token pooling at 256 px. Maps up to ten Sentinel-2 bands (including B8A at 0.865 um) or, when
+    no optical band matches, Sentinel-1 VV/VH in dB using adapter pseudo-wavelengths (3.5 and 4.0 um).
   pretrained: true
   output_size: 1024
   pretrained_source: https://huggingface.co/made-with-clay/Clay

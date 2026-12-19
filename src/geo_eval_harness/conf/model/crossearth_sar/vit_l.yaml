@@ -16,8 +16,8 @@ mlm:
   architecture: CrossEarth-SAR sparse-MoE Vision Transformer
   description: Physics-guided DINOv2 SAR encoder. The variant's transformer width determines the pooled
     embedding. The wrapper selects one to three SAR channels, repeating one channel or deriving a mean
-    third channel from two. Native normalization requires declared display-intensity units rather than
-    dB.
+    third channel from two. Native normalization requires undeclared (unit=None) non-negative [0, 1]
+    or [0, 255] SAR intensity rather than dB or linear power.
   pretrained: true
   output_size: 1024
   pretrained_source: https://huggingface.co/isaaccorley/CrossEarth-SAR

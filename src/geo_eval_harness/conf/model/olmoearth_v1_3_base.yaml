@@ -22,8 +22,7 @@ segmentation:
     - encoder_model.encoder.blocks.2
 mlm:
   architecture: OlmoEarth
-  description: Sensor-routed masked-image-modeling encoder with location_tokens spatial/temporal mean
-    pooling. The pinned checkpoint config.json supplies encoder embedding_size and, for v1.3, attention_pooler_config.pooler_dim/student_dims.
+  description: Sensor-routed masked-image-modeling encoder with location_tokens spatial mean pooling. The pinned checkpoint config.json supplies encoder embedding_size and, for v1.3, attention_pooler_config.pooler_dim/student_dims.
     time_steps replicates a single input image internally. Normalization and missing-band handling run
     separately for each sensor inside the encoder path.
   pretrained: true

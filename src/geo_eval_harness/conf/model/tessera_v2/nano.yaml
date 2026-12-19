@@ -32,8 +32,9 @@ mlm:
   architecture: Tessera
   description: S2 snapshot adaptation of the annual Tessera student. Spatial mean pooling reads the requested
     final embedding_dim prefix (128 by default), not the student's latent transformer width. Missing S2
-    channels are filled with pretraining means. Snapshot dates use sample DOY when available and fallback_doy
-    otherwise.
+    channels are filled with pretraining means. forward_patch_features uses fallback_doy (183 by default),
+    whereas forward_batch uses sample DOY when available.
   pretrained: true
   output_size: 128
-  pretrained_source: https://github.com/ucam-eo/tessera
+  pretrained_source: https://huggingface.co/geotessera/TESSERA-V-2.0-2B-N
+  weights_url: https://huggingface.co/geotessera/TESSERA-V-2.0-2B-N/resolve/bd08c90bf56ca6a1e7609a395cd47115fa12f1d8/ckpt/student_nano.pt

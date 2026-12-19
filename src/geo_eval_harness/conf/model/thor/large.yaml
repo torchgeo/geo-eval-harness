@@ -45,4 +45,5 @@ mlm:
   pretrained: true
   pretrained_source: https://huggingface.co/FM4CS/THOR-1.0-large
   publication: https://arxiv.org/abs/2601.16011
+  weights_url: https://huggingface.co/FM4CS/THOR-1.0-large/resolve/7c1b1726552f1fa8652e407b857be8b0e8f1981a/thor_v1_vit_large.pt
   input_adapter: thor
