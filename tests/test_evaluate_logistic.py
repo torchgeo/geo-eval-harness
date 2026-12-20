@@ -60,6 +60,9 @@ class _StubModel:
         rng = np.random.default_rng(int(self._c * 1000) % 2**31)
         return rng.uniform(size=(n, self._n_classes)).astype(np.float32)
 
+    def decision_function(self, x):
+        return self.predict_proba(x)
+
     def predict(self, x):
         probs = self.predict_proba(x)
         if self._multi_label:

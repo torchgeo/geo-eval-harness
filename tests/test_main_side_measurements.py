@@ -121,7 +121,7 @@ class TestSideMeasurements:
                         "datasets": ["m-eurosat"],
                         "runtime": {"device": "cpu"},
                         "intrinsic_dim": {
-                            "estimators": [],
+                            "estimators": ["TwoNN", "lPCA"],
                             "splits": ["train", "val"],
                             "max_samples": None,
                         },
@@ -133,6 +133,9 @@ class TestSideMeasurements:
         by_split = {row["metric_name"]: row["metric_value"] for row in rows}
         assert by_split["spectrum_effective_rank_train"] > 0
         assert np.isnan(by_split["spectrum_effective_rank_val"])
+        assert np.isfinite(by_split["id_TwoNN_train"])
+        assert np.isnan(by_split["id_TwoNN_val"])
+        assert by_split["id_lPCA_val"] == 0.0
         assert "degenerate features, writing NaN" in caplog.text
 
     @pytest.mark.parametrize(

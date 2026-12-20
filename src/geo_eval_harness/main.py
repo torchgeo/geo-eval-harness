@@ -241,7 +241,7 @@ def select_logistic_c(
         )
         model.fit(x_train, y_train)
 
-        val_scores = model.predict_proba(x_val)
+        val_scores = model.decision_function(x_val) if multi_label else model.predict_proba(x_val)
         if not np.all(np.isfinite(val_scores)):
             val_metric = float("-inf")
         elif multi_label:
@@ -325,18 +325,23 @@ def fit_and_score_logistic(
 
     x_test, y_test = torch.from_numpy(test.features), test.labels
     n_bootstrap = cfg.classification.bootstrap_samples
-    test_scores = model.predict_proba(x_test)
-    if not np.all(np.isfinite(test_scores)):
+    test_probs = model.predict_proba(x_test)
+    if not np.all(np.isfinite(test_probs)):
         raise LinearProbeDivergedError("The refitted linear probe produced non-finite test scores.")
     if multi_label:
-        metric, lo, hi = bootstrap_map(y_test, test_scores, n_boot=n_bootstrap, seed=seed)
+        test_logits = model.decision_function(x_test)
+        if not np.all(np.isfinite(test_logits)):
+            raise LinearProbeDivergedError(
+                "The refitted linear probe produced non-finite test scores."
+            )
+        metric, lo, hi = bootstrap_map(y_test, test_logits, n_boot=n_bootstrap, seed=seed)
     else:
         test_preds = model.predict(x_test)
         metric, lo, hi = bootstrap_accuracy(y_test, test_preds, n_boot=n_bootstrap, seed=seed)
 
     calibration = compute_calibration_metrics(
         y_test,
-        test_scores,
+        test_probs,
         multi_label=multi_label,
         n_bins=cfg.classification.calibration.n_bins_linear,
         class_labels=None if multi_label else model.classes_,
@@ -763,16 +768,42 @@ def _epoch_metrics_writer(cfg: RunConfig, common_meta: ResultMetadata) -> EpochM
     return EpochMetricsWriter(Path(cfg.output.epoch_metrics), identity)
 
 
+def _episode_scale(features: np.ndarray) -> float:
+    """Return the root mean squared distance of an episode's training features from their mean."""
+    centered = features - features.mean(axis=0)
+    scale = float(np.sqrt(np.mean(np.sum(centered.astype(np.float64) ** 2, axis=1))))
+    if not scale > 0:
+        raise LinearProbeDivergedError("The episode's training features are all identical.")
+    return scale
+
+
+def _scale_few_shot_pair(
+    fit: FeatureSplit[np.ndarray],
+    eval_split: FeatureSplit[np.ndarray],
+    *,
+    standardize: bool,
+) -> tuple[FeatureSplit[np.ndarray], FeatureSplit[np.ndarray]]:
+    """Standardize and scale a fit/eval split pair using only ``fit`` statistics."""
+    if standardize:
+        empty = FeatureSplit(fit.features[:0], fit.labels[:0])
+        standardized = standardize_features(FeatureSplits(fit, empty, eval_split))
+        fit, eval_split = standardized.train, standardized.test
+    scale = _episode_scale(fit.features)
+    return (
+        FeatureSplit(fit.features / scale, fit.labels),
+        FeatureSplit(eval_split.features / scale, eval_split.labels),
+    )
+
+
 def _held_out_accuracy(
-    train: FeatureSplit[np.ndarray],
-    folds: Sequence[tuple[np.ndarray, np.ndarray]],
+    folds: Sequence[tuple[FeatureSplit[np.ndarray], FeatureSplit[np.ndarray]]],
     c: float,
     cfg: RunConfig,
 ) -> float | None:
-    """Return pooled held-out accuracy over ``folds``, or ``None`` if a fold diverges."""
-    x, y = train.features, train.labels
+    """Return pooled held-out accuracy over prepared ``folds``, or ``None`` if a fold diverges."""
     correct = 0
-    for fit_idx, held_idx in folds:
+    total = 0
+    for fit_split, held_split in folds:
         model = LogisticRegression(
             C=c,
             max_iter=2000,
@@ -780,13 +811,17 @@ def _held_out_accuracy(
             random_state=cfg.runtime.seed,
             device=cfg.runtime.device,
         )
-        model.fit(torch.from_numpy(x[fit_idx]), torch.from_numpy(y[fit_idx]).long())
-        scores = model.predict_proba(torch.from_numpy(x[held_idx]))
+        model.fit(
+            torch.from_numpy(fit_split.features),
+            torch.from_numpy(fit_split.labels).long(),
+        )
+        scores = model.predict_proba(torch.from_numpy(held_split.features))
         if not np.all(np.isfinite(scores)):
             return None
         assert model.classes_ is not None
-        correct += int(np.sum(model.classes_[scores.argmax(axis=1)] == y[held_idx]))
-    return correct / len(y)
+        correct += int(np.sum(model.classes_[scores.argmax(axis=1)] == held_split.labels))
+        total += len(held_split.labels)
+    return correct / total
 
 
 def select_few_shot_c(
@@ -799,17 +834,27 @@ def select_few_shot_c(
 ) -> float:
     """Choose C by stratified ``min(shots, 5)``-fold cross-validation inside one episode.
 
-    The highest pooled held-out accuracy wins. Ties, which are common with few held-out examples,
-    go to the smallest C. Raises ``LinearProbeDivergedError`` if every candidate diverges.
+    Each fold fits feature standardization (when enabled) and episode scaling on its own training
+    subset so held-out examples do not leak into preprocessing. The highest pooled held-out
+    accuracy wins, with ties going to the smallest C. Raises ``LinearProbeDivergedError`` if every
+    candidate diverges.
     """
     from sklearn.model_selection import StratifiedKFold
 
     splitter = StratifiedKFold(n_splits=min(shots, 5), shuffle=True, random_state=episode_seed)
-    folds = list(splitter.split(train.features, train.labels))
+    standardize = cfg.classification.feature_standardize
+    folds = [
+        _scale_few_shot_pair(
+            FeatureSplit(train.features[fit_idx], train.labels[fit_idx]),
+            FeatureSplit(train.features[held_idx], train.labels[held_idx]),
+            standardize=standardize,
+        )
+        for fit_idx, held_idx in splitter.split(train.features, train.labels)
+    ]
     best_c: float | None = None
     best_accuracy = -1.0
     for c in sorted(c_values):
-        accuracy = _held_out_accuracy(train, folds, c, cfg)
+        accuracy = _held_out_accuracy(folds, c, cfg)
         if accuracy is not None and accuracy > best_accuracy:
             best_accuracy, best_c = accuracy, c
     if best_c is None:
@@ -817,15 +862,6 @@ def select_few_shot_c(
             f"Every candidate C in {list(c_values)} produced non-finite held-out scores."
         )
     return best_c
-
-
-def _episode_scale(features: np.ndarray) -> float:
-    """Return the root mean squared distance of an episode's training features from their mean."""
-    centered = features - features.mean(axis=0)
-    scale = float(np.sqrt(np.mean(np.sum(centered.astype(np.float64) ** 2, axis=1))))
-    if not scale > 0:
-        raise LinearProbeDivergedError("The episode's training features are all identical.")
-    return scale
 
 
 def evaluate_few_shot_episode(
@@ -838,22 +874,20 @@ def evaluate_few_shot_episode(
 ) -> tuple[float, float, float, float, dict[str, float]]:
     """Fit a linear probe on one episode's training split and score the test split.
 
-    Features are standardized with the episode's own statistics when ``feature_standardize`` is set,
-    then divided by the episode scale so C has the same meaning for every model. C comes from
-    :func:`select_few_shot_c`, or is ``few_shot.c`` for one shot.
+    C comes from :func:`select_few_shot_c` (fitting standardization and episode scaling inside each
+    CV fold), or is ``few_shot.c`` for one shot. The final probe standardizes (when
+    ``feature_standardize`` is set) and scales using the full episode's training split.
 
     Returns:
         Accuracy and bootstrap bounds, the C used, and raw calibration.
     """
-    if cfg.classification.feature_standardize:
-        episode = standardize_features(episode)
-    scale = _episode_scale(episode.train.features)
-    train = FeatureSplit(episode.train.features / scale, episode.train.labels)
-    test = FeatureSplit(episode.test.features / scale, episode.test.labels)
     if shots == 1:
         c = cfg.classification.few_shot.c
     else:
-        c = select_few_shot_c(train, c_values, cfg, shots=shots, episode_seed=episode_seed)
+        c = select_few_shot_c(episode.train, c_values, cfg, shots=shots, episode_seed=episode_seed)
+    train, test = _scale_few_shot_pair(
+        episode.train, episode.test, standardize=cfg.classification.feature_standardize
+    )
     _, metric, lo, hi, calibration = fit_and_score_logistic(
         FeatureSplit(torch.from_numpy(train.features), torch.from_numpy(train.labels).long()),
         test,
