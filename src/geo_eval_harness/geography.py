@@ -26,6 +26,7 @@ Coordinate sources:
 * **Packaged index**: Open Cities chip centers from the committed index; no imagery needed.
 * **PLANTEUR**: read the patch centers and islands in the ``metadata.csv`` that
   ``geo-eval-harness download planteur`` writes.
+* **Kelp**: read the window centers and coasts in ``windows.csv``.
 
 Unchanged raw data produces byte-identical JSON.
 """
@@ -40,6 +41,7 @@ import urllib.request
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -111,8 +113,8 @@ class GeoRecord:
         name: Dataset identifier, as registered (e.g. ``"eurosat-spatial"``).
         status: ``"extracted"``, ``"no_geo"``, or ``"not_downloaded"``.
         version: Coordinate source, such as ``"v1"``, ``"v2"``, ``"torchgeo"``, ``"hotosm"``,
-            ``"planteur"``, or ``"geotiff"``/``"index"``/``"geojson"``. ``None`` when nothing was
-            read.
+            ``"planteur"``, ``"kelp"``, or ``"geotiff"``/``"index"``/``"geojson"``. ``None`` when
+            nothing was read.
         n: Number of geolocated samples found.
         reason: Why coordinates are unavailable; always set for ``"no_geo"``.
         alias_of: Set when this dataset borrows another's geometry (see
@@ -203,6 +205,26 @@ def _extract_planteur(path: Path) -> dict[str, Any]:
         "lat": frame["lat"].to_numpy(),
         "place": frame["island"].to_numpy(dtype=object),
         "version": "planteur",
+    }
+
+
+def _extract_kelp(directory: Path, bench_name: str) -> dict[str, Any]:
+    """Read the window centers and coasts of one kelp dataset from ``windows.csv``."""
+    import pandas as pd
+
+    from .datasets.kelp import KelpSameCoast
+
+    bench = get_bench_dataset_class(bench_name)
+    assert issubclass(bench, KelpSameCoast)
+    test_rows = bench.split_rows("test", directory / f"{bench.test_mask}.npy")
+    frame = pd.read_csv(directory / "windows.csv")
+    in_test = (frame["split"] == bench.test_split) & frame["window"].isin(test_rows)
+    frame = frame[frame["split"].isin(("train", "val")) | in_test]
+    return {
+        "lon": frame["lon"].to_numpy(),
+        "lat": frame["lat"].to_numpy(),
+        "place": frame["coast"].to_numpy(dtype=object),
+        "version": "kelp",
     }
 
 
@@ -537,6 +559,10 @@ _NAMED_EXTRACTORS = {
     "bigearthnet-l": (_extract_landsatbench, "index.parquet has no lon/lat coordinates"),
     "eurosat-l": (_extract_landsatbench, "index.parquet has no lon/lat coordinates"),
     "infrabench-cls": (_extract_infrabench, "manifests have no lon/lat coordinates"),
+    **{
+        name: (partial(_extract_kelp, bench_name=name), "windows.csv has no lon/lat columns")
+        for name in ("kelp-new-coasts", "kelp-new-coasts-naip", "kelp-same-coast")
+    },
     "lc100-l": (_extract_landsatbench, "index.parquet has no lon/lat coordinates"),
     "oscd-post": (_extract_oscd, "city footprints have no coordinates"),
 }

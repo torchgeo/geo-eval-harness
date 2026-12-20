@@ -17,7 +17,11 @@ from tests.support.data import require_dataset_data
 # LoveDA uses the checked-in carve of official Train and the official Val release as test.
 # OSCD post counts 256-pixel tiles of its fixed city splits.
 # PLANTEUR uses the official splits/443.json and splits/loio.json patch lists.
+# Kelp counts are blocks times years; the NAIP set keeps the windows that hold a clear hand label.
 EXPECTED_SIZES: dict[str, dict[str, int]] = {
+    "kelp-same-coast": {"train": 304, "val": 44, "test": 54},
+    "kelp-new-coasts": {"train": 304, "val": 44, "test": 318},
+    "kelp-new-coasts-naip": {"train": 304, "val": 44, "test": 159},
     "infrabench-cls": {"train": 13087, "val": 2856, "test": 2813},
     "m-eurosat": {"train": 2000, "val": 1000, "test": 1000},
     "m-forestnet": {"train": 6464, "val": 989, "test": 993},

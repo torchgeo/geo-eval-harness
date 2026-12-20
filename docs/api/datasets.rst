@@ -104,6 +104,12 @@ torchgeo wrappers
 .. autoclass:: PLANTEURLOIOReunion
    :no-show-inheritance:
 
+.. autoclass:: KelpSameCoast
+.. autoclass:: KelpNewCoasts
+   :no-show-inheritance:
+.. autoclass:: KelpNewCoastsNAIP
+   :no-show-inheritance:
+
 .. autoclass:: UCMerced
 
 Other datasets

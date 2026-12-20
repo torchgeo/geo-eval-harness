@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* ``kelp-same-coast``, ``kelp-new-coasts``, and ``kelp-new-coasts-naip`` add kelp canopy segmentation from three Sentinel-2 mosaics, trained on one coast and tested on its held-out blocks, on two other coasts against Kelpwatch, and on those coasts against hand labels on aerial photos.
+
 * ``kuro_siwo`` has 3 classes, no water, permanent water and flood, and its no-data pixels are ignored in the loss and metrics.
 
 * The ranking explorer, the results explorer, and the workflow that regenerated them are removed. Model rankings are published on the `SatML leaderboard <https://research.taylorgeospatial.org/satml-leaderboard/>`__.

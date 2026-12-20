@@ -1,7 +1,7 @@
 Datasets
 ========
 
-``geo-eval-harness`` supports two generations of GeoBench datasets — V1 and V2 — plus wrappers around torchgeo's standalone EuroSAT, NWPU-RESISC45, and UC Merced datasets, AID and Infra-Bench CLS (Hugging Face), the Landsat-Bench EuroSAT-L, BigEarthNet-L, and LC100-L classification datasets (Hugging Face), HOTOSM building segmentation (Hugging Face), OpenEarthMap-SAR segmentation, the Open Cities AI Challenge building segmentation set, LoveDA land-cover segmentation (torchgeo), Sen1Floods11 hand-labeled flood-water segmentation (Sentinel-1 or Sentinel-2), BRIGHT post-event SAR building damage segmentation (Hugging Face), OSCD post-image change segmentation (torchgeo), and PLANTEUR multi-temporal crop-type segmentation (Hugging Face, including leave-one-island-out splits). All datasets share the :class:`~geo_eval_harness.datasets.BenchDataset` interface and are registered by name so they can be selected without importing every loader.
+``geo-eval-harness`` supports two generations of GeoBench datasets — V1 and V2 — plus wrappers around torchgeo's standalone EuroSAT, NWPU-RESISC45, and UC Merced datasets, AID and Infra-Bench CLS (Hugging Face), the Landsat-Bench EuroSAT-L, BigEarthNet-L, and LC100-L classification datasets (Hugging Face), HOTOSM building segmentation (Hugging Face), OpenEarthMap-SAR segmentation, the Open Cities AI Challenge building segmentation set, LoveDA land-cover segmentation (torchgeo), Sen1Floods11 hand-labeled flood-water segmentation (Sentinel-1 or Sentinel-2), BRIGHT post-event SAR building damage segmentation (Hugging Face), OSCD post-image change segmentation (torchgeo), PLANTEUR multi-temporal crop-type segmentation (Hugging Face, including leave-one-island-out splits), and kelp canopy segmentation tested on new coasts against two references (Hugging Face). All datasets share the :class:`~geo_eval_harness.datasets.BenchDataset` interface and are registered by name so they can be selected without importing every loader.
 
 Commands that use ``docs/examples/`` paths run from the repository root. With an installed package, save the example YAML locally and pass that path to ``--config``.
 
@@ -78,6 +78,9 @@ variables like ``GEOBENCH_ROOT``; if you keep data elsewhere, symlink
    * - ``planteur``
      - ``data/planteur/``
      - Hugging Face ``allenai/planteur-benchmark``, pinned commit, monthly mosaics stacked into per-split arrays
+   * - ``kelp-same-coast``, ``kelp-new-coasts``, ``kelp-new-coasts-naip``
+     - ``data/kelp/``
+     - Hugging Face ``2imi9/kelpcheck-benchmark``, pinned commit, ten SHA-256-verified files
 
 Downloading
 -----------
@@ -107,9 +110,10 @@ The :doc:`/api/cli` accepts one or more dataset names. Collection aliases are av
    $ geo-eval-harness download bright-post-sar                          # BRIGHT post-event SAR
    $ geo-eval-harness download oscd-post                                # torchgeo OSCD (post image)
    $ geo-eval-harness download planteur                                 # PLANTEUR crop types
+   $ geo-eval-harness download kelp                                     # kelp canopy (three sets)
    $ geo-eval-harness download geobench_v2 --output-dir /scratch/data   # custom root
 
-Names that share another dataset's files, such as ``eurosat-spatial``, ``bright-post-sar-rgb``, and the ``planteur_loio_*`` folds, download that dataset. Do not mix collection aliases and individual names in one invocation. ``--datasets`` applies only to a collection alias. ``--output-dir`` changes the download destination, not the runner's fixed ``data/`` location; link the downloaded root to ``data/`` before loading it from another working directory.
+Names that share another dataset's files, such as ``eurosat-spatial``, ``bright-post-sar-rgb``, the ``planteur_loio_*`` folds, and the three ``kelp-*`` sets, download that dataset. Do not mix collection aliases and individual names in one invocation. ``--datasets`` applies only to a collection alias. ``--output-dir`` changes the download destination, not the runner's fixed ``data/`` location; link the downloaded root to ``data/`` before loading it from another working directory.
 
 The default V2 download set is: ``benv2``, ``burn_scars``, ``caffe``,
 ``cloudsen12``, ``dynamic_earthnet``, ``flair2``, ``forestnet``,
@@ -259,33 +263,36 @@ CLI name             #cls   bands notes                                        C
 Other
 -----
 
-======================= ============================================================================
-CLI name                Class
-======================= ============================================================================
-``eurosat``             :class:`~geo_eval_harness.datasets.EuroSAT`  (torchgeo wrapper, random split)
-``eurosat-spatial``     :class:`~geo_eval_harness.datasets.EuroSATSpatial`  (longitude-based split)
-``eurosat-sar``         :class:`~geo_eval_harness.datasets.EuroSATSAR`  (10-class land use, Sentinel-1)
-``eurosat-sar-spatial`` :class:`~geo_eval_harness.datasets.EuroSATSARSpatial`  (longitude-based split, Sentinel-1)
-``resisc45``            :class:`~geo_eval_harness.datasets.RESISC45`  (45-class aerial scenes, RGB)
-``aid``                 :class:`~geo_eval_harness.datasets.AID`  (30-class aerial scenes, RGB)
+======================== ============================================================================
+CLI name                 Class
+======================== ============================================================================
+``eurosat``              :class:`~geo_eval_harness.datasets.EuroSAT`  (torchgeo wrapper, random split)
+``eurosat-spatial``      :class:`~geo_eval_harness.datasets.EuroSATSpatial`  (longitude-based split)
+``eurosat-sar``          :class:`~geo_eval_harness.datasets.EuroSATSAR`  (10-class land use, Sentinel-1)
+``eurosat-sar-spatial``  :class:`~geo_eval_harness.datasets.EuroSATSARSpatial`  (longitude-based split, Sentinel-1)
+``resisc45``             :class:`~geo_eval_harness.datasets.RESISC45`  (45-class aerial scenes, RGB)
+``aid``                  :class:`~geo_eval_harness.datasets.AID`  (30-class aerial scenes, RGB)
 ``infrabench-cls``       :class:`~geo_eval_harness.datasets.InfraBenchCLS` (13 infrastructure classes, S2 + S1)
-``eurosat-l``           :class:`~geo_eval_harness.datasets.EuroSATL`  (10-class land use, Landsat 8)
-``eurosat-l-spatial``   :class:`~geo_eval_harness.datasets.EuroSATLSpatial`  (longitude-based spatial split, Landsat 8)
-``bigearthnet-l``       :class:`~geo_eval_harness.datasets.BigEarthNetL`  (19-class multi-label, Landsat 8)
-``lc100-l``             :class:`~geo_eval_harness.datasets.LC100L`  (23-class global multi-label, Landsat 8)
+``eurosat-l``            :class:`~geo_eval_harness.datasets.EuroSATL`  (10-class land use, Landsat 8)
+``eurosat-l-spatial``    :class:`~geo_eval_harness.datasets.EuroSATLSpatial`  (longitude-based spatial split, Landsat 8)
+``bigearthnet-l``        :class:`~geo_eval_harness.datasets.BigEarthNetL`  (19-class multi-label, Landsat 8)
+``lc100-l``              :class:`~geo_eval_harness.datasets.LC100L`  (23-class global multi-label, Landsat 8)
 
-``ucmerced``            :class:`~geo_eval_harness.datasets.UCMerced`  (21-class aerial land use, RGB)
-``hotosm_buildings``    :class:`~geo_eval_harness.datasets.HOTOSMBuildings`  (building segmentation, RGB; trains on a fixed 5k subset, see below)
-``openearthmap-sar``    :class:`~geo_eval_harness.datasets.OpenEarthMapSAR`  (land-cover segmentation, SAR)
-``loveda``              :class:`~geo_eval_harness.datasets.LoveDA`  (land-cover segmentation, RGB)
-``sen1floods11-s1``     :class:`~geo_eval_harness.datasets.Sen1Floods11S1`  (flood-water segmentation, S1 VV/VH dB)
-``sen1floods11-s2``     :class:`~geo_eval_harness.datasets.Sen1Floods11S2`  (flood-water segmentation, S2 L1C)
-``bright-post-sar``     :class:`~geo_eval_harness.datasets.BRIGHTPostSAR`  (building damage segmentation, SAR)
-``bright-post-sar-rgb`` :class:`~geo_eval_harness.datasets.BRIGHTPostSARRGB`  (building damage segmentation, repeated SAR)
-``oscd-post``           :class:`~geo_eval_harness.datasets.OSCDPost`  (urban change from the post image, S2 L1C)
-``planteur``            :class:`~geo_eval_harness.datasets.PLANTEUR`  (crop-type segmentation, S2 + S1, 12 months)
-``planteur_loio_*``     ``PLANTEURLOIOGuadeloupe`` … ``PLANTEURLOIOMayotte``  (leave-one-island-out folds)
-======================= ============================================================================
+``ucmerced``             :class:`~geo_eval_harness.datasets.UCMerced`  (21-class aerial land use, RGB)
+``hotosm_buildings``     :class:`~geo_eval_harness.datasets.HOTOSMBuildings`  (building segmentation, RGB; trains on a fixed 5k subset, see below)
+``openearthmap-sar``     :class:`~geo_eval_harness.datasets.OpenEarthMapSAR`  (land-cover segmentation, SAR)
+``loveda``               :class:`~geo_eval_harness.datasets.LoveDA`  (land-cover segmentation, RGB)
+``sen1floods11-s1``      :class:`~geo_eval_harness.datasets.Sen1Floods11S1`  (flood-water segmentation, S1 VV/VH dB)
+``sen1floods11-s2``      :class:`~geo_eval_harness.datasets.Sen1Floods11S2`  (flood-water segmentation, S2 L1C)
+``bright-post-sar``      :class:`~geo_eval_harness.datasets.BRIGHTPostSAR`  (building damage segmentation, SAR)
+``bright-post-sar-rgb``  :class:`~geo_eval_harness.datasets.BRIGHTPostSARRGB`  (building damage segmentation, repeated SAR)
+``oscd-post``            :class:`~geo_eval_harness.datasets.OSCDPost`  (urban change from the post image, S2 L1C)
+``planteur``             :class:`~geo_eval_harness.datasets.PLANTEUR`  (crop-type segmentation, S2 + S1, 12 months)
+``planteur_loio_*``      ``PLANTEURLOIOGuadeloupe`` … ``PLANTEURLOIOMayotte``  (leave-one-island-out folds)
+``kelp-same-coast``      :class:`~geo_eval_harness.datasets.KelpSameCoast`  (kelp canopy, S2, held-out blocks of the training coast)
+``kelp-new-coasts``      :class:`~geo_eval_harness.datasets.KelpNewCoasts`  (kelp canopy, S2, two other coasts)
+``kelp-new-coasts-naip`` :class:`~geo_eval_harness.datasets.KelpNewCoastsNAIP`  (the same coasts, scored against hand labels)
+======================== ============================================================================
 
 ``eurosat-sar`` pairs each of the 27,000 EuroSAT scenes with a 64 × 64 Sentinel-1 patch. Its scene assignments match ``eurosat``. The ``eurosat-sar-spatial`` variant uses the same patches and follows the longitude-based assignments of ``eurosat-spatial``. Each has 16,200 training, 5,400 validation, and 5,400 test scenes. Both return float32 backscatter in dB, ordered VV then VH, and use their own training scenes for normalization. See the `EuroSAT-SAR dataset card <https://huggingface.co/datasets/wangyi111/EuroSAT-SAR>`_.
 
@@ -507,6 +514,35 @@ PLANTEUR — segmentation
 ``planteur`` is crop-type segmentation in France's overseas territories (Guadeloupe, Martinique, Guyane, Réunion, Mayotte and Saint-Martin), the tropical counterpart to PASTIS. It has 2,750 patches of 128x128 px at 10 m with twelve 2019 monthly mosaics of Sentinel-2 L2A (12 bands) and Sentinel-1 RTC (``vv``, ``vh``), whose linear backscatter the download converts to dB as in PASTIS (no-data zeros become -100 dB), labeled from the French Land Parcel Identification System (RPG 2019) into 8 classes: Background, Meadow, Fruits/vegetables/flowers, Orchard, Sugarcane, Banana, Pineapple and Tropical tuber. Crops outside that taxonomy are void (255) and ignored. It uses the official spatial-block, territory-stratified 1,896 / 411 / 443 split. ``geo-eval-harness download planteur`` fetches the pinned monthly mosaics and labels (17 GB), stacks them into memory-mapped per-split arrays, verifies them against the bundled checksums, and deletes the per-patch files. As with ``pastis``, ``--time-steps`` selects evenly spaced months (``(T, C, H, W)``); without it each sample is the first month (``(C, H, W)``). Data: ODC-BY, https://huggingface.co/datasets/allenai/planteur-benchmark.
 
 The five leave-one-island-out folds, ``planteur_loio_guadeloupe``, ``planteur_loio_martinique``, ``planteur_loio_guyane``, ``planteur_loio_reunion`` and ``planteur_loio_mayotte``, read the same downloaded arrays. Each fold tests on every patch of its held-out territory (735, 550, 506, 813 and 140 patches) and trains and validates on the other territories, following the release's ``splits/loio.json``. The LOIO train and val splits share 0.1° blocks, so val scores are optimistic, while test never shares a block with them. Saint-Martin stays in train for every fold. Band statistics come from the default train split, which includes every island, so they are not held out for a fold.
+
+Kelp canopy — segmentation
+--------------------------
+
+The three kelp sets are binary segmentation of giant kelp canopy (0 none, 1 kelp) along the Santa Barbara Channel, California. They share one training split and differ only in the test split, so one model can be scored on the coast it trained on, on new coasts, and on new coasts against a second, independent reference.
+
+======================== ===== ==== ===== =====================================================
+CLI name                 train val  test  Test split
+======================== ===== ==== ===== =====================================================
+``kelp-same-coast``      304   44   54    Held-out blocks of the training coast, Kelpwatch labels
+``kelp-new-coasts``      304   44   318   Two other coasts in 2020, 2022, and 2024, Kelpwatch labels
+``kelp-new-coasts-naip`` 304   44   159   The same two coasts, hand labels on NAIP aerial photos
+======================== ===== ==== ===== =====================================================
+
+Each window is 128x128 px at 10 m with three 30-day Sentinel-2 L2A mosaics (12 bands) starting 1 April, and is labeled inside its own 990 m block where kelp habitat is known. Train and val labels are `Kelpwatch <https://doi.org/10.6073/pasta/199e039caf48cfd56b4504a67de83b86>`__ April to June canopy in 30 m cells: kelp at 20% cover or more, none at 0%. Cover in between and every other pixel are 255 and ignored. Splits are by place: train, val, and the same-coast test are separate blocks of one stretch of coast from 2016 to 2024.
+
+``kelp-new-coasts-naip`` replaces the test labels with a plain random sample of 500 cell-years labeled by hand on 0.6 m NAIP photos, of which 389 are clearly kelp or none. Its test split is the 159 windows that hold a clear cell. A model that leads on ``kelp-new-coasts`` but not here agrees with Kelpwatch more than with the photos.
+
+The labels describe the whole quarter, so set ``time_steps: 3``. A value of 0 in every band is no data.
+
+.. code-block:: console
+
+   $ geo-eval-harness download kelp
+   $ geo-eval-harness run --config docs/examples/kelp-run.yaml --dry-run
+   $ geo-eval-harness run --config docs/examples/kelp-run.yaml --output-dir outputs/dataset_smoke
+
+The :download:`example config </examples/kelp-run.yaml>` uses a randomly initialized ResNet-18 with a linear head as a no-weight-download smoke test. The download is 860 MB.
+
+Sources and attribution: the `dataset card <https://huggingface.co/datasets/2imi9/kelpcheck-benchmark>`__ (CC BY 4.0) and the `code that built it <https://github.com/2imi9/kelpcheck>`__. It contains modified Copernicus Sentinel data, Kelpwatch labels (Bell, Cavanaugh, and Siegel; CC BY 4.0), and labels made on USDA NAIP photos (public domain).
 
 Selecting datasets
 ------------------
