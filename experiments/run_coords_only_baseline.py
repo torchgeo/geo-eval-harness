@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Score EuroSAT from patch coordinates alone: no pixels, no model.
 
-Each test patch takes the label of the nearest training patch by great-circle
-distance between patch centres, read from the GeoTIFF georeferencing. This is
-the score a location input can reach by label lookup, so a gain from giving a
-model coordinates should be read against it (issue #245).
+Each test patch takes the label of the nearest training patch by great-circle distance between patch
+centers, read from the GeoTIFF georeferencing. A location input can reach this score by label
+lookup, so a gain from giving a model coordinates should be read against it.
 
 Expected on the torchgeo splits (16,200 train, 5,400 test)::
 
@@ -12,12 +11,12 @@ Expected on the torchgeo splits (16,200 train, 5,400 test)::
     eurosat          0.765   0.721        0.483         0.103
     eurosat-spatial  0.084   0.084        0.084         0.094
 
-"beyond r km" ignores every training patch within r km of the test patch.
-"constant" always predicts the most frequent training class.
+"beyond r km" ignores every training patch within r km of the test patch. "constant" always predicts
+the most frequent training class.
 
-Usage::
+Run from the repository root::
 
-    $ python scripts/coords_only_baseline.py --root data/eurosat
+    python experiments/run_coords_only_baseline.py --root data/eurosat
 """
 
 import argparse
@@ -35,30 +34,30 @@ logger = logging.getLogger(__name__)
 
 _EARTH_RADIUS_KM = 6371.0088
 _EXCLUSION_RADII_KM = (0.0, 1.0, 10.0)
-# Enough neighbours to step past every training patch inside the largest radius.
-_MAX_NEIGHBOURS = 2048
+# Enough neighbors to step past every training patch inside the largest radius.
+_MAX_NEIGHBORS = 2048
 
 
-def patch_centres(root: Path) -> dict[str, tuple[str, float, float]]:
+def patch_centers(root: Path) -> dict[str, tuple[str, float, float]]:
     """Map each patch stem to ``(class name, latitude, longitude)`` in degrees."""
-    centres: dict[str, tuple[str, float, float]] = {}
+    centers: dict[str, tuple[str, float, float]] = {}
     for path in sorted(root.rglob("*.tif")):
         with rasterio.open(path) as src:
             left, bottom, right, top = src.bounds
             lons, lats = transform(src.crs, "EPSG:4326", [(left + right) / 2], [(bottom + top) / 2])
-        centres[path.stem] = (path.parent.name, lats[0], lons[0])
-    return centres
+        centers[path.stem] = (path.parent.name, lats[0], lons[0])
+    return centers
 
 
 def load_split(
-    root: Path, name: str, centres: dict[str, tuple[str, float, float]], classes: list[str]
+    root: Path, name: str, centers: dict[str, tuple[str, float, float]], classes: list[str]
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return ``(labels, [lat, lon] in radians)`` for one split file."""
     stems = [
         Path(line.strip()).stem for line in (root / name).read_text().splitlines() if line.strip()
     ]
-    labels = np.array([classes.index(centres[stem][0]) for stem in stems])
-    lat_lon = np.radians(np.array([centres[stem][1:] for stem in stems]))
+    labels = np.array([classes.index(centers[stem][0]) for stem in stems])
+    lat_lon = np.radians(np.array([centers[stem][1:] for stem in stems]))
     return labels, lat_lon
 
 
@@ -68,12 +67,13 @@ def nearest_label_accuracy(
     """Accuracy of copying the nearest training label farther than ``exclusion_km``."""
     train_labels, train_lat_lon = train
     test_labels, test_lat_lon = test
-    k = 1 if exclusion_km == 0 else min(_MAX_NEIGHBOURS, len(train_labels))
+    k = 1 if exclusion_km == 0 else min(_MAX_NEIGHBORS, len(train_labels))
     distances, indices = BallTree(train_lat_lon, metric="haversine").query(test_lat_lon, k=k)
     allowed = distances * _EARTH_RADIUS_KM > exclusion_km
     if exclusion_km > 0 and not allowed.any(axis=1).all():
-        msg = f"raise _MAX_NEIGHBOURS: some test patches have {k} training patches within {exclusion_km} km"
-        raise RuntimeError(msg)
+        raise RuntimeError(
+            f"some test patches have all {k} nearest training patches within {exclusion_km:g} km"
+        )
     first_allowed = (
         allowed.argmax(axis=1) if exclusion_km > 0 else np.zeros(len(test_labels), dtype=int)
     )
@@ -88,12 +88,12 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path("data/eurosat"))
     args = parser.parse_args()
 
-    centres = patch_centres(args.root)
-    if not centres:
+    centers = patch_centers(args.root)
+    if not centers:
         logger.error("no GeoTIFFs under %s", args.root)
         return 1
-    classes = sorted({class_name for class_name, _, _ in centres.values()})
-    logger.info("%d patches, %d classes", len(centres), len(classes))
+    classes = sorted({class_name for class_name, _, _ in centers.values()})
+    logger.info("%d patches, %d classes", len(centers), len(classes))
 
     header = "  ".join(
         ["split".ljust(16), "1-NN  "]
@@ -102,8 +102,8 @@ def main() -> int:
     )
     logger.info(header)
     for prefix in ("eurosat", "eurosat-spatial"):
-        train = load_split(args.root, f"{prefix}-train.txt", centres, classes)
-        test = load_split(args.root, f"{prefix}-test.txt", centres, classes)
+        train = load_split(args.root, f"{prefix}-train.txt", centers, classes)
+        test = load_split(args.root, f"{prefix}-test.txt", centers, classes)
         scores = [nearest_label_accuracy(train, test, radius) for radius in _EXCLUSION_RADII_KM]
         constant = float(np.mean(test[0] == Counter(train[0].tolist()).most_common(1)[0][0]))
         logger.info(
