@@ -75,6 +75,7 @@ class TestV2Loading:
         ("dataset_name", "download"),
         [
             ("m-eurosat", "geobench_v1 --datasets m-eurosat"),
+            ("forestnet", "geobench_v2 --datasets forestnet"),
             ("burn_scars", "geobench_v2 --datasets burn_scars"),
             ("eurosat", "eurosat"),
             ("resisc45", "resisc45"),
@@ -272,10 +273,28 @@ class MockKuroSiwo:
 
 
 def test_forestnet_declares_the_landsat_bands_of_m_forestnet() -> None:
-    """GeoBench V2 ForestNet repackages the m-forestnet Landsat-8 chips."""
+    """The V1 and V2 Forestnet datasets use the same Landsat-8 bands."""
     v1, v2 = get_bench_dataset_class("m-forestnet"), get_bench_dataset_class("forestnet")
     assert [(b.sensor, b.name) for b in v2.bands] == [(b.sensor, b.name) for b in v1.bands]
     assert v2.rgb_bands == v1.rgb_bands
+
+
+@pytest.mark.parametrize("size", [746, 989])
+def test_forestnet_requires_the_clean_split(size: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    class ForestnetMetadata(MockV2Dataset):
+        def __len__(self) -> int:
+            return size
+
+        def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+            pytest.fail("Forestnet split verification must not read images")
+
+    monkeypatch.setattr("geobench_v2.datasets.GeoBenchForestnet", ForestnetMetadata)
+    bench = get_bench_dataset_class("forestnet")()
+    if size == 746:
+        assert len(bench.get_dataset("val")) == 746
+    else:
+        with pytest.raises(ValueError, match=r"redownload.*--datasets forestnet"):
+            bench.get_dataset("val")
 
 
 class TestKuroSiwoCanonicalization:

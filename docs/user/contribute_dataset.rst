@@ -140,7 +140,7 @@ Register the wrapper and connect its download command **before** measuring band 
 **3. Connect the download target** for ``DatasetEntry.download``:
 
 * **GeoBench V1** (``"geobench_v1"``): publish the new JSON-metadata shards to the mirror, then set ``V1_HF_REVISION`` in :file:`src/geo_eval_harness/datasets/_v1_webdataset.py` to the full commit hash containing them. Add each new archive's SHA-256 digest and path to :file:`src/geo_eval_harness/checksums/geobench_v1.sha256`.
-* **GeoBench V2** (``"geobench_v2"``): add a ``_V2Source`` row to ``_V2_SOURCES`` in :file:`src/geo_eval_harness/datasets/geobench_v2.py` (upstream class name, full ``aialliance/<name>`` commit hash, and ``val_split`` if not ``"validation"``) and list every ``.tortilla`` file's SHA-256 in :file:`src/geo_eval_harness/checksums/geobench_v2.sha256`.
+* **GeoBench V2** (``"geobench_v2"``): add a ``_V2Source`` row to ``_V2_SOURCES`` in :file:`src/geo_eval_harness/datasets/geobench_v2.py` (upstream class name, full Hugging Face commit hash, ``repo_id`` if not ``aialliance/<name>``, and ``val_split`` if not ``"validation"``) and list every ``.tortilla`` file's SHA-256 in :file:`src/geo_eval_harness/checksums/geobench_v2.sha256`.
 * **Existing standalone target**: if another registered dataset downloads the same files (like ``eurosat-spatial`` reusing ``"eurosat"`` or ``bright-post-sar-rgb`` reusing ``"bright-post-sar"``), point ``DatasetEntry.download`` to that target with no new downloader code.
 * **New standalone downloader**: add a ``download_<name>`` function to :file:`src/geo_eval_harness/download.py` (replacing hyphens with underscores). See ``download_resisc45`` and ``download_aid`` for torchgeo and pinned Hugging Face downloads with SHA-256 verification.
 
