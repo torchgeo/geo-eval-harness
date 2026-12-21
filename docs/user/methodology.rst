@@ -200,7 +200,11 @@ Segmentation probes
 Frozen L-BFGS segmentation probe
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The ``linear_lbfgs`` head fits an affine classifier to a fixed, seeded sample of valid training pixels. In the fused version, it projects each map to class scores at that map's resolution, then bilinearly resizes and sums the scores. The encoder and interpolation stay fixed, so the fitted weights enter the objective linearly. Validation selects the L2 penalty, and the final score uses every valid test pixel.
+The ``linear_lbfgs`` head fits an affine classifier on frozen features. To fit the fused probe, the sampler bilinearly interpolates each layer at the selected pixel centers and concatenates the feature vectors. At evaluation time, projecting each map to class scores before resizing and summing gives the same prediction with a single shared bias, without resizing every feature channel.
+
+The sampler reads training images in dataset order and assigns a random priority to each pixel using a dedicated generator. For the same masks, seed and sampling backend, the highest-priority labeled pixels are independent of how the backbone was initialized. The memory limit applies to the sampled float32 features, so wider layers can reduce the number of pixels used for fitting. Uniform sampling can miss rare classes. Enable verbose logging to see the sampled class counts.
+
+L-BFGS minimizes mean pixel cross entropy plus half the L2 coefficient times the sum of squared weights, leaving the bias unpenalized. All penalties use the same sample. The probe selects the highest validation mIoU, keeping the first penalty in a tie, then scores that head once on the test split. Both splits use every labeled pixel at the resolution supplied by the loader. Non-finite features or logits fail the run before scoring.
 
 Linear segmentation probe
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -276,10 +280,10 @@ LoRA fine-tuning
 ^^^^^^^^^^^^^^^^
 
 **Method name:** ``seg-<head>``, setup column ``adaptation: lora`` (YAML ``segmentation.lora_rank``).
-Any head can train together with low-rank adapters on backbone ``nn.Linear`` layers selected by ``segmentation.lora_target_modules``; all pretrained backbone weights stay frozen. Adapters come from PEFT with its default initialization (Kaiming-uniform ``A``, zero ``B``, no dropout), so training starts from the pretrained model. torchvision's Swin attention reads its ``qkv`` and ``proj`` weights directly instead of calling those layers, so those two projections receive an equivalent weight parametrization instead of a PEFT adapter. Presets target transformer attention and MLP projections (ConvNeXt: MLP projections only); embedding layers, DOFA's wavelength weight generator, and unused decoders are not adapted. The head trains at ``learning_rate`` and the adapters at ``backbone_learning_rate``. During training the backbone stays in eval mode except for its adapters, so pretrained dropout, stochastic depth, and normalization statistics behave as at inference. Evaluation follows :ref:`segmentation-model-selection`.
+AdamW heads can train together with low-rank adapters on backbone ``nn.Linear`` layers selected by ``segmentation.lora_target_modules``; all pretrained backbone weights stay frozen. Adapters come from PEFT with its default initialization (Kaiming-uniform ``A``, zero ``B``, no dropout), so training starts from the pretrained model. torchvision's Swin attention reads its ``qkv`` and ``proj`` weights directly instead of calling those layers, so those two projections receive an equivalent weight parametrization instead of a PEFT adapter. Presets target transformer attention and MLP projections (ConvNeXt: MLP projections only); embedding layers, DOFA's wavelength weight generator, and unused decoders are not adapted. The head trains at ``learning_rate`` and the adapters at ``backbone_learning_rate``. During training the backbone stays in eval mode except for its adapters, so pretrained dropout, stochastic depth, and normalization statistics behave as at inference. Evaluation follows :ref:`segmentation-model-selection`.
 
-Training & evaluation (all heads)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AdamW training and shared evaluation metrics
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 * **Optimizer:** AdamW over the decoder and neck, plus LoRA adapters or all backbone weights when fine-tuning is enabled.
 * **Loss:** ``CrossEntropyLoss(ignore_index=255)`` so unlabeled pixels
@@ -298,7 +302,7 @@ Boundary IoU measures overlap within each class's inner contour band, following 
 Model selection
 ^^^^^^^^^^^^^^^
 
-By default, all segmentation heads train for every configured epoch. After training, the solver restores the completed epoch with the highest validation dataset-level macro mIoU; ties retain the earliest epoch. Selection uses no test metrics. All test metrics and bootstrap confusion matrices use the restored state, on both loader and cached-feature paths. There is no configurable final-epoch option.
+By default, AdamW heads train for every configured epoch. After training, the solver restores the completed epoch with the highest validation dataset-level macro mIoU; ties retain the earliest epoch. Selection uses no test metrics. All test metrics and bootstrap confusion matrices use the restored state, on both loader and cached-feature paths. There is no configurable final-epoch option.
 
 ``segmentation.early_stopping_patience`` (default ``null``, off) stops training once validation mIoU has not strictly improved for that many epochs; a tie does not count as an improvement. The learning-rate schedule still spans ``epochs``, so a stopped run matches the first epochs of the full run, and selection and test evaluation are unchanged. Early stopping requires validation; without it, training runs every epoch.
 

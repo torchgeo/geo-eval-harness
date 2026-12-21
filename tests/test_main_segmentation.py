@@ -87,10 +87,11 @@ def _mock_probe_and_solver():
     return probe, solver
 
 
+@pytest.mark.parametrize("head", ["fpn", "linear_lbfgs"])
 def test_dataset_eval_resolution_preserves_explicit_values_and_original_config(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, head: str
 ) -> None:
-    cfg = _cfg_for_segmentation(tmp_path / "out.csv")
+    cfg = _cfg_for_segmentation(tmp_path / "out.csv", {"segmentation": {"head": head}})
     cfg.segmentation.learning_rate = 0.002
     cfg.segmentation.epochs = 3
     cfg.segmentation.batch_size = 6
@@ -102,13 +103,15 @@ def test_dataset_eval_resolution_preserves_explicit_values_and_original_config(
         return []
 
     loaders = _synthetic_segmentation_loaders()
-    monkeypatch.setattr("geo_eval_harness.main.get_datasets", lambda **_kwargs: loaders)
+    get_data = mock.Mock(return_value=loaders)
+    monkeypatch.setattr("geo_eval_harness.main.get_datasets", get_data)
     monkeypatch.setattr(
         "geo_eval_harness.main.instantiate_dataset_model", lambda *_args: _chainable_model_mock()
     )
     monkeypatch.setattr("geo_eval_harness.main.run_segmentation", capture_eval)
 
     assert list(run_dataset(cfg, "burn_scars", ResumeState(set(), {}))) == []
+    assert get_data.call_args.kwargs["shuffle_train"] == (head != "linear_lbfgs")
 
     assert captured[0].segmentation.learning_rate == 0.002
     assert captured[0].segmentation.epochs == 3

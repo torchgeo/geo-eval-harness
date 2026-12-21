@@ -32,12 +32,14 @@ from .segmentation_probe import (
     NonFiniteFeaturesError,
     SegmentationProbe,
     check_finite_features,
+    segmentation_batch,
 )
 
 if TYPE_CHECKING:
     from .config.run import RunConfig
     from .datasets.sample_cache import BatchLoader
     from .main import LoaderSplits
+    from .models.segmentation_heads import AffineHead
     from .segmentation_features import FrozenSegmentationFeatures
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,26 @@ logger = logging.getLogger(__name__)
 SegMetrics = dict[str, float]
 SegmentationScores = SegMetrics | tuple[SegMetrics, torch.Tensor]
 SpatialBatch = tuple[list[torch.Tensor], torch.Tensor, tuple[float, float]]
+
+
+@dataclass(frozen=True, kw_only=True)
+class LBFGSOutcome:
+    """Test measurements and the validation-selected affine probe settings."""
+
+    test: tuple[SegMetrics, torch.Tensor]
+    feature_dim: int
+    sampled_pixels: int
+    best_c: float
+    best_val_miou: float
+
+
+def check_finite_logits(logits: torch.Tensor) -> None:
+    """Reject invalid predictions before argmax converts them to class IDs."""
+    if not torch.isfinite(logits).all():
+        raise FloatingPointError(
+            "Segmentation evaluation logits are not finite (float16 overflow or "
+            f"corrupted normalization statistics?). {FLOAT32_HINT}"
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -207,6 +229,7 @@ class SegmentationMetrics:
         loss_sum = torch.zeros((), device=self.device)
         loss_weight: torch.Tensor | int = 0
         for logits, masks in batches:
+            check_finite_logits(logits)
             for metric in self._metrics.values():
                 metric.update(logits, masks)
             if criterion is not None:
@@ -731,21 +754,6 @@ class SegmentationSolver(SegmentationMetrics):
             collect_confusions=collect_confusions,
         )
 
-    def _evaluation_batches(
-        self, data: "BatchLoader | GPUTensorCache", batch_size: int
-    ) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
-        """Yield logits and masks in input order using the appropriate forward path.
-
-        Non-finite features or logits raise instead of scoring a constant prediction.
-        """
-        for logits, masks in self._raw_evaluation_batches(data, batch_size):
-            if not bool(torch.isfinite(logits).all()):
-                raise FloatingPointError(
-                    "Segmentation evaluation logits are not finite (float16 overflow or "
-                    f"corrupted normalization statistics?). {FLOAT32_HINT}"
-                )
-            yield logits, masks
-
     def _cached_batches(
         self, cache: GPUTensorCache, batch_size: int, *, shuffle: bool = False
     ) -> Iterator[tuple[list[torch.Tensor], torch.Tensor]]:
@@ -761,7 +769,7 @@ class SegmentationSolver(SegmentationMetrics):
                 masks.to(self.device, non_blocking=True),
             )
 
-    def _raw_evaluation_batches(
+    def _evaluation_batches(
         self, data: "BatchLoader | GPUTensorCache", batch_size: int
     ) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
         if isinstance(data, GPUTensorCache):
@@ -783,14 +791,8 @@ class SegmentationSolver(SegmentationMetrics):
     ) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]]:
         """Yield device images, ``(B, H, W)`` targets, and optional dates from a loader."""
         for batch in loader:
-            if isinstance(batch, dict):
-                images, masks, doy = batch["image"], batch["mask"], batch.get("doy")
-            else:
-                images, masks, doy = batch[0], batch[1], None
-            masks = masks.to(self.device, dtype=self._target_dtype)
-            if masks.ndim == 4:
-                masks = masks.squeeze(1)
-            yield images.to(self.device), masks, doy
+            images, masks, doy = segmentation_batch(batch)
+            yield images.to(self.device), masks.to(self.device, dtype=self._target_dtype), doy
 
     def _eval_context(self, data: "BatchLoader | GPUTensorCache") -> AbstractContextManager[None]:
         """Merge LoRA adapters for uncached evaluation so inference matches the plain backbone."""
@@ -985,6 +987,7 @@ class SweepSegmentationSolver(SegmentationSolver):
         confusion = torch.zeros(n_heads * classes * classes, dtype=torch.long, device=self.device)
         offsets = torch.arange(n_heads, device=self.device).view(n_heads, 1, 1, 1) * classes**2
         for logits, masks in self._evaluation_batches(data, batch_size):
+            check_finite_logits(logits)
             predictions = logits.argmax(dim=2)
             valid = (masks != self.ignore_index).unsqueeze(0).expand_as(predictions)
             indices = offsets + masks.unsqueeze(0) * classes + predictions
@@ -1127,28 +1130,22 @@ def build_seg_probe_and_solver(
     return probe, solver
 
 
-def _spatial_batches(
+def spatial_batches(
     extractor: "FrozenSegmentationFeatures", loader: "BatchLoader", device: torch.device
 ) -> Iterator[SpatialBatch]:
+    """Extract aligned frozen features and masks in dataset order."""
     for batch in loader:
-        if isinstance(batch, dict):
-            images, masks, doy = batch["image"], batch["mask"], batch.get("doy")
-        else:
-            images, masks, doy = batch[0], batch[1], None
-        if masks.ndim == 4 and masks.shape[1] == 1:
-            masks = masks.squeeze(1)
-        if masks.ndim != 3:
-            raise ValueError(f"Segmentation masks must be (B, H, W), got {tuple(masks.shape)}")
-        maps, fractions = extractor(images.to(device), doy=doy)
-        yield maps, masks.to(device, dtype=torch.long), fractions
+        images, masks, doy = segmentation_batch(batch)
+        maps, fractions = extractor(images.to(device, non_blocking=True), doy=doy)
+        check_finite_features(maps)
+        yield maps, masks.to(device, dtype=torch.long, non_blocking=True), fractions
 
 
 @torch.no_grad()
-def _select_lbfgs_head(
-    candidates: list[nn.Linear], batches: Iterator[SpatialBatch], *, ignore_index: int
+def select_lbfgs_head(
+    candidates: list["AffineHead"], batches: Iterator[SpatialBatch], *, ignore_index: int
 ) -> tuple[int, float]:
-    from .segmentation_lbfgs import predict_logits
-
+    """Choose the first penalty with the highest dataset-level validation mIoU."""
     scores = [
         MulticlassJaccardIndex(
             num_classes=head.out_features, ignore_index=ignore_index, average="macro"
@@ -1158,7 +1155,9 @@ def _select_lbfgs_head(
     for maps, masks, fractions in batches:
         size = (masks.shape[-2], masks.shape[-1])
         for head, score in zip(candidates, scores, strict=True):
-            score.update(predict_logits(head, maps, size, fractions), masks)
+            logits = head.predict_maps(maps, size, fractions)
+            check_finite_logits(logits)
+            score.update(logits, masks)
     if not scores[0].confmat.any():
         raise ValueError("Segmentation validation masks contain no valid pixels")
     values = [float(score.compute()) for score in scores]
@@ -1171,10 +1170,10 @@ def _select_lbfgs_head(
 
 def evaluate_segmentation_lbfgs(
     model: nn.Module, loaders: "LoaderSplits[BatchLoader]", cfg: "RunConfig", num_classes: int
-) -> tuple[tuple[SegMetrics, torch.Tensor], int, float, float]:
-    """Return test scores and confusions, feature dimension, selected C, and validation mIoU."""
+) -> LBFGSOutcome:
+    """Fit each penalty on the same pixels and score the validation winner on test."""
     from .segmentation_features import FrozenSegmentationFeatures
-    from .segmentation_lbfgs import fit_affine, predict_logits, sample_features
+    from .segmentation_lbfgs import fit_affine, sample_features
 
     if len(loaders.val) == 0:
         raise ValueError("Segmentation benchmarks require a non-empty validation loader.")
@@ -1184,12 +1183,12 @@ def evaluate_segmentation_lbfgs(
     scorer = SegmentationMetrics(num_classes, config.ignore_index, str(device))
     with FrozenSegmentationFeatures(model.to(device), config) as extractor:
         features, labels = sample_features(
-            _spatial_batches(extractor, loaders.train, device),
+            spatial_batches(extractor, loaders.train, device),
             options,
             ignore_index=config.ignore_index,
             seed=cfg.runtime.seed,
         )
-        feature_dim = features.shape[1]
+        sampled_pixels, feature_dim = features.shape
         candidates = [
             fit_affine(
                 features, labels, num_classes=num_classes, l2=penalty, max_iter=options.max_iter
@@ -1197,16 +1196,23 @@ def evaluate_segmentation_lbfgs(
             for penalty in options.l2
         ]
         del features, labels
-        best, best_val_miou = _select_lbfgs_head(
+        best, best_val_miou = select_lbfgs_head(
             candidates,
-            _spatial_batches(extractor, loaders.val, device),
+            spatial_batches(extractor, loaders.val, device),
             ignore_index=config.ignore_index,
         )
         head = candidates[best]
+
         predictions = (
-            (predict_logits(head, maps, (masks.shape[-2], masks.shape[-1]), fractions), masks)
-            for maps, masks, fractions in _spatial_batches(extractor, loaders.test, device)
+            (head.predict_maps(maps, (masks.shape[-2], masks.shape[-1]), fractions), masks)
+            for maps, masks, fractions in spatial_batches(extractor, loaders.test, device)
         )
         result = scorer.score(predictions, collect_confusions=True)
     assert isinstance(result, tuple)
-    return result, feature_dim, 1.0 / options.l2[best], best_val_miou
+    return LBFGSOutcome(
+        test=result,
+        feature_dim=feature_dim,
+        sampled_pixels=sampled_pixels,
+        best_c=1.0 / options.l2[best],
+        best_val_miou=best_val_miou,
+    )

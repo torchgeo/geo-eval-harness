@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
+from torch.utils.hooks import RemovableHandle
 
 from geo_eval_harness.config.schema import NECK_HEADS
 from geo_eval_harness.devices import float64_device
@@ -65,10 +66,75 @@ class NonFiniteFeaturesError(FloatingPointError):
 
 def check_finite_features(features: list[torch.Tensor]) -> None:
     """Raise :class:`NonFiniteFeaturesError` if any feature map has a non-finite value."""
-    if not all(bool(torch.isfinite(f).all()) for f in features):
+    if not torch.stack([torch.isfinite(f).all() for f in features]).all():
         raise NonFiniteFeaturesError(
             f"Backbone features are not finite (float16 overflow?). {FLOAT32_HINT}"
         )
+
+
+def segmentation_batch(
+    batch: Any,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    """Unpack images, BHW targets and optional dates without moving them between devices."""
+    if isinstance(batch, dict):
+        images, masks, doy = batch["image"], batch["mask"], batch.get("doy")
+    else:
+        images, masks, doy = batch[0], batch[1], None
+    if masks.ndim == 4 and masks.shape[1] == 1:
+        masks = masks.squeeze(1)
+    if masks.ndim != 3:
+        raise ValueError(f"Segmentation masks must be (B, H, W), got {tuple(masks.shape)}")
+    return images, masks, doy
+
+
+def feature_hook(
+    features: dict[str, torch.Tensor], name: str, *, residual: bool = False
+) -> Callable[[nn.Module, tuple[Any, ...], Any], None]:
+    """Capture the full feature stream, including the skip connection of residual branches."""
+
+    def capture(_module: nn.Module, inputs: tuple[Any, ...], output: Any) -> None:
+        if not isinstance(output, torch.Tensor):
+            raise TypeError(f"Segmentation layer {name!r} must return a tensor.")
+        if residual:
+            if (
+                not inputs
+                or not isinstance(inputs[0], torch.Tensor)
+                or inputs[0].shape != output.shape
+            ):
+                raise ValueError(
+                    f"Segmentation residual layer {name!r} needs matching tensor shapes."
+                )
+            output = inputs[0] + output
+        features[name] = output
+
+    return capture
+
+
+def register_feature_hooks(
+    backbone: nn.Module, names: list[str], features: dict[str, torch.Tensor]
+) -> tuple[dict[str, str], list[RemovableHandle]]:
+    """Resolve all layer paths before installing hooks, preserving configured order."""
+    modules = dict(backbone.named_modules())
+    paths = {name: f"backbone.{name}" if f"backbone.{name}" in modules else name for name in names}
+    missing = [name for name, path in paths.items() if not path or path not in modules]
+    if missing:
+        available = [path.removeprefix("backbone.") for path in modules if path]
+        raise ValueError(
+            f"Segmentation layers not found in backbone: {missing}. "
+            f"Set segmentation.layers for this model to names it exposes, e.g. {available[:8]}."
+        )
+    if len(set(paths.values())) != len(names):
+        raise ValueError("Segmentation probe layers must be unique.")
+    pattern = getattr(backbone, "residual_branch_layers", None)
+    hooks = []
+    for name, path in paths.items():
+        residual = isinstance(pattern, str) and bool(
+            re.fullmatch(pattern, path.removeprefix("backbone."))
+        )
+        hooks.append(
+            modules[path].register_forward_hook(feature_hook(features, name, residual=residual))
+        )
+    return paths, hooks
 
 
 def _finite_samples(features: list[torch.Tensor]) -> torch.Tensor:
@@ -515,47 +581,7 @@ class SegmentationProbe(nn.Module):
 
     def register_hooks(self) -> None:
         """Register feature hooks and reject missing or duplicate layer names."""
-        duplicate_layers = {name for name in self.layer_names if self.layer_names.count(name) > 1}
-        if duplicate_layers:
-            raise ValueError(
-                f"Segmentation probe layers must be unique; duplicates: {sorted(duplicate_layers)}."
-            )
-
-        residual_branches = getattr(self.backbone, "residual_branch_layers", None)
-        found_layers = set()
-        for name, module in self.backbone.named_modules():
-            if name.startswith("backbone."):
-                name = name.replace("backbone.", "", 1)
-            if name in self.layer_names:
-                residual = bool(residual_branches and re.fullmatch(residual_branches, name))
-                hook = self._hook_fn(name, residual_branch=residual)
-                self.hooks.append(module.register_forward_hook(hook))
-                found_layers.add(name)
-
-        missing_layers = set(self.layer_names) - found_layers
-        if missing_layers:
-            available = [
-                name.replace("backbone.", "", 1) if name.startswith("backbone.") else name
-                for name, _ in self.backbone.named_modules()
-            ]
-            raise ValueError(
-                f"Segmentation layers not found in backbone: {sorted(missing_layers)}. "
-                f"Set segmentation.layers for this model to names it exposes, e.g. "
-                f"{[n for n in available if n][:8]}."
-            )
-
-    def _hook_fn(
-        self, name: str, *, residual_branch: bool = False
-    ) -> Callable[[nn.Module, tuple[Any, ...], Any], None]:
-        """Return a forward hook that captures the output of the named layer.
-
-        A residual branch returns only its update, so its input is added to give the stream.
-        """
-
-        def hook(module: nn.Module, inputs: tuple[Any, ...], output: Any) -> None:  # noqa: ARG001
-            self._features[name] = output + inputs[0] if residual_branch else output
-
-        return hook
+        _, self.hooks = register_feature_hooks(self.backbone, self.layer_names, self._features)
 
     def _backbone_device(self) -> torch.device:
         """Use a backbone parameter or buffer's device, defaulting to CPU."""
@@ -576,7 +602,9 @@ class SegmentationProbe(nn.Module):
         self.dry_run_input_hw = (side, side)
         if not self.layer_names:
             self.layer_names = ["backbone_output"]
-            self.hooks.append(self.backbone.register_forward_hook(self._hook_fn("backbone_output")))
+            self.hooks.append(
+                self.backbone.register_forward_hook(feature_hook(self._features, "backbone_output"))
+            )
 
         was_training = self.backbone.training
         self.backbone.eval()
@@ -674,28 +702,15 @@ class SegmentationProbe(nn.Module):
             device = self._backbone_device()
 
             for batch in dataloader:
-                if isinstance(batch, dict):
-                    images = batch["image"].to(device)
-                    masks = batch["mask"]
-                else:
-                    images, masks = batch[0].to(device), batch[1]
-
-                images, steps = self._flatten_time(images)
-
-                if masks.ndim == 4:
-                    masks = masks.squeeze(1)
-                masks = masks.long()
+                images, masks, doy = segmentation_batch(batch)
+                images, steps = self._flatten_time(images.to(device))
                 self._features.clear()
                 # Not _run_backbone: cached features are extracted in float32, without autocast.
-                _ = forward_model_batch(
-                    self.backbone,
-                    images,
-                    doy=batch.get("doy") if isinstance(batch, dict) else None,
-                )
+                _ = forward_model_batch(self.backbone, images, doy=doy)
 
                 for li, feat in enumerate(self._hooked_features(steps)):
                     batches_per_layer[li].append(feat.to(dtype=cache_dtype, device="cpu"))
-                all_masks.append(masks.cpu())
+                all_masks.append(masks.to(device="cpu", dtype=torch.long))
         finally:
             self.backbone.train(was_training)
 

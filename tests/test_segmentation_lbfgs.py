@@ -4,7 +4,9 @@ import torch.nn.functional as F
 from torch import nn
 
 from geo_eval_harness.config.schema import SegmentationLBFGSConfig
-from geo_eval_harness.segmentation_lbfgs import fit_affine, predict_logits, sample_features
+from geo_eval_harness.models.segmentation_heads import AffineHead
+from geo_eval_harness.segmentation_lbfgs import fit_affine, sample_features
+from geo_eval_harness.segmentation_task import SegmentationMetrics, select_lbfgs_head
 
 
 @pytest.mark.parametrize("fractions", [(1.0, 1.0), (0.73, 0.81)])
@@ -35,9 +37,9 @@ def test_sparse_features_and_dense_predictions_share_pixel_centers(
     )
     torch.testing.assert_close(features, aligned.permute(0, 2, 3, 1).reshape(-1, 5)[labels])
 
-    head = nn.Linear(5, 3)
+    head = AffineHead(5, 3)
     nn.init.constant_(head.bias, 1.5)
-    logits = predict_logits(head, maps, size, fractions)
+    logits = head.predict_maps(maps, size, fractions)
     torch.testing.assert_close(logits, head(aligned.permute(0, 2, 3, 1)).permute(0, 3, 1, 2))
     torch.testing.assert_close(logits.permute(0, 2, 3, 1).reshape(-1, 3)[labels], head(features))
 
@@ -47,6 +49,7 @@ def test_sample_is_bounded_and_seeded_across_batches(pixels: int, expected: int)
     grid_size = (20, 20)
     labels = torch.arange(1_200, dtype=torch.int16).reshape(3, *grid_size)
     labels[:, 0, :] = -1
+    labels[1] = -1
     maps = [
         torch.arange(3, dtype=torch.bfloat16).reshape(3, 1, 1, 1).expand(-1, 256, -1, -1),
         torch.ones(3, 256, 1, 1, dtype=torch.bfloat16),
@@ -80,6 +83,29 @@ def test_sample_rejects_all_ignored_training_pixels() -> None:
     batches = [([torch.ones(1, 2, 2, 2)], torch.full((1, 4, 4), 255), (1.0, 1.0))]
     with pytest.raises(ValueError, match="No valid training pixels"):
         sample_features(batches, SegmentationLBFGSConfig(), ignore_index=255, seed=0)
+
+
+@torch.no_grad()
+def test_validation_selects_best_head_and_keeps_first_tie() -> None:
+    heads = [AffineHead(1, 2) for _ in range(3)]
+    for head, bias in zip(heads, ([0, 1], [1, 0], [1, 0]), strict=True):
+        nn.init.zeros_(head.weight)
+        head.bias.copy_(torch.tensor(bias))
+    masks = torch.tensor([[[0, 0], [0, 255]]])
+    batches = [([torch.ones(1, 1, 2, 2)], masks, (1.0, 1.0))]
+    assert select_lbfgs_head(heads, iter(batches), ignore_index=255) == (1, 1.0)
+
+
+def test_nonfinite_logits_cannot_score_as_class_zero() -> None:
+    head = AffineHead(1, 2)
+    nn.init.constant_(head.weight, torch.finfo(torch.float32).max)
+    maps = [torch.full((1, 1, 2, 2), 2.0)]
+    masks = torch.zeros(1, 2, 2, dtype=torch.long)
+    with pytest.raises(FloatingPointError, match="logits"):
+        select_lbfgs_head([head], iter([(maps, masks, (1.0, 1.0))]), ignore_index=255)
+    logits = torch.full((1, 2, 2, 2), torch.nan)
+    with pytest.raises(FloatingPointError, match="logits"):
+        SegmentationMetrics(2, 255, "cpu").score(iter([(logits, masks)]))
 
 
 def test_fit_affine_optimizes_full_class_space_with_missing_class() -> None:

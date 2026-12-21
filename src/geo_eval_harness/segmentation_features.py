@@ -1,8 +1,6 @@
 """Frozen spatial feature extraction for the sampled-pixel segmentation probe."""
 
 import math
-import re
-from functools import partial
 from numbers import Real
 from typing import Self
 
@@ -13,7 +11,7 @@ from torchvision.models.swin_transformer import SwinTransformer
 
 from .config.schema import SegmentationConfig
 from .models.interface import forward_model_batch
-from .segmentation_probe import _resolve_num_prefix_tokens
+from .segmentation_probe import _resolve_num_prefix_tokens, register_feature_hooks
 
 
 def _token_prefix(model: nn.Module) -> int | None:
@@ -79,10 +77,10 @@ def _valid_fractions(value: object) -> tuple[float, float]:
     return float(height), float(width)
 
 
-def _layer_format(name: str, modules: dict[str, nn.Module]) -> str | None:
+def _layer_format(name: str, model: nn.Module) -> str | None:
     path = name
     while True:
-        module = modules[name]
+        module = model.get_submodule(name)
         fmt = getattr(module, "output_fmt", None)
         if fmt is not None:
             return str(fmt)
@@ -104,7 +102,7 @@ class FrozenSegmentationFeatures:
         self._temporal_pool = config.temporal_pool
         self._hooks: list[RemovableHandle] = []
         self._layers: dict[str, str | None] = {}
-        self._features: dict[str, object] = {}
+        self._features: dict[str, torch.Tensor] = {}
         self._closed = False
         fuse = config.lbfgs is not None and config.lbfgs.fuse_layers
         if fuse and getattr(model, "supports_spatial_layer_fusion", True) is False:
@@ -125,50 +123,8 @@ class FrozenSegmentationFeatures:
         if not names:
             raise ValueError("Spatial features require a dense adapter or segmentation.layers.")
 
-        modules = dict(self._model.named_modules())
-        paths = [name if name in modules else f"backbone.{name}" for name in names]
-        missing = [
-            name for name, path in zip(names, paths, strict=True) if not path or path not in modules
-        ]
-        if missing:
-            raise ValueError(f"Segmentation layers not found in backbone: {missing}.")
-        if len(set(paths)) != len(paths):
-            raise ValueError("Segmentation hook layers must refer to distinct modules.")
-
-        self._layers = {path: _layer_format(path, modules) for path in paths}
-        residual_pattern = getattr(self._model, "residual_branch_layers", None)
-        self._hooks = [
-            modules[path].register_forward_hook(
-                partial(
-                    self._capture,
-                    path,
-                    residual=isinstance(residual_pattern, str)
-                    and bool(re.fullmatch(residual_pattern, name)),
-                )
-            )
-            for name, path in zip(names, paths, strict=True)
-        ]
-
-    def _capture(
-        self,
-        name: str,
-        _module: nn.Module,
-        inputs: tuple[object, ...],
-        output: object,
-        *,
-        residual: bool,
-    ) -> None:
-        if residual:
-            if (
-                not inputs
-                or not isinstance(inputs[0], torch.Tensor)
-                or not isinstance(output, torch.Tensor)
-            ):
-                raise ValueError(f"Segmentation residual layer {name!r} must use tensors.")
-            if inputs[0].shape != output.shape:
-                raise ValueError(f"Segmentation residual layer {name!r} changed tensor shape.")
-            output = inputs[0] + output
-        self._features[name] = output
+        paths, self._hooks = register_feature_hooks(self._model, names, self._features)
+        self._layers = {name: _layer_format(path, self._model) for name, path in paths.items()}
 
     def __enter__(self) -> Self:
         return self
@@ -205,31 +161,24 @@ class FrozenSegmentationFeatures:
         if name not in self._features:
             raise ValueError(f"{source} did not run during the model forward pass.")
         feature = self._features[name]
-        if isinstance(feature, torch.Tensor):
-            fmt = self._layers[name]
-            if feature.ndim == 3:
-                to_grid = getattr(self._model, "tokens_to_grid", None)
-                if callable(to_grid):
-                    return _validate_map(to_grid(feature), images, source)
-                if fmt not in (None, "NLC", "BLC"):
-                    raise ValueError(
-                        f"{source} has unsupported token layout {fmt!r}; expected BLC."
-                    )
-                h, w = images.shape[-2:]
-                target = getattr(self._model, "target_size", None)
-                if (
-                    isinstance(target, int)
-                    and target > 0
-                    and getattr(self._model, "auto_resize", True)
-                ):
-                    h = w = target
-                feature = _tokens_to_map(feature, (h, w), self._prefix, source)
-            elif feature.ndim == 4:
-                layout = getattr(self._model, "feature_layout", None)
-                if fmt == "NHWC" or (fmt is None and layout == "nhwc"):
-                    feature = feature.permute(0, 3, 1, 2)
-                elif fmt not in (None, "NCHW"):
-                    raise ValueError(f"{source} has unsupported spatial layout {fmt!r}.")
+        fmt = self._layers[name]
+        if feature.ndim == 3:
+            to_grid = getattr(self._model, "tokens_to_grid", None)
+            if callable(to_grid):
+                return _validate_map(to_grid(feature), images, source)
+            if fmt not in (None, "NLC", "BLC"):
+                raise ValueError(f"{source} has unsupported token layout {fmt!r}; expected BLC.")
+            h, w = images.shape[-2:]
+            target = getattr(self._model, "target_size", None)
+            if isinstance(target, int) and target > 0 and getattr(self._model, "auto_resize", True):
+                h = w = target
+            feature = _tokens_to_map(feature, (h, w), self._prefix, source)
+        elif feature.ndim == 4:
+            layout = getattr(self._model, "feature_layout", None)
+            if fmt == "NHWC" or (fmt is None and layout == "nhwc"):
+                feature = feature.permute(0, 3, 1, 2)
+            elif fmt not in (None, "NCHW"):
+                raise ValueError(f"{source} has unsupported spatial layout {fmt!r}.")
         return _validate_map(feature, images, source)
 
     @torch.no_grad()

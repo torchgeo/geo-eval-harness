@@ -703,21 +703,19 @@ def run_segmentation(
     num_classes = common_meta["num_classes"]
     assert isinstance(val_loader.dataset, Sized)
     assert isinstance(test_loader.dataset, Sized)
-    best_c = None
+    lbfgs = None
     if cfg.segmentation.head == "linear_lbfgs":
         from geo_eval_harness.segmentation_task import evaluate_segmentation_lbfgs
 
-        result, feature_dim, best_c, best_val_miou = evaluate_segmentation_lbfgs(
-            model, loaders, cfg, num_classes
-        )
-        test_metrics, class_ious = _segmentation_test_metrics(result, cfg)
+        lbfgs = evaluate_segmentation_lbfgs(model, loaders, cfg, num_classes)
+        test_metrics, class_ious = _segmentation_test_metrics(lbfgs.test, cfg)
         outcome = SegmentationOutcome(
             metrics=test_metrics,
-            feature_dim=feature_dim,
+            feature_dim=lbfgs.feature_dim,
             lr=None,
-            batch_size=train_loader.batch_size,
+            batch_size=None,
             best_epoch=None,
-            best_val_miou=best_val_miou,
+            best_val_miou=lbfgs.best_val_miou,
             class_ious=class_ious,
         )
     else:
@@ -749,7 +747,7 @@ def run_segmentation(
         metric_value=metrics["mIoU"],
         ci_lower=metrics["ci_lower"],
         ci_upper=metrics["ci_upper"],
-        best_c=best_c,
+        best_c=lbfgs.best_c if lbfgs is not None else None,
         best_lr=outcome.lr,
         best_batch_size=outcome.batch_size,
         fw_iou=metrics["fw_IoU"],
@@ -777,9 +775,13 @@ def run_segmentation(
         for index, value in enumerate(outcome.class_ious or [])
     ]
     setup = segmentation_setup_columns(cfg.segmentation)
-    if best_c is not None:
+    if lbfgs is not None:
         setup.update(
-            dict.fromkeys(("head_lr", "weight_decay", "epochs", "early_stopping_patience"))
+            sampled_pixels=format_setup_value(lbfgs.sampled_pixels),
+            encoder_batch_size=format_setup_value(train_loader.batch_size),
+            c_range_start=None,
+            c_range_stop=None,
+            c_range_num=None,
         )
     yield [result.to_row() | setup for result in (row, *class_rows)]
 
@@ -1272,8 +1274,7 @@ def run_dataset(
         interpolation=cfg.input.interpolation,
         bands=cfg.input.bands,
         time_steps=cfg.input.time_steps,
-        # A fixed training order makes few-shot episodes identical across models.
-        shuffle_train=ds_cls.task == "segmentation",
+        shuffle_train=ds_cls.task == "segmentation" and cfg.segmentation.head != "linear_lbfgs",
     )
 
     bench = ds_cls()

@@ -24,6 +24,48 @@ def _resize_bilinear(x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
     return F.interpolate(x, size=size, mode="bilinear", align_corners=False)
 
 
+def pixel_grid(
+    size: tuple[int, int], fractions: tuple[float, float], device: torch.device
+) -> torch.Tensor:
+    """Map mask pixel centers to the unpadded region in grid_sample coordinates."""
+    y, x = (
+        (torch.arange(length, device=device, dtype=torch.float32) + 0.5) * (2 * fraction / length)
+        - 1
+        for length, fraction in zip(size, fractions, strict=True)
+    )
+    yy, xx = torch.meshgrid(y, x, indexing="ij")
+    return torch.stack((xx, yy), dim=-1)
+
+
+class AffineHead(nn.Linear):
+    """Classify sampled feature rows or project the same weights over native feature grids."""
+
+    @torch.no_grad()
+    def predict_maps(
+        self,
+        maps: list[torch.Tensor],
+        size: tuple[int, int],
+        fractions: tuple[float, float],
+    ) -> torch.Tensor:
+        """Resize class scores instead of upsampling every feature channel."""
+        grid = None
+        if fractions != (1.0, 1.0):
+            grid = pixel_grid(size, fractions, self.weight.device).expand(len(maps[0]), -1, -1, -1)
+        weights = self.weight.split([feature.shape[1] for feature in maps], dim=1)
+        total = None
+        with torch.autocast(device_type=self.weight.device.type, enabled=False):
+            for feature, weight in zip(maps, weights, strict=True):
+                logits = F.linear(feature.movedim(1, -1).float(), weight).movedim(-1, 1)
+                if grid is None:
+                    logits = _resize_bilinear(logits, size)
+                else:
+                    logits = F.grid_sample(logits, grid, padding_mode="border", align_corners=False)
+                total = logits if total is None else total.add_(logits)
+        assert total is not None
+        assert self.bias is not None
+        return total.add_(self.bias[None, :, None, None])
+
+
 class LinearHead(nn.Module):
     """Per-layer BN + 1x1 conv heads with learned scale-weighted fusion.
 

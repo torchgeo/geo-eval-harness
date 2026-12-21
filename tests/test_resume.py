@@ -188,6 +188,10 @@ def test_segmentation_lbfgs_hash_reflects_solver_settings() -> None:
     assert solver_hash(max_iter=16) != base
     assert solver_hash(l2=[0.25]) != base
     assert solver_hash(fuse_layers=True) != base
+    adam_settings = _cfg(
+        segmentation={"head": "linear_lbfgs", "epochs": 50, "cache_features": False, "amp": "off"},
+    )
+    assert _seg_hash(adam_settings) == base
 
 
 @pytest.mark.parametrize(

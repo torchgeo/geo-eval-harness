@@ -127,6 +127,11 @@ def test_lbfgs_segmentation_training_and_resume(
     assert row["method"] == method
     assert row["feature_dim"] == (192 if fuse_layers else 64)
     assert row["best_c"] == 8
+    assert row["sampled_pixels"] == 32
+    assert row["encoder_batch_size"] == 4
+    assert row["lbfgs_l2"] == "[0.125]"
+    assert pd.isna(row["c_range_num"])
+    assert pd.isna(row["best_batch_size"])
     assert pd.isna(row["best_lr"])
     assert pd.isna(row["best_val_epoch"])
     assert row["best_val_miou"] == 1

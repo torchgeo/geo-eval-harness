@@ -23,6 +23,15 @@ from tests.support.runner import _resume_row
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = [field.name for field in dataclasses.fields(EvaluationResult)]
+LBFGS_HEADER = [
+    *HEADER,
+    "lbfgs_pixels",
+    "lbfgs_feature_memory_mib",
+    "lbfgs_max_iter",
+    "lbfgs_l2",
+    "sampled_pixels",
+    "encoder_batch_size",
+]
 
 
 @pytest.mark.parametrize(
@@ -160,6 +169,20 @@ def test_dedup_keeps_rows_that_differ_only_in_a_setup_column(
     assert len(load_results(tmp_path)) == 2
 
 
+def test_dedup_keeps_distinct_lbfgs_fits(tmp_path: Path) -> None:
+    rows = [
+        _seg_row(
+            method="seg-linear-lbfgs-fused",
+            decoder="linear_lbfgs",
+            config_hash=key,
+            metric_value=value,
+        )
+        for key, value in [("a", 0.4), ("b", 0.5), ("a", 0.6)]
+    ]
+    pd.DataFrame(rows).to_csv(tmp_path / "a.csv", index=False)
+    assert load_results(tmp_path)["metric_value"].tolist() == [0.5, 0.6]
+
+
 def test_dedup_compares_numeric_setup_cells_by_value(tmp_path: Path) -> None:
     rows = [
         _seg_row(config_hash="a", head_lr="1e-3", backbone_lr="0.0001", metric_value=0.4),
@@ -209,9 +232,15 @@ def test_resume_skips_a_stored_row_of_the_same_setup_only(tmp_path: Path) -> Non
 
 
 def test_committed_results_match_the_result_header() -> None:
-    """Result PRs must not land a CSV whose header drifts from ``EvaluationResult``."""
+    """Only files with sampled-pixel probes can extend the shared result header."""
     paths = sorted((ROOT / "results" / "models").glob("*.csv"))
     assert paths
     for path in paths:
         with path.open(newline="") as fh:
-            assert next(csv.reader(fh)) == HEADER, path.name
+            reader = csv.reader(fh)
+            header = next(reader)
+            if header != HEADER:
+                assert header == LBFGS_HEADER, path.name
+                assert any(row[HEADER.index("decoder")] == "linear_lbfgs" for row in reader), (
+                    path.name
+                )
