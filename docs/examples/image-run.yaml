@@ -55,6 +55,8 @@ segmentation:
   gradient_checkpointing: false
   sweep_learning_rates: []
   sweep_weight_decays: [0.0]
+regression:
+  clip_targets: false
 runtime:
   device: auto
   batch_size: 64

@@ -63,6 +63,10 @@ turn those defaults into explicit overrides.
    :members:
    :no-show-inheritance:
 
+.. autoclass:: RegressionConfig
+   :members:
+   :no-show-inheritance:
+
 .. autoclass:: Adaptation
    :members:
    :undoc-members:

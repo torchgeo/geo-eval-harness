@@ -5,10 +5,10 @@ Wrapper modules and torch load only when needed; listing datasets does not impor
 
 import logging
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..errors import MissingDatasetError
-from .base import BenchDataset
+from .base import BenchDataset, DatasetTask, TargetNormalization
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -37,7 +37,7 @@ class DatasetEntry(NamedTuple):
 
     module: str
     class_name: str
-    task: Literal["classification", "segmentation"]
+    task: DatasetTask
     download: str
 
 
@@ -135,7 +135,7 @@ def list_datasets() -> list[str]:
     return sorted(_REGISTRY_SPEC)
 
 
-def get_dataset_task(name: str) -> Literal["classification", "segmentation"]:
+def get_dataset_task(name: str) -> DatasetTask:
     """Return a registered dataset's task without importing its wrapper.
 
     Raises:
@@ -175,24 +175,51 @@ def standalone_downloads() -> tuple[str, ...]:
     return tuple(dict.fromkeys(target for target in targets if target not in COLLECTIONS))
 
 
+class _NormalizeTarget:
+    """Sample-level transform that normalizes a pixelwise regression ``mask``."""
+
+    def __init__(
+        self,
+        normalization: TargetNormalization,
+        resize: "_ResizeTransform | None",
+        *,
+        clip: bool = False,
+    ) -> None:
+        self.normalization = normalization
+        self.resize = resize
+        self.clip = clip
+
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
+        """Resize the sample when configured, then normalize its float32 target."""
+        if self.resize is not None:
+            sample = self.resize(sample)
+        sample["mask"] = self.normalization.normalize(sample["mask"].float(), clip=self.clip)
+        return sample
+
+
 class _ResizeTransform:
     """Sample-level transform that resizes ``image`` (and ``mask``).
 
-    Masks use ``nearest-exact``, which samples each output pixel at its center, the same
-    position that ``bilinear`` and ``bicubic`` (``align_corners=False``) use for the image.
+    Categorical masks use ``nearest-exact``, which samples each output pixel at its center, the
+    same position that ``bilinear`` and ``bicubic`` (``align_corners=False``) use for the image.
+    With ``continuous_target``, regression targets use ``bilinear`` (``align_corners=False``)
+    and stay float.
 
     The sample's ``resized_from`` records the image's ``(height, width)`` before the resize.
     """
 
     valid_modes = ("area", "bicubic", "bilinear", "nearest")
 
-    def __init__(self, image_size: int, interp_mode: str) -> None:
+    def __init__(
+        self, image_size: int, interp_mode: str, *, continuous_target: bool = False
+    ) -> None:
         if interp_mode not in self.valid_modes:
             raise ValueError(
                 f"interpolation must be one of {self.valid_modes}, got {interp_mode!r}."
             )
         self.image_size = image_size
         self.interp_mode = interp_mode
+        self.continuous_target = continuous_target
         self.align_corners = False if interp_mode in ("bicubic", "bilinear") else None
 
     def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
@@ -215,6 +242,7 @@ class _ResizeTransform:
                 img = img.squeeze(0)
             sample["image"] = img
         if "mask" in sample:
+            continuous = self.continuous_target
             mask: torch.Tensor = sample["mask"].float()
             h_m, w_m = mask.shape[-2], mask.shape[-1]
             if h_m != image_size or w_m != image_size:
@@ -230,11 +258,13 @@ class _ResizeTransform:
                 mask = F.interpolate(
                     resize_mask,
                     size=(image_size, image_size),
-                    mode="nearest-exact",
+                    mode="bilinear" if continuous else "nearest-exact",
+                    align_corners=False if continuous else None,
                 )
                 for _ in range(squeeze_dims):
                     mask = mask.squeeze(0)
-                mask = mask.long()
+                if not continuous:
+                    mask = mask.long()
                 sample["mask"] = mask
         return sample
 
@@ -266,11 +296,13 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
     bands: "str | Iterable[str] | None" = "rgb",
     time_steps: int | None = None,
     shuffle_train: bool = True,
+    clip_targets: bool = False,
 ) -> tuple[Any, ...]:
     """Load benchmark dataset splits and dataloaders.
 
     Datasets always emit raw float32 values; per-channel normalization is
     the model's responsibility (see :class:`~geo_eval_harness.models.interface.BenchModel`).
+    Pixelwise regression targets are normalized with the dataset's ``target_normalization``.
 
     Args:
         dataset_name: Identifier registered in ``_REGISTRY_SPEC``.
@@ -279,8 +311,8 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         batch_size: Batch size for the returned dataloaders.
         return_val: If ``True``, also return a validation dataloader.
         num_workers: Number of dataloader worker processes.
-        image_size: If set, resize images (and masks, with ``nearest-exact``) to this
-            square size at sample time.
+        image_size: If set, resize images and targets to this square size at sample time.
+            Categorical masks use ``nearest-exact``; continuous targets use ``bilinear``.
         interpolation: Resize interpolation for images (``"area"``, ``"bicubic"``,
             ``"bilinear"``, ``"nearest"``).
         bands: ``"rgb"`` (use the dataset's ``rgb_bands``), ``"all"`` /
@@ -289,6 +321,8 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
             multi-temporal wrappers (PASTIS, PLANTEUR); ``None`` keeps each dataset's
             own default.
         shuffle_train: If ``False``, the training loader keeps the dataset order.
+        clip_targets: Clamp pixelwise regression training targets to the dataset's
+            ``target_normalization`` range. Validation and test targets are never clipped.
 
     Returns:
         Either ``(train_dataset, train_loader, test_loader)`` or, when
@@ -297,7 +331,8 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
 
     Raises:
         KeyError: If ``dataset_name`` is not registered.
-        ValueError: If the dataset does not support the requested partition.
+        ValueError: If the dataset does not support the requested partition, or
+            ``clip_targets`` is set for a dataset that is not pixelwise regression.
         FileNotFoundError: If a required dataset file is missing.
     """
     from torchgeo.datasets import DatasetNotFoundError
@@ -310,17 +345,35 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
             f"Dataset {dataset_name!r} supports only the default partition, got {partition_name!r}."
         )
 
-    specs = bench.resolve_band_specs("all" if bands is None else bands)
-    transform = _ResizeTransform(image_size, interpolation) if image_size is not None else None
+    regression = bench.task == "pixelwise_regression"
+    if clip_targets and not regression:
+        raise ValueError(
+            f"clip_targets requires a pixelwise regression dataset, got {dataset_name!r}."
+        )
 
-    common: dict[str, Any] = {"bands": tuple(spec.name for spec in specs), "transform": transform}
+    specs = bench.resolve_band_specs("all" if bands is None else bands)
+    resize = (
+        _ResizeTransform(image_size, interpolation, continuous_target=regression)
+        if image_size is not None
+        else None
+    )
+    transform = _NormalizeTarget(bench.target_normalization, resize) if regression else resize
+    train_transform = (
+        _NormalizeTarget(bench.target_normalization, resize, clip=clip_targets)
+        if regression
+        else resize
+    )
+
+    common: dict[str, Any] = {"bands": tuple(spec.name for spec in specs)}
     if time_steps is not None:
         # Only multi-temporal wrappers accept a time axis.
         common["time_steps"] = time_steps
     try:
-        train_ds = bench.get_dataset("train", partition=partition_name, **common)
-        val_ds = bench.get_dataset("val", partition="default", **common)
-        test_ds = bench.get_dataset("test", partition="default", **common)
+        train_ds = bench.get_dataset(
+            "train", partition=partition_name, transform=train_transform, **common
+        )
+        val_ds = bench.get_dataset("val", partition="default", transform=transform, **common)
+        test_ds = bench.get_dataset("test", partition="default", transform=transform, **common)
     except (
         FileNotFoundError,
         DatasetNotFoundError,
