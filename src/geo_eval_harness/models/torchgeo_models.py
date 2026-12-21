@@ -46,6 +46,7 @@ from ._torchgeo_bands import CheckpointBands, checkpoint_band_order
 from .interface import BenchModel
 
 _DEO_TARGET_SIZE = 224
+_DEO_FEATURE_STRIDE = 32
 
 _UNIT_EXPECTED_SOURCE: dict[str, InputUnit] = {
     "uint8_div255": InputUnit.UINT8,
@@ -778,6 +779,7 @@ class TorchGeoDEOBench(BenchModel):
 
     expected_input_unit = InputUnit.REFLECTANCE_0_1
     feature_layout = "nhwc"
+    supports_spatial_features = True
 
     def __init__(  # noqa: PLR0913 - public YAML options
         self,
@@ -796,7 +798,7 @@ class TorchGeoDEOBench(BenchModel):
             isinstance(target_size, bool)
             or not isinstance(target_size, int)
             or target_size <= 0
-            or target_size % 32
+            or target_size % _DEO_FEATURE_STRIDE
         ):
             raise ValueError(
                 f"TorchGeoDEOBench target_size must be a positive multiple of 32, got {target_size!r}."
@@ -891,11 +893,7 @@ class TorchGeoDEOBench(BenchModel):
             inputs = to_s2_dn(selected, self._input_unit)
         return (inputs - self._deo_mean.to(inputs)) / self._deo_std.to(inputs)
 
-    @override
-    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        # No no_grad here: segmentation reads the stage outputs through hooks and needs
-        # gradients for LoRA; frozen probes and classification extraction already run
-        # without gradients.
+    def _encode_spatial(self, images: torch.Tensor) -> torch.Tensor:
         if self.auto_resize:
             images = resize_to_square(images, self.target_size)
         features = self.backbone(images)
@@ -904,7 +902,24 @@ class TorchGeoDEOBench(BenchModel):
                 "DEO backbone must return a final NHWC Swin map with 1024 channels; "
                 f"got shape {tuple(features.shape)}."
             )
-        return features.mean(dim=(1, 2))
+        return features
+
+    @override
+    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
+        return self._encode_spatial(images).mean(dim=(1, 2))
+
+    @override
+    def _forward_spatial_features(
+        self, images: torch.Tensor
+    ) -> tuple[torch.Tensor, tuple[float, float]]:
+        if not self.auto_resize and any(
+            size == 0 or size % _DEO_FEATURE_STRIDE for size in images.shape[-2:]
+        ):
+            raise ValueError(
+                f"DEO spatial features require input dimensions divisible by "
+                f"{_DEO_FEATURE_STRIDE} when auto_resize is disabled."
+            )
+        return self._encode_spatial(images).permute(0, 3, 1, 2), (1.0, 1.0)
 
 
 class TorchGeoCromaBench(_TorchGeoBackboneBench):

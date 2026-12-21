@@ -609,7 +609,7 @@ def evaluate_segmentation(
     if val_loader is None or len(val_loader) == 0:
         raise ValueError("Segmentation benchmarks require a non-empty validation loader.")
     device = torch.device(cfg.runtime.device)
-    seed, verbose = cfg.runtime.seed, cfg.runtime.verbose
+    verbose = cfg.runtime.verbose
     from geo_eval_harness.segmentation_task import (
         SweepSegmentationSolver,
         build_seg_probe_and_solver,
@@ -658,15 +658,7 @@ def evaluate_segmentation(
     actual_batch_size = probe_batch_size if use_cache else int(train_loader.batch_size or 1)
 
     assert isinstance(eval_result, tuple)
-    metrics, confusion_matrices = eval_result
-    metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
-        confusion_matrices,
-        n_boot=cfg.classification.bootstrap_samples,
-        seed=seed,
-    )
-    class_ious = None
-    if cfg.output.per_class_iou:
-        class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
+    metrics, class_ious = _segmentation_test_metrics(eval_result, cfg)
     weight_decay = seg_cfg.weight_decay
     if isinstance(solver, SweepSegmentationSolver):
         lr, weight_decay = solver.selected_lr, solver.selected_weight_decay
@@ -682,6 +674,22 @@ def evaluate_segmentation(
     )
 
 
+def _segmentation_test_metrics(
+    result: "tuple[SegMetrics, torch.Tensor]", cfg: RunConfig
+) -> "tuple[SegMetrics, list[float] | None]":
+    """Add the bootstrap interval and optionally report per-class IoU."""
+    metrics, confusion_matrices = result
+    metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
+        confusion_matrices,
+        n_boot=cfg.classification.bootstrap_samples,
+        seed=cfg.runtime.seed,
+    )
+    class_ious = None
+    if cfg.output.per_class_iou:
+        class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
+    return metrics, class_ious
+
+
 def run_segmentation(
     cfg: RunConfig,
     model: BenchModel,
@@ -695,17 +703,35 @@ def run_segmentation(
     num_classes = common_meta["num_classes"]
     assert isinstance(val_loader.dataset, Sized)
     assert isinstance(test_loader.dataset, Sized)
-    writer = _epoch_metrics_writer(cfg, common_meta)
-    outcome = evaluate_segmentation(
-        model, loaders, cfg, num_classes, on_epoch=None if writer is None else writer.epoch
-    )
-    if writer is not None:
-        writer.selected(
-            outcome.best_epoch,
-            outcome.best_val_miou,
-            lr=outcome.lr,
-            weight_decay=outcome.weight_decay,
+    best_c = None
+    if cfg.segmentation.head == "linear_lbfgs":
+        from geo_eval_harness.segmentation_task import evaluate_segmentation_lbfgs
+
+        result, feature_dim, best_c, best_val_miou = evaluate_segmentation_lbfgs(
+            model, loaders, cfg, num_classes
         )
+        test_metrics, class_ious = _segmentation_test_metrics(result, cfg)
+        outcome = SegmentationOutcome(
+            metrics=test_metrics,
+            feature_dim=feature_dim,
+            lr=None,
+            batch_size=train_loader.batch_size,
+            best_epoch=None,
+            best_val_miou=best_val_miou,
+            class_ious=class_ious,
+        )
+    else:
+        writer = _epoch_metrics_writer(cfg, common_meta)
+        outcome = evaluate_segmentation(
+            model, loaders, cfg, num_classes, on_epoch=None if writer is None else writer.epoch
+        )
+        if writer is not None:
+            writer.selected(
+                outcome.best_epoch,
+                outcome.best_val_miou,
+                lr=outcome.lr,
+                weight_decay=outcome.weight_decay,
+            )
     metrics = outcome.metrics
 
     segmentation_meta: ResultMetadata = {
@@ -723,6 +749,7 @@ def run_segmentation(
         metric_value=metrics["mIoU"],
         ci_lower=metrics["ci_lower"],
         ci_upper=metrics["ci_upper"],
+        best_c=best_c,
         best_lr=outcome.lr,
         best_batch_size=outcome.batch_size,
         fw_iou=metrics["fw_IoU"],
@@ -750,6 +777,10 @@ def run_segmentation(
         for index, value in enumerate(outcome.class_ious or [])
     ]
     setup = segmentation_setup_columns(cfg.segmentation)
+    if best_c is not None:
+        setup.update(
+            dict.fromkeys(("head_lr", "weight_decay", "epochs", "early_stopping_patience"))
+        )
     yield [result.to_row() | setup for result in (row, *class_rows)]
 
 

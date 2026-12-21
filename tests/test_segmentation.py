@@ -1,6 +1,7 @@
 """Numerical, training, and caching contracts for dense segmentation probes."""
 
 import math
+from typing import Literal
 from unittest import mock
 
 import numpy as np
@@ -16,10 +17,12 @@ from torchmetrics.functional.classification import (
     multiclass_precision,
     multiclass_recall,
 )
+from torchvision.models.swin_transformer import SwinTransformer
 
 from geo_eval_harness.boundary_iou import MulticlassBoundaryIoU
-from geo_eval_harness.config.schema import SegmentationConfig
+from geo_eval_harness.config.schema import SegmentationConfig, SegmentationLBFGSConfig
 from geo_eval_harness.results import bootstrap_miou, per_class_iou
+from geo_eval_harness.segmentation_features import FrozenSegmentationFeatures
 from geo_eval_harness.segmentation_probe import (
     CachedFeaturesDataset,
     GPUTensorCache,
@@ -186,6 +189,131 @@ def test_build_seg_probe_requires_spatial_layers(mock_backbone):
             config=config,
             device=torch.device("cpu"),
         )
+
+
+@pytest.mark.parametrize("fuse", [False, True])
+def test_frozen_features_selects_taps_without_a_dry_run(*, fuse: bool) -> None:
+    model = WrappedBackbone()
+    images = torch.randn(2, 3, 10, 14, requires_grad=True)
+    with torch.no_grad():
+        first = model.backbone.layer1(images)
+        expected = [first, model.backbone.layer2(first)] if fuse else [first]
+    config = SegmentationConfig(
+        head="linear_lbfgs",
+        layers=["layer1", "layer2"],
+        lbfgs=SegmentationLBFGSConfig(fuse_layers=fuse),
+    )
+    with (
+        mock.patch.object(model, "forward", wraps=model.forward) as forward,
+        FrozenSegmentationFeatures(model, config) as extract,
+    ):
+        forward.assert_not_called()
+        model.train()
+        features, fractions = extract(images)
+        forward.assert_called_once()
+        assert not model.training
+        assert not any(parameter.requires_grad for parameter in model.parameters())
+        assert not any(feature.requires_grad for feature in features)
+        torch.testing.assert_close(features, expected)
+        assert fractions == (1.0, 1.0)
+    assert not model.backbone.layer1._forward_hooks
+    assert not model.backbone.layer2._forward_hooks
+
+
+@pytest.mark.parametrize("temporal_pool", ["mean", "max"])
+def test_frozen_features_prefers_dense_and_pools_time(
+    temporal_pool: Literal["mean", "max"],
+) -> None:
+    class DenseModel(nn.Module):
+        supports_spatial_features = True
+
+        def forward_spatial_features(
+            self, images: torch.Tensor
+        ) -> tuple[torch.Tensor, tuple[float, float]]:
+            return images[:, :1], (0.75, 0.5)
+
+    images = torch.arange(24, dtype=torch.float32).reshape(2, 3, 1, 2, 2)
+    config = SegmentationConfig(layers=["not_a_dense_hook"], temporal_pool=temporal_pool)
+    with FrozenSegmentationFeatures(DenseModel(), config) as extract:
+        features, fractions = extract(images)
+    expected = images.mean(dim=1) if temporal_pool == "mean" else images.amax(dim=1)
+    torch.testing.assert_close(features, [expected])
+    assert fractions == (0.75, 0.5)
+    fused = SegmentationConfig(head="linear_lbfgs", lbfgs=SegmentationLBFGSConfig(fuse_layers=True))
+    with pytest.raises(ValueError, match="requires at least two hook layers"):
+        FrozenSegmentationFeatures(DenseModel(), fused)
+
+
+def test_frozen_features_rejects_unaligned_fusion() -> None:
+    class PackedBackbone(MockBackbone):
+        supports_spatial_layer_fusion = False
+
+    config = SegmentationConfig(
+        head="linear_lbfgs",
+        layers=["layer1", "layer2"],
+        lbfgs=SegmentationLBFGSConfig(fuse_layers=True),
+    )
+    with pytest.raises(ValueError, match="intermediate tokens are not aligned"):
+        FrozenSegmentationFeatures(PackedBackbone(), config)
+
+
+def test_frozen_features_rejects_invalid_dense_fractions() -> None:
+    class InvalidDenseModel(nn.Module):
+        supports_spatial_features = True
+
+        def forward_spatial_features(
+            self, images: torch.Tensor
+        ) -> tuple[torch.Tensor, tuple[float, float]]:
+            return images, (1.0, float("nan"))
+
+    with (
+        FrozenSegmentationFeatures(InvalidDenseModel(), SegmentationConfig()) as extract,
+        pytest.raises(ValueError, match="valid H/W fractions"),
+    ):
+        extract(torch.rand(1, 3, 8, 8))
+
+
+def test_frozen_features_drops_distillation_prefix_tokens() -> None:
+    class DistilledTokens(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.cls_token = nn.Parameter(torch.full((1, 1, 2), -1.0))
+            self.dist_token = nn.Parameter(torch.full((1, 1, 2), -2.0))
+            self.block = nn.Identity()
+
+        def forward(self, images: torch.Tensor) -> torch.Tensor:
+            patches = images.flatten(2).transpose(1, 2)
+            return self.block(torch.cat([self.cls_token, self.dist_token, patches], dim=1))
+
+    images = torch.arange(12, dtype=torch.float32).reshape(1, 2, 2, 3)
+    with FrozenSegmentationFeatures(
+        DistilledTokens(), SegmentationConfig(layers=["block"])
+    ) as extract:
+        features, fractions = extract(images)
+    torch.testing.assert_close(features, [images])
+    assert fractions == (1.0, 1.0)
+
+
+def test_frozen_features_reorders_torchvision_swin_stage() -> None:
+    model = SwinTransformer(
+        patch_size=[2, 2], embed_dim=8, depths=[1, 1], num_heads=[1, 2], window_size=[2, 2]
+    ).eval()
+    images = torch.randn(1, 3, 12, 20)
+    with torch.no_grad():
+        expected = model.features[:2](images).permute(0, 3, 1, 2)
+    with FrozenSegmentationFeatures(model, SegmentationConfig(layers=["features.1"])) as extract:
+        features, _ = extract(images)
+    torch.testing.assert_close(features, [expected])
+
+
+def test_frozen_features_rejects_pooled_hooks_and_cleans_up() -> None:
+    model = nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Flatten())
+    with (
+        pytest.raises(ValueError, match="not a pooled embedding"),
+        FrozenSegmentationFeatures(model, SegmentationConfig(layers=["1"])) as extract,
+    ):
+        extract(torch.rand(1, 3, 8, 8))
+    assert not model[1]._forward_hooks
 
 
 def test_build_seg_solver_uses_criterion_ignore_index(mock_backbone):

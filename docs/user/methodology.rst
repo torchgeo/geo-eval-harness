@@ -197,6 +197,11 @@ Segmentation probes
 
 :class:`~geo_eval_harness.segmentation_task.SegmentationSolver` trains the head and optional neck. The backbone stays frozen unless the run enables LoRA or full fine-tuning.
 
+Frozen L-BFGS segmentation probe
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``linear_lbfgs`` head fits an affine classifier to a fixed, seeded sample of valid training pixels. In the fused version, it projects each map to class scores at that map's resolution, then bilinearly resizes and sums the scores. The encoder and interpolation stay fixed, so the fitted weights enter the objective linearly. Validation selects the L2 penalty, and the final score uses every valid test pixel.
+
 Linear segmentation probe
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 

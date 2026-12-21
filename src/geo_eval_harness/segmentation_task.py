@@ -20,7 +20,7 @@ from torchmetrics.classification import (
 from tqdm.auto import tqdm
 
 from .boundary_iou import MulticlassBoundaryIoU
-from .config.schema import Adaptation, SegmentationConfig
+from .config.schema import Adaptation, SegmentationConfig, SegmentationLBFGSConfig
 from .results import per_class_iou
 from .segmentation_checkpointing import enable_gradient_checkpointing
 from .segmentation_lora import apply_lora, has_lora_adapters, merged_lora, set_lora_train_mode
@@ -35,11 +35,16 @@ from .segmentation_probe import (
 )
 
 if TYPE_CHECKING:
+    from .config.run import RunConfig
     from .datasets.sample_cache import BatchLoader
+    from .main import LoaderSplits
+    from .segmentation_features import FrozenSegmentationFeatures
 
 logger = logging.getLogger(__name__)
 
 SegMetrics = dict[str, float]
+SegmentationScores = SegMetrics | tuple[SegMetrics, torch.Tensor]
+SpatialBatch = tuple[list[torch.Tensor], torch.Tensor, tuple[float, float]]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -125,7 +130,103 @@ class _EpochTracker:
         return _macro_miou(self.confusion.reshape(self.num_classes, self.num_classes))
 
 
-class SegmentationSolver:
+class SegmentationMetrics:
+    """Score full-resolution segmentation predictions from any probe."""
+
+    def __init__(self, num_classes: int, ignore_index: int, device: str) -> None:
+        if 0 <= ignore_index < num_classes:
+            raise ValueError(
+                f"ignore_index={ignore_index} is one of the {num_classes} class ids, so metrics "
+                "would disagree on whether that class counts. Remap ignored pixels to a value "
+                "outside [0, num_classes)."
+            )
+        self.num_classes = num_classes
+        self.ignore_index = ignore_index
+        self.device = device
+        self._boundary_iou = MulticlassBoundaryIoU(
+            num_classes=num_classes, ignore_index=ignore_index
+        )
+        self._metrics: dict[str, Metric] = {
+            "mIoU": MulticlassJaccardIndex(
+                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+            ),
+            "fw_IoU": MulticlassJaccardIndex(
+                num_classes=num_classes, ignore_index=ignore_index, average="weighted"
+            ),
+            "precision": MulticlassPrecision(
+                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+            ),
+            "recall": MulticlassRecall(
+                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+            ),
+            "f1": MulticlassF1Score(
+                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+            ),
+            "boundary_IoU": self._boundary_iou,
+        }
+
+    def _per_image_confusions(self, predictions: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
+        """Return one confusion matrix per image, excluding ignored labels."""
+        predictions = predictions.reshape(len(predictions), -1)
+        masks = masks.reshape(len(masks), -1)
+        valid = masks != self.ignore_index
+        offsets = torch.arange(len(masks), device=masks.device).unsqueeze(1)
+        indices = offsets * self.num_classes**2 + masks * self.num_classes + predictions
+        indices = indices[valid]
+        counts = torch.bincount(indices, minlength=len(masks) * self.num_classes**2)
+        return counts.reshape(len(masks), self.num_classes, self.num_classes)
+
+    def _loss_weight(self, masks: torch.Tensor, criterion: nn.Module) -> torch.Tensor:
+        """Return the denominator so batch means combine exactly."""
+        labeled = masks != self.ignore_index
+        class_weight = getattr(criterion, "weight", None)
+        if class_weight is None:
+            return labeled.sum()
+        return (class_weight[torch.where(labeled, masks, 0)] * labeled).sum()
+
+    def _compute_metrics(self) -> SegMetrics:
+        """Compute and return all segmentation metrics."""
+        metrics = {name: metric.compute().item() for name, metric in self._metrics.items()}
+        metrics["boundary_IoU_width"] = float(self._boundary_iou.boundary_width)
+        return metrics
+
+    @torch.no_grad()
+    def score(
+        self,
+        batches: Iterator[tuple[torch.Tensor, torch.Tensor]],
+        *,
+        collect_confusions: bool = False,
+        criterion: nn.Module | None = None,
+    ) -> SegmentationScores:
+        """Score logits and masks, optionally reporting loss and per-image confusions."""
+        for metric in self._metrics.values():
+            metric.reset()
+            metric.to(self.device)
+
+        confusion_list: list[torch.Tensor] = []
+        loss_sum = torch.zeros((), device=self.device)
+        loss_weight: torch.Tensor | int = 0
+        for logits, masks in batches:
+            for metric in self._metrics.values():
+                metric.update(logits, masks)
+            if criterion is not None:
+                weight = self._loss_weight(masks, criterion)
+                batch_loss = criterion(logits.float(), masks) * weight
+                loss_sum += torch.where(weight > 0, batch_loss, 0.0)
+                loss_weight = loss_weight + weight
+            if collect_confusions:
+                confusion_list.append(self._per_image_confusions(logits.argmax(dim=1), masks).cpu())
+
+        metrics = self._compute_metrics()
+        if criterion is not None:
+            total_weight = float(loss_weight)
+            metrics["loss"] = (loss_sum / total_weight).item() if total_weight > 0 else float("nan")
+        if collect_confusions:
+            return metrics, torch.cat(confusion_list, dim=0)
+        return metrics
+
+
+class SegmentationSolver(SegmentationMetrics):
     """Train and evaluate a segmentation probe.
 
     See :ref:`segmentation-model-selection` for the selection policy. Subclasses for other
@@ -171,16 +272,9 @@ class SegmentationSolver:
             amp: Train and evaluate under CUDA float16 autocast with gradient scaling.
                 ``False`` runs in float32.
         """
-        if 0 <= ignore_index < num_classes:
-            raise ValueError(
-                f"ignore_index={ignore_index} is one of the {num_classes} class ids, so metrics "
-                "would disagree on whether that class counts. Remap ignored pixels to a value "
-                "outside [0, num_classes)."
-            )
+        super().__init__(num_classes, ignore_index, device)
         self.model = model.to(device)
         self.backbone_eval_mode = False
-        self.num_classes = num_classes
-        self.device = device
         self.lr_scheduler_type = lr_scheduler
         self.early_stopping_patience = early_stopping_patience
         self.epoch_history: list[EpochRecord] = []
@@ -188,7 +282,6 @@ class SegmentationSolver:
         self.best_val_score: float | None = None
         self._best_state: list[tuple[torch.Tensor, torch.Tensor]] = []
 
-        self.ignore_index = ignore_index
         params = filter(lambda p: p.requires_grad, self.model.parameters())
         if backbone_lr is not None:
             params = [
@@ -206,37 +299,10 @@ class SegmentationSolver:
             else nn.CrossEntropyLoss(ignore_index=self.ignore_index)
         )
 
-        self._init_metrics()
-
         self.amp = amp
         self.use_amp = amp and device.startswith("cuda") and torch.cuda.is_available()
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
         self.device_type = torch.device(device).type
-
-    def _init_metrics(self) -> None:
-        """Create the evaluation metrics."""
-        num_classes, ignore_index = self.num_classes, self.ignore_index
-        self._boundary_iou = MulticlassBoundaryIoU(
-            num_classes=num_classes, ignore_index=ignore_index
-        )
-        self._metrics: dict[str, Metric] = {
-            "mIoU": MulticlassJaccardIndex(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
-            ),
-            "fw_IoU": MulticlassJaccardIndex(
-                num_classes=num_classes, ignore_index=ignore_index, average="weighted"
-            ),
-            "precision": MulticlassPrecision(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
-            ),
-            "recall": MulticlassRecall(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
-            ),
-            "f1": MulticlassF1Score(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
-            ),
-            "boundary_IoU": self._boundary_iou,
-        }
 
     def _make_scheduler(self, epochs: int) -> torch.optim.lr_scheduler.LRScheduler | None:
         """Return a CosineAnnealingLR scheduler, or None for constant LR."""
@@ -665,35 +731,6 @@ class SegmentationSolver:
             collect_confusions=collect_confusions,
         )
 
-    def _per_image_confusions(self, predictions: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
-        """Return one confusion matrix per image, excluding ignored labels."""
-        predictions = predictions.reshape(len(predictions), -1)
-        masks = masks.reshape(len(masks), -1)
-        valid = masks != self.ignore_index
-        offsets = torch.arange(len(masks), device=masks.device).unsqueeze(1)
-        indices = offsets * self.num_classes**2 + masks * self.num_classes + predictions
-        indices = indices[valid]
-        counts = torch.bincount(indices, minlength=len(masks) * self.num_classes**2)
-        return counts.reshape(len(masks), self.num_classes, self.num_classes)
-
-    def _loss_weight(self, masks: torch.Tensor) -> torch.Tensor:
-        """Return the denominator of the criterion's batch mean, so batch means combine exactly.
-
-        Mean cross-entropy divides by the summed class weight of the labeled pixels, which is
-        their count without class weights.
-        """
-        labeled = masks != self.ignore_index
-        class_weight = getattr(self.criterion, "weight", None)
-        if class_weight is None:
-            return labeled.sum()
-        return (class_weight[torch.where(labeled, masks, 0)] * labeled).sum()
-
-    def _compute_metrics(self) -> "SegMetrics":
-        """Compute and return all segmentation metrics."""
-        metrics = {name: metric.compute().item() for name, metric in self._metrics.items()}
-        metrics["boundary_IoU_width"] = float(self._boundary_iou.boundary_width)
-        return metrics
-
     def _evaluation_batches(
         self, data: "BatchLoader | GPUTensorCache", batch_size: int
     ) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
@@ -781,31 +818,12 @@ class SegmentationSolver:
         Every split reports ``loss`` alongside the metrics; training logs only the validation loss.
         """
         self.model.eval()
-        for m in self._metrics.values():
-            m.reset()
-            m.to(self.device)
-
-        confusion_list: list[torch.Tensor] = []
-        loss_sum = torch.zeros((), device=self.device)
-        loss_weight: torch.Tensor | int = 0
         with self._eval_context(data):
-            for logits, masks in self._evaluation_batches(data, batch_size):
-                for m in self._metrics.values():
-                    m.update(logits, masks)
-                weight = self._loss_weight(masks)
-                batch_loss = self.criterion(logits.float(), masks) * weight
-                loss_sum += torch.where(weight > 0, batch_loss, 0.0)
-                loss_weight = loss_weight + weight
-                if collect_confusions:
-                    predictions = logits.argmax(dim=1)
-                    confusion_list.append(self._per_image_confusions(predictions, masks).cpu())
-
-        metrics = self._compute_metrics()
-        total_weight = float(loss_weight)
-        metrics["loss"] = (loss_sum / total_weight).item() if total_weight > 0 else float("nan")
-        if collect_confusions:
-            return metrics, torch.cat(confusion_list, dim=0)
-        return metrics
+            return self.score(
+                self._evaluation_batches(data, batch_size),
+                collect_confusions=collect_confusions,
+                criterion=self.criterion,
+            )
 
 
 class SweepCrossEntropy(nn.Module):
@@ -1107,3 +1125,88 @@ def build_seg_probe_and_solver(
     )
     solver.backbone_eval_mode = adaptation is Adaptation.FULL
     return probe, solver
+
+
+def _spatial_batches(
+    extractor: "FrozenSegmentationFeatures", loader: "BatchLoader", device: torch.device
+) -> Iterator[SpatialBatch]:
+    for batch in loader:
+        if isinstance(batch, dict):
+            images, masks, doy = batch["image"], batch["mask"], batch.get("doy")
+        else:
+            images, masks, doy = batch[0], batch[1], None
+        if masks.ndim == 4 and masks.shape[1] == 1:
+            masks = masks.squeeze(1)
+        if masks.ndim != 3:
+            raise ValueError(f"Segmentation masks must be (B, H, W), got {tuple(masks.shape)}")
+        maps, fractions = extractor(images.to(device), doy=doy)
+        yield maps, masks.to(device, dtype=torch.long), fractions
+
+
+@torch.no_grad()
+def _select_lbfgs_head(
+    candidates: list[nn.Linear], batches: Iterator[SpatialBatch], *, ignore_index: int
+) -> tuple[int, float]:
+    from .segmentation_lbfgs import predict_logits
+
+    scores = [
+        MulticlassJaccardIndex(
+            num_classes=head.out_features, ignore_index=ignore_index, average="macro"
+        ).to(head.weight.device)
+        for head in candidates
+    ]
+    for maps, masks, fractions in batches:
+        size = (masks.shape[-2], masks.shape[-1])
+        for head, score in zip(candidates, scores, strict=True):
+            score.update(predict_logits(head, maps, size, fractions), masks)
+    if not scores[0].confmat.any():
+        raise ValueError("Segmentation validation masks contain no valid pixels")
+    values = [float(score.compute()) for score in scores]
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError(f"Non-finite L-BFGS validation mIoU: {values}")
+    logger.info("L-BFGS regularization validation mIoU (candidate order): %s", values)
+    best = max(range(len(values)), key=values.__getitem__)
+    return best, values[best]
+
+
+def evaluate_segmentation_lbfgs(
+    model: nn.Module, loaders: "LoaderSplits[BatchLoader]", cfg: "RunConfig", num_classes: int
+) -> tuple[tuple[SegMetrics, torch.Tensor], int, float, float]:
+    """Return test scores and confusions, feature dimension, selected C, and validation mIoU."""
+    from .segmentation_features import FrozenSegmentationFeatures
+    from .segmentation_lbfgs import fit_affine, predict_logits, sample_features
+
+    if len(loaders.val) == 0:
+        raise ValueError("Segmentation benchmarks require a non-empty validation loader.")
+    config = cfg.segmentation
+    options = config.lbfgs or SegmentationLBFGSConfig()
+    device = torch.device(cfg.runtime.device)
+    scorer = SegmentationMetrics(num_classes, config.ignore_index, str(device))
+    with FrozenSegmentationFeatures(model.to(device), config) as extractor:
+        features, labels = sample_features(
+            _spatial_batches(extractor, loaders.train, device),
+            options,
+            ignore_index=config.ignore_index,
+            seed=cfg.runtime.seed,
+        )
+        feature_dim = features.shape[1]
+        candidates = [
+            fit_affine(
+                features, labels, num_classes=num_classes, l2=penalty, max_iter=options.max_iter
+            )
+            for penalty in options.l2
+        ]
+        del features, labels
+        best, best_val_miou = _select_lbfgs_head(
+            candidates,
+            _spatial_batches(extractor, loaders.val, device),
+            ignore_index=config.ignore_index,
+        )
+        head = candidates[best]
+        predictions = (
+            (predict_logits(head, maps, (masks.shape[-2], masks.shape[-1]), fractions), masks)
+            for maps, masks, fractions in _spatial_batches(extractor, loaders.test, device)
+        )
+        result = scorer.score(predictions, collect_confusions=True)
+    assert isinstance(result, tuple)
+    return result, feature_dim, 1.0 / options.l2[best], best_val_miou

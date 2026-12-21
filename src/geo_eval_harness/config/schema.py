@@ -302,10 +302,25 @@ class Adaptation(StrEnum):
     FULL = "full"
 
 
+class SegmentationLBFGSConfig(StrictModel):
+    """Settings for the sampled-pixel affine probe."""
+
+    pixels: StrictInt = Field(default=100_000, gt=0)
+    feature_memory_mib: StrictInt = Field(default=256, gt=0)
+    max_iter: StrictInt = Field(default=20, gt=0)
+    l2: list[Annotated[StrictFloat, Field(gt=0)]] = Field(
+        default_factory=lambda: [0.001, 0.01, 0.1], min_length=1
+    )
+    fuse_layers: StrictBool = False
+
+
 class SegmentationConfig(StrictModel):
     """Segmentation probe settings."""
 
-    head: Literal["linear", "conv_block", "fpn", "dpt", "patch_linear", "upernet", "unet"] = "fpn"
+    head: Literal[
+        "linear", "conv_block", "fpn", "dpt", "patch_linear", "upernet", "unet", "linear_lbfgs"
+    ] = "fpn"
+    lbfgs: SegmentationLBFGSConfig | None = None
     neck: Literal["none", "vit", "vit_fine"] = "none"
     neck_norm: Literal["layernorm", "none"] = "layernorm"
     upsampler: Literal["none", "anyup"] = "none"
@@ -352,7 +367,23 @@ class SegmentationConfig(StrictModel):
     @property
     def uses_feature_cache(self) -> bool:
         """Return whether the head trains on cached features, which needs a frozen backbone."""
-        return self.cache_features and self.adaptation is Adaptation.FROZEN
+        return (
+            self.head != "linear_lbfgs"
+            and self.cache_features
+            and self.adaptation is Adaptation.FROZEN
+        )
+
+    @model_validator(mode="after")
+    def validate_lbfgs(self) -> "SegmentationConfig":
+        """Restrict the sampled-pixel protocol to frozen, unstandardized features."""
+        if self.head == "linear_lbfgs":
+            if self.adaptation is not Adaptation.FROZEN:
+                raise ValueError("linear_lbfgs requires a frozen backbone without LoRA")
+            if self.feature_standardize:
+                raise ValueError("linear_lbfgs does not support feature_standardize")
+        elif self.lbfgs is not None:
+            raise ValueError("segmentation.lbfgs requires head=linear_lbfgs")
+        return self
 
     @model_validator(mode="after")
     def validate_probe_protocol(self) -> "SegmentationConfig":
@@ -426,8 +457,15 @@ class SegmentationConfig(StrictModel):
         The rest of the setup (adaptation, neck, upsampler, learning rates, ...) is recorded in
         the result row's setup columns; see ``geo_eval_harness.results.segmentation_setup_columns``.
         Linear-probe settings have no setup columns yet: feature standardization appends ``-std``
-        and a probe sweep ``-sweep<n>`` with ``n`` grid cells.
+        and a probe sweep ``-sweep<n>`` with ``n`` grid cells. A sampled-pixel L-BFGS probe
+        uses ``seg-linear-lbfgs``, with a ``-fused`` suffix when training on multiple layers.
         """
+        if self.head == "linear_lbfgs":
+            return (
+                "seg-linear-lbfgs-fused"
+                if self.lbfgs is not None and self.lbfgs.fuse_layers
+                else "seg-linear-lbfgs"
+            )
         probe = "-std" if self.feature_standardize else ""
         if self.sweep_grid:
             probe += f"-sweep{len(self.sweep_grid)}"

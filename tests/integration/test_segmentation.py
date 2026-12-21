@@ -95,6 +95,48 @@ def test_public_segmentation_with_random_weight_preset(
     assert output.read_bytes() == before
 
 
+@pytest.mark.parametrize(
+    ("fuse_layers", "method"),
+    [(False, "seg-linear-lbfgs"), (True, "seg-linear-lbfgs-fused")],
+)
+def test_lbfgs_segmentation_training_and_resume(
+    tmp_path: Path, cli_main: Callable[..., None], *, fuse_layers: bool, method: str
+) -> None:
+    write_caffe_files(tmp_path, target_class=2)
+    output = tmp_path / "segmentation.csv"
+    run_config = _segmentation_config(output, cached=True)
+    run_config.output.per_class_iou = True
+    config = run_config.model_dump_yaml()
+    config["segmentation"] = {
+        "head": "linear_lbfgs",
+        "amp": "off",
+        "layers": ["layer1", "layer2"],
+        "lbfgs": {
+            "pixels": 32,
+            "feature_memory_mib": 1,
+            "max_iter": 8,
+            "l2": [0.125],
+            "fuse_layers": fuse_layers,
+        },
+    }
+    path = output.with_suffix(".yaml")
+    path.write_text(yaml.safe_dump(config))
+    arguments = ["run", "--config", str(path)]
+    cli_main(arguments)
+    row = _assert_caffe_metrics(output)
+    assert row["method"] == method
+    assert row["feature_dim"] == (192 if fuse_layers else 64)
+    assert row["best_c"] == 8
+    assert pd.isna(row["best_lr"])
+    assert pd.isna(row["best_val_epoch"])
+    assert row["best_val_miou"] == 1
+
+    before = output.read_bytes()
+    shutil.rmtree(tmp_path / "data")
+    cli_main([*arguments, "--resume"])
+    assert output.read_bytes() == before
+
+
 def _segmentation_config(output: Path, *, cached: bool) -> RunConfig:
     return RunConfig.model_validate(
         {
@@ -191,13 +233,12 @@ def test_real_solver_learns_target_with_consistent_cached_and_uncached_updates(
         torch.testing.assert_close(parameter, final_heads[1][name], rtol=1e-5, atol=1e-6)
 
 
-def _assert_segmentation_results(output: Path, *, cached: bool) -> None:
+def _assert_caffe_metrics(output: Path) -> pd.Series:
     rows = pd.read_csv(output)
     row, per_class = rows.iloc[0], rows.iloc[1:]
     assert per_class["metric_name"].tolist() == [f"IoU_class_{index}" for index in range(3)]
     assert per_class["metric_value"].mean() == row["metric_value"]
     assert row["dataset"] == "caffe"
-    assert row["method"] == "seg-linear"
     assert row["metric_name"] == "mIoU"
     assert row["num_classes"] == 3
     assert row["n_train"] == 6
@@ -208,6 +249,12 @@ def _assert_segmentation_results(output: Path, *, cached: bool) -> None:
     assert row["boundary_iou_width"] == 1
     assert np.isfinite(row[["metric_value", "ci_lower", "ci_upper"]].astype(float)).all()
     assert row["ci_lower"] == row["ci_upper"] == 1
+    return row
+
+
+def _assert_segmentation_results(output: Path, *, cached: bool) -> None:
+    row = _assert_caffe_metrics(output)
+    assert row["method"] == "seg-linear"
     assert row["feature_dim"] == 64
     assert row["best_lr"] == 0.05
     assert row["best_batch_size"] == (2 if cached else 4)

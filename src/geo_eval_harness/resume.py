@@ -11,7 +11,12 @@ import pandas as pd
 
 from geo_eval_harness.config.presets import ModelPreset
 from geo_eval_harness.config.run import FeatureProfileConfig, RunConfig
-from geo_eval_harness.config.schema import Adaptation, ClassificationConfig, SegmentationConfig
+from geo_eval_harness.config.schema import (
+    Adaptation,
+    ClassificationConfig,
+    SegmentationConfig,
+    SegmentationLBFGSConfig,
+)
 from geo_eval_harness.intrinsic_dim import FEATURE_SPECTRUM_METRICS
 
 if TYPE_CHECKING:
@@ -83,6 +88,7 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     ``segmentation`` section and the best-validation model-selection protocol, so segmentation
     settings such as a preset's ``segmentation.layers`` never change the hash of classification,
     profile, or intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
+    Only the sampled-pixel protocol includes ``lbfgs`` settings; implicit defaults are resolved.
     """
     classification_exclude = {"methods", "few_shot"}
     if not config.classification.feature_standardize:
@@ -107,9 +113,14 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     payload["classification"]["knn_device"] = None
     if task == "segmentation":
         segmentation = config.segmentation
-        payload["segmentation"] = segmentation.model_dump(
+        segmentation_payload = segmentation.model_dump(
             mode="json", exclude=_unset_segmentation_fields(segmentation)
         ) | {"selection_protocol": "best-validation-miou"}
+        if segmentation.head == "linear_lbfgs":
+            options = segmentation.lbfgs or SegmentationLBFGSConfig()
+            segmentation_payload["lbfgs"] = options.model_dump(mode="json")
+            segmentation_payload["selection_protocol"] = "sampled-pixel-lbfgs-validation-miou"
+        payload["segmentation"] = segmentation_payload
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
@@ -142,7 +153,7 @@ def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str
 
 def _unset_segmentation_fields(segmentation: SegmentationConfig) -> set[str]:
     """Return segmentation fields left out of the resume hash because they are unset."""
-    segmentation_exclude = set(_UNHASHED_ADAPTATION_FIELDS[segmentation.adaptation])
+    segmentation_exclude = _UNHASHED_ADAPTATION_FIELDS[segmentation.adaptation] | {"lbfgs"}
     if segmentation.neck == "none":
         segmentation_exclude.add("neck")
     if segmentation.neck == "none" or segmentation.neck_norm == "none":

@@ -12,6 +12,7 @@ Model code loads via ``torch.hub`` and weights from the HuggingFace Hub
 
 import functools
 import logging
+import math
 from collections.abc import Callable
 from typing import Any, ClassVar, Protocol, Self, cast, override
 
@@ -402,6 +403,7 @@ class UniverSatBenchModel(BenchModel):
 
     # Output embedding dimension of the released Base model.
     embed_dim: ClassVar[int] = 768
+    supports_spatial_features = True
 
     patch_size_unit = "meters"
 
@@ -496,9 +498,16 @@ class UniverSatBenchModel(BenchModel):
         )
         self._warned_remainder = False
 
-    @override
-    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        """Embed ``(B, C, H, W)`` into ``(B, 768)`` mean-pooled tile features."""
+    def _output_grid_for_width(self, width: int) -> int | None:
+        if self.output_px is not None:
+            return width // self.output_px
+        if self.output_scale is not None:
+            return width // self._groups[0]["patch_pixels"] * self.output_scale
+        if self.output_grid is None and self.patch_px is not None:
+            return width // self.patch_px
+        return self.output_grid
+
+    def _encode_tokens(self, images: torch.Tensor, output_grid: int | None) -> torch.Tensor:
         x, wavelengths, input_res, subpatches = {}, {}, {}, {}
         for g in self._groups:
             mod = g["modality"]
@@ -506,13 +515,6 @@ class UniverSatBenchModel(BenchModel):
             wavelengths[mod] = g["wavelengths"]
             input_res[mod] = g["input_res"]
             subpatches[mod] = g["subpatch"]
-        output_grid = self.output_grid
-        if self.output_px is not None:
-            output_grid = images.shape[-1] // self.output_px
-        elif self.output_scale is not None:
-            output_grid = images.shape[-1] // self._groups[0]["patch_pixels"] * self.output_scale
-        elif output_grid is None and self.patch_px is not None:
-            output_grid = images.shape[-1] // self.patch_px
         if not self._warned_remainder:
             for g in self._groups:
                 if images.shape[-2] % g["patch_pixels"] or images.shape[-1] % g["patch_pixels"]:
@@ -532,7 +534,53 @@ class UniverSatBenchModel(BenchModel):
             input_res=input_res,
             subpatches=subpatches,
         )
-        embeddings = tokens.mean(dim=1)
+        return tokens
+
+    def _spatial_grid_side(self, images: torch.Tensor, output_grid: int | None) -> int:
+        height, width = images.shape[-2:]
+        if height != width or height == 0:
+            raise ValueError(
+                f"UniverSat spatial features require square input; got {height}x{width}."
+            )
+        if not math.isfinite(self.patch_size) or self.patch_size <= 0:
+            raise ValueError("UniverSat patch_size must be positive and finite.")
+        for group in self._groups:
+            res = group["input_res"]
+            if not math.isfinite(res) or res <= 0:
+                raise ValueError("UniverSat input_res must be positive and finite.")
+            patch_px = group["patch_pixels"]
+            if height % patch_px:
+                raise ValueError(
+                    "UniverSat spatial features require full patches; "
+                    f"got input side {height}, patch side {patch_px} for {group['modality']}."
+                )
+        if output_grid is not None:
+            if type(output_grid) is not int or output_grid <= 0:
+                raise ValueError("UniverSat output_grid must be a positive integer.")
+            return output_grid
+        # Match the pinned encoder's default: the first modality sets the latent grid.
+        latent_side = height // self._groups[0]["patch_pixels"]
+        return latent_side * max(group["subpatch"] for group in self._groups)
+
+    @override
+    def _forward_spatial_features(
+        self, images: torch.Tensor
+    ) -> tuple[torch.Tensor, tuple[float, float]]:
+        output_grid = self._output_grid_for_width(images.shape[-1])
+        side = self._spatial_grid_side(images, output_grid)
+        tokens = self._encode_tokens(images, output_grid)
+        if tokens.ndim != 3 or tokens.shape[:2] != (images.shape[0], side**2):
+            raise RuntimeError(
+                f"UniverSat encode must return (B, {side**2}, D) spatial tokens; "
+                f"got shape {tuple(tokens.shape)}."
+            )
+        return tokens.transpose(1, 2).unflatten(-1, (side, side)), (1.0, 1.0)
+
+    @override
+    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
+        """Embed ``(B, C, H, W)`` into ``(B, 768)`` mean-pooled tile features."""
+        output_grid = self._output_grid_for_width(images.shape[-1])
+        embeddings = self._encode_tokens(images, output_grid).mean(dim=1)
         if self.do_normalize:
             embeddings = F.normalize(embeddings, p=2, dim=-1)
         return embeddings

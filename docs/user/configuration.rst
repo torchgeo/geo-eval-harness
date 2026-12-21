@@ -225,11 +225,13 @@ Segmentation
 
 These YAML settings apply to segmentation datasets, independently of
 ``classification.methods``. Supported heads are ``linear``, ``conv_block``,
-``fpn``, ``dpt``, ``patch_linear``, ``upernet``, and ``unet``; not every head works with every
+``fpn``, ``dpt``, ``patch_linear``, ``upernet``, ``unet``, and ``linear_lbfgs``; not every head works with every
 backbone. ``unet`` (:class:`~geo_eval_harness.models.UNetHead`) is a U-Net decoder with ``hidden_dim`` channels per stage that stops at the finest hooked map, like ``upernet``; it needs a feature pyramid, so ViT blocks require ``neck: vit``. ``neck: vit`` adds the ViT neck (:class:`~geo_eval_harness.models.ViTNeck`) before a ``linear``, ``fpn``, ``upernet``, or ``unet`` head. It takes either one feature map or four layers that share one resolution and is recorded as ``neck: vit`` in the result row (see :ref:`segmentation-setup-columns`). ``neck_norm: layernorm`` (default) applies a learnable per-position LayerNorm to each level before the neck; ``none`` reproduces the neck without it. ``upsampler: anyup`` (``upernet`` only, ``cache_features: false``) puts frozen pretrained AnyUp between the fused features and the classifier, guided by the input's RGB bands, recorded as ``upsampler: anyup`` in the result row; the pinned code and checkpoint download through ``torch.hub``. Omit ``layers`` to inherit the model's selection. An explicit
 ``[]`` clears it and is rejected by image segmentation, which requires explicit
 feature layers. See
 :doc:`segmentation-layers` for verified layer paths.
+
+Set ``head: linear_lbfgs`` to fit a frozen affine probe from a bounded sample of labeled training pixels. Set ``segmentation.lbfgs.fuse_layers: true`` to use all configured spatial layers. The probe selects the L2 penalty on validation mIoU and does not tune a learning rate.
 
 ``runtime.batch_size`` controls image loading, feature extraction, and uncached training. ``segmentation.batch_size`` controls training on cached features. ``temporal_pool`` is
 ``mean`` or ``max``, ``scheduler`` is ``cosine`` or ``none``, and the cache

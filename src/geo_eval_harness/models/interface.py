@@ -40,6 +40,12 @@ class BenchModel(nn.Module, ABC):
     #: Skip the unused strategy normalizer and its ``expected_input_unit`` validation.
     handles_own_normalization: bool = False
 
+    #: Whether the wrapper exposes a final BCHW feature map.
+    supports_spatial_features: ClassVar[bool] = False
+
+    #: Whether intermediate layers can be aligned to spatial grids for fusion.
+    supports_spatial_layer_fusion: ClassVar[bool] = True
+
     #: ``"nhwc"`` when hooked 4D stage maps are channels-last (Swin), ``"nchw"`` when they are
     #: channels-first at any grid size; ``None`` lets the segmentation probe infer the layout.
     feature_layout: str | None = None
@@ -125,6 +131,24 @@ class BenchModel(nn.Module, ABC):
         Override :meth:`_forward_patch_features` to change the backbone forward.
         """
         return self._forward_patch_features(self.normalize_inputs(images))
+
+    def _forward_spatial_features(
+        self, images: torch.Tensor
+    ) -> tuple[torch.Tensor, tuple[float, float]]:
+        """Return spatial features from normalized inputs."""
+        raise NotImplementedError(f"{type(self).__name__} does not expose spatial features.")
+
+    def forward_spatial_features(
+        self, images: torch.Tensor
+    ) -> tuple[torch.Tensor, tuple[float, float]]:
+        """Return a BCHW feature map and its valid (height, width) fractions.
+
+        The fractions describe the top-left portion of the map corresponding to
+        the unpadded image. A model that does not pad returns ``(1.0, 1.0)``.
+        """
+        if not self.supports_spatial_features:
+            raise NotImplementedError(f"{type(self).__name__} does not expose spatial features.")
+        return self._forward_spatial_features(self.normalize_inputs(images))
 
     @override
     def forward(self, images: torch.Tensor) -> torch.Tensor:
