@@ -1,2 +1,8 @@
 name: imagestats
 target: geo_eval_harness.models.ImageStatsBench
+mlm:
+  architecture: Per-channel image statistics
+  description: Concatenated raw-channel mean, population standard deviation, maximum, and minimum. ImageStatsBench
+    fixes normalization to identity, independently of the requested run normalization.
+  pretrained: false
+  input_adapter: image-stats

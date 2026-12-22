@@ -1,5 +1,15 @@
 name: tgeo_vitb16_s2all_fgmae
 target: geo_eval_harness.models.TorchGeoViTBench
+mlm:
+  input_adapter: torchgeo-checkpoint
+  architecture: Vision Transformer
+  description: ViT-B/16 pretrained with FG-MAE. Embedding is the mean of patch tokens after the final norm, excluding CLS. Positional embeddings interpolate to the run's patch grid and partial edge patches are zero-padded. Checkpoint consumes 13 Sentinel-2 bands in band-number order. A missing B10 is zero-filled. Model normalization converts to Sentinel-2 DN then applies division by 10000.
+  # timm embed_dim. Pooling mean or cls keeps this width, while pool=both would double it.
+  output_size: 768
+  pretrained: true
+  pretrained_source: SSL4EO-S12
+  publication: https://arxiv.org/abs/2310.18653
+  weights_url: https://huggingface.co/wangyi111/FGMAE/resolve/24dd3077d7a99ecd454eaec7adb83d045d7fa122/B13_vitb16_fgmae_ep99_enc.pth
 kwargs:
   factory: vit_base_patch16_224
   weights_class: ViTBase16_Weights

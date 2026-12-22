@@ -80,6 +80,7 @@ nitpick_ignore = [
     ("py:class", "timm.models.vision_transformer.VisionTransformer"),
     ("py:class", "torchgeo.models.api.WeightsEnum"),
     ("py:class", "transformers.modeling_utils.PreTrainedModel"),
+    ("py:class", "geo_eval_harness.config.schema.StrictModel"),
     # Self refers to the containing class, not a separate documented type.
     ("py:class", "Self"),
 ]
@@ -87,6 +88,7 @@ nitpick_ignore = [
 # Offline builds cannot resolve links to these external libraries.
 nitpick_ignore_regex = [
     (r"py:.*", r"^(numpy|torch|sklearn|pandas|matplotlib|PIL|pillow|torchgeo|torchvision)(\..*)?$"),
+    (r"py:.*", r"^(pystac|stac_model)(\..*)?$"),
     (r"py:.*", r"^(pathlib|abc|collections|typing|argparse)(\..*)?$"),
 ]
 
@@ -124,6 +126,7 @@ html_static_path = ["_static", os.path.join(os.path.dirname(geo_eval_harness.__f
 html_css_files = ["custom.css"]
 
 
+autodoc_mock_imports = ["pystac", "stac_model"]
 autodoc_default_options = {
     "members": True,
     "show-inheritance": True,

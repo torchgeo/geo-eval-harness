@@ -2,6 +2,12 @@ name: rcf
 target: geo_eval_harness.models.RCFBench
 seed_from_run: true
 supports_model_normalization: false
+mlm:
+  architecture: Random Convolutional Features
+  description: Gaussian MOSAIKS-style random filters with mean pooling of positive and negative responses. The filters are seeded buffers, not learned parameters.
+  output_size: 512
+  pretrained: false
+  publication: https://doi.org/10.1038/s41467-021-24638-z
 kwargs:
   features: 512
   kernel_size: 3

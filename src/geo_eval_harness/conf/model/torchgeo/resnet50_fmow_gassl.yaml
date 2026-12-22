@@ -1,5 +1,14 @@
 name: tgeo_resnet50_fmow_gassl
 target: geo_eval_harness.models.TorchGeoResNetBench
+mlm:
+  architecture: ResNet
+  description: Headless ResNet-50 backbone with global average pooling of the last feature map. Pretrained with GaSSL on fMoW RGB. Model normalization expects reflectance in [0, 1] and applies ImageNet mean and std, skipping the checkpoint's divide-by-255 stage. TorchGeo provides no checkpoint band list the harness can map, so the first convolution is adapted when the selected channel count is not 3.
+  # The fc layer is replaced by Identity, so the width is the final feature count.
+  output_size: 2048
+  pretrained: true
+  pretrained_source: fMoW
+  publication: https://arxiv.org/abs/2011.09980
+  weights_url: https://hf.co/torchgeo/resnet50_fmow_rgb_gassl/resolve/fe8a91026cf9104f1e884316b8e8772d7af9052c/resnet50_fmow_rgb_gassl-da43d987.pth
 kwargs:
   factory: resnet50
   weights_class: ResNet50_Weights

@@ -11,3 +11,13 @@ kwargs:
 segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.11", "blocks.8", "blocks.5", "blocks.2"]
+mlm:
+  architecture: TerraFM Vision Transformer
+  description: Single-modality TerraFM Base Sentinel-1 encoder (768-d, CLS pooling) reading VV and VH
+    channels. Native scaling converts linear power to dB and maps pretraining mean plus/minus two standard
+    deviations to [0, 1].
+  pretrained: true
+  output_size: 768
+  pretrained_source: https://huggingface.co/MBZUAI/TerraFM
+  publication: https://arxiv.org/abs/2506.06281
+  native_preprocessing: geo_eval_harness.models.TerraFMBench._prepare_input

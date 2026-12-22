@@ -6,3 +6,13 @@ segmentation:
     - neck.fpn_layers.2
     - neck.fpn_layers.1
     - neck.fpn_layers.0
+mlm:
+  architecture: SAM 3 Vision Transformer with FPN
+  description: SAM 3 image encoder with its feature-pyramid neck. Pooling reads the coarsest 256-channel
+    neck map, not the ViT-Huge hidden representation. The wrapper accepts three image channels at its
+    configured fixed image size.
+  pretrained: true
+  output_size: 256
+  pretrained_source: https://huggingface.co/facebook/sam3
+  weights_url: https://huggingface.co/facebook/sam3/resolve/3c879f39826c281e95690f02c7821c4de09afae7/model.safetensors
+  weights_type: safetensors

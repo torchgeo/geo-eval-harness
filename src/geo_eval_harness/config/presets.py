@@ -8,7 +8,7 @@ import importlib
 from copy import deepcopy
 from typing import Any, Literal
 
-from pydantic import Field, StrictBool, StrictStr
+from pydantic import Field, StrictBool, StrictInt, StrictStr, model_validator
 
 from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.errors import UnsupportedNormalizationError
@@ -23,6 +23,8 @@ from .schema import (
     StrictModel,
     load_yaml,
 )
+
+_DERIVED_OUTPUT_ADAPTERS = frozenset({"image-stats", "handcrafted", "thor", "ramen"})
 
 NORMALIZATIONS = {
     "dataset": "bandspec_zscore",
@@ -53,6 +55,39 @@ class PresetDefaults(StrictModel):
     segmentation: SegmentationConfig = Field(default_factory=SegmentationConfig)
 
 
+class ModelMLM(StrictModel):
+    """Source-backed annotations for an unmodified feature-extractor preset."""
+
+    architecture: StrictStr = Field(min_length=1)
+    description: StrictStr = Field(min_length=1)
+    output_size: StrictInt | None = Field(default=None, gt=0)
+    pretrained: StrictBool
+    pretrained_source: StrictStr | None = None
+    publication: StrictStr | None = None
+    preprocessing: StrictStr | None = None
+    native_preprocessing: StrictStr | None = None
+    weights_url: StrictStr | None = None
+    weights_type: Literal["torch.save", "safetensors"] = "torch.save"
+    input_adapter: Literal[
+        "passthrough",
+        "torchgeo-checkpoint",
+        "dofa",
+        "terramind",
+        "image-stats",
+        "handcrafted",
+        "thor",
+        "ramen",
+        "panopticon",
+    ] = "passthrough"
+
+    @model_validator(mode="after")
+    def validate_output_size(self) -> "ModelMLM":
+        """Require a declared width unless the input adapter derives it from the bands."""
+        if self.output_size is None and self.input_adapter not in _DERIVED_OUTPUT_ADAPTERS:
+            raise ValueError(f"output_size is required for input_adapter {self.input_adapter!r}")
+        return self
+
+
 class ModelPreset(PresetDefaults):
     """A named constructor, separate from preprocessing and evaluation metadata."""
 
@@ -62,6 +97,7 @@ class ModelPreset(PresetDefaults):
     seed_from_run: bool = False
     supports_model_normalization: StrictBool | None = None
     supported_datasets: list[StrictStr] | None = Field(default=None, min_length=1)
+    mlm: ModelMLM | None = None
     dataset_overrides: dict[str, PresetDefaults] = Field(default_factory=dict)
 
     def validate_normalization(self, normalization: str) -> None:

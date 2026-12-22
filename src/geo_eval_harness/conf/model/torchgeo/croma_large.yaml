@@ -1,5 +1,14 @@
 name: tgeo_croma_large
 target: geo_eval_harness.models.TorchGeoCromaBench
+mlm:
+  architecture: CROMA Vision Transformer
+  description: Single-modality CROMA Large path through the optical encoder. Embedding is the mean over encoder tokens passed through the GAP-FFN head. Input is the 12 Sentinel-2 L2A bands without B10, selected by name. Inputs are bilinearly resized to 120 pixels. Model normalization clips each channel to the dataset BandSpec mean plus or minus two standard deviations and rescales to [0, 1], so it depends on dataset statistics rather than fixed constants.
+  # Output width of the GAP-FFN head for the selected encoder.
+  output_size: 1024
+  pretrained: true
+  pretrained_source: SSL4EO-S12
+  publication: https://arxiv.org/abs/2311.00566
+  weights_url: https://huggingface.co/torchgeo/croma/resolve/92cb1a0f4e34c6c01558baf070197c01255382f6/CROMA_large-921e69ad.pt
 kwargs:
   factory: croma_large
   weights_class: CROMALarge_Weights

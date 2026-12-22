@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* Packaged encoder presets include STAC MLM annotations with source-backed provenance and embedding dimensions. The optional ``mlm`` extra resolves dataset-specific model Items and demonstrates metadata embedded in a PyTorch export archive, related to `#1076 <https://github.com/torchgeo/geo-eval-harness/issues/1076>`__.
+
 * ``kuro_siwo`` has 3 classes, no water, permanent water and flood, and its no-data pixels are ignored in the loss and metrics.
 
 * The ranking explorer, the results explorer, and the workflow that regenerated them are removed. Model rankings are published on the `SatML leaderboard <https://research.taylorgeospatial.org/satml-leaderboard/>`__.

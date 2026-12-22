@@ -1,5 +1,15 @@
 name: tgeo_swinv2b_s2ms_satlas_mi
 target: geo_eval_harness.models.TorchGeoSwinBench
+mlm:
+  input_adapter: torchgeo-checkpoint
+  architecture: Swin Transformer V2
+  description: Headless SwinV2-B backbone with Swin's global average pooling over final-stage tokens. Inputs are bilinearly resized to 256 pixels. Pretrained via multi-image temporal SatlasPretrain checkpoint (evaluated as a single-image backbone). Checkpoint consumes Sentinel-2 B04, B03, B02, B05, B06, B07, B08, B11, B12 in that order. Model normalization converts to Sentinel-2 DN, rescales RGB to TCI, divides RGB by 255 and the remaining six bands by 8160, and clamps all nine channels to [0, 1].
+  # The head is replaced by Identity, so the width is the final-stage embedding (random-init forward confirmed).
+  output_size: 1024
+  pretrained: true
+  pretrained_source: SatlasPretrain
+  publication: https://arxiv.org/abs/2211.15660
+  weights_url: https://hf.co/torchgeo/satlas/resolve/081d6607431bf36bdb59c223777cbb267131b8f2/sentinel2_swinb_mi_ms-39c86721.pth
 kwargs:
   factory: swin_v2_b
   weights_class: Swin_V2_B_Weights

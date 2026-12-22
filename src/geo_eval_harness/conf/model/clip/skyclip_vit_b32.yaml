@@ -12,3 +12,11 @@ input:
 segmentation:
   lora_target_modules: 'blocks\.\d+\.(attn\.(qkv|proj)|mlp\.fc[12])'
   layers: ["blocks.11", "blocks.8", "blocks.5", "blocks.2"]
+mlm:
+  architecture: Vision Transformer
+  description: Remote-sensing CLIP vision encoder. The proj readout returns projection_dim image-embedding features rather than the transformer's hidden width. The wrapper requires ordered RGB channels and applies OpenAI CLIP normalization over display-scaled inputs under model normalization.
+  pretrained: true
+  output_size: 512
+  pretrained_source: https://huggingface.co/torchgeo/vit_base_patch32_224_skyclip_50pct
+  publication: https://arxiv.org/abs/2312.12856
+  weights_url: https://huggingface.co/torchgeo/vit_base_patch32_224_skyclip_50pct/resolve/7f82439a2d0f79e1965ae71cdba8b911ed2f15cf/vit_base_patch32_224_skyclip_50pct-5e3a3c68.pth

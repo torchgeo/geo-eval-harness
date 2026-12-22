@@ -9,6 +9,7 @@ Public interfaces for ``geo_eval_harness`` modules.
    datasets
    geography
    models
+   mlm
    eval
    intrinsic_dim
    cli

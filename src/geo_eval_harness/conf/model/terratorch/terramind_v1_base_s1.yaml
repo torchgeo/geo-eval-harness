@@ -12,3 +12,14 @@ segmentation:
     - encoder.8
     - encoder.5
     - encoder.2
+mlm:
+  architecture: TerraMind
+  description: TerraMesh pretrained TerraMind v1 Base (768-d) multimodal encoder using the two-band
+    S1GRD (VV, VH) input branch with mean patch-token pooling. Channel subsets follow the S1GRD pretrained
+    layout; native normalization converts linear power to dB before pretraining standardization.
+  pretrained: true
+  output_size: 768
+  pretrained_source: TerraMesh
+  publication: https://arxiv.org/abs/2504.14287
+  weights_url: https://huggingface.co/ibm-esa-geospatial/TerraMind-1.0-base/resolve/main/TerraMind_v1_base.pt
+  input_adapter: terramind

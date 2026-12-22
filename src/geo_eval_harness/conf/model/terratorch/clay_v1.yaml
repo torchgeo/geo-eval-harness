@@ -12,3 +12,12 @@ segmentation:
     - clay_encoder.transformer.layers.8.1
     - clay_encoder.transformer.layers.5.1
     - clay_encoder.transformer.layers.2.1
+mlm:
+  architecture: Clay
+  description: Wavelength- and GSD-conditioned Clay v1 Base masked-autoencoder encoder (768-d) with
+    mean patch-token pooling. Resizes inputs to 256 px and maps up to six optical core bands (blue,
+    green, red, nir, swir1, swir2) with Clay's pretraining wavelengths.
+  pretrained: true
+  output_size: 768
+  pretrained_source: https://huggingface.co/made-with-clay/Clay-legacy
+  weights_url: https://huggingface.co/made-with-clay/Clay-legacy/resolve/main/v1/clay-v1-base.ckpt
