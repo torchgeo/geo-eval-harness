@@ -609,7 +609,7 @@ def evaluate_segmentation(
     if val_loader is None or len(val_loader) == 0:
         raise ValueError("Segmentation benchmarks require a non-empty validation loader.")
     device = torch.device(cfg.runtime.device)
-    seed, verbose = cfg.runtime.seed, cfg.runtime.verbose
+    verbose = cfg.runtime.verbose
     from geo_eval_harness.segmentation_task import (
         SweepSegmentationSolver,
         build_seg_probe_and_solver,
@@ -658,15 +658,7 @@ def evaluate_segmentation(
     actual_batch_size = probe_batch_size if use_cache else int(train_loader.batch_size or 1)
 
     assert isinstance(eval_result, tuple)
-    metrics, confusion_matrices = eval_result
-    metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
-        confusion_matrices,
-        n_boot=cfg.classification.bootstrap_samples,
-        seed=seed,
-    )
-    class_ious = None
-    if cfg.output.per_class_iou:
-        class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
+    metrics, class_ious = _segmentation_test_metrics(eval_result, cfg)
     weight_decay = seg_cfg.weight_decay
     if isinstance(solver, SweepSegmentationSolver):
         lr, weight_decay = solver.selected_lr, solver.selected_weight_decay
@@ -682,6 +674,22 @@ def evaluate_segmentation(
     )
 
 
+def _segmentation_test_metrics(
+    result: "tuple[SegMetrics, torch.Tensor]", cfg: RunConfig
+) -> "tuple[SegMetrics, list[float] | None]":
+    """Add the bootstrap interval and optionally report per-class IoU."""
+    metrics, confusion_matrices = result
+    metrics["ci_lower"], metrics["ci_upper"] = bootstrap_miou(
+        confusion_matrices,
+        n_boot=cfg.classification.bootstrap_samples,
+        seed=cfg.runtime.seed,
+    )
+    class_ious = None
+    if cfg.output.per_class_iou:
+        class_ious = per_class_iou(confusion_matrices.sum(dim=0)).tolist()
+    return metrics, class_ious
+
+
 def run_segmentation(
     cfg: RunConfig,
     model: BenchModel,
@@ -695,17 +703,33 @@ def run_segmentation(
     num_classes = common_meta["num_classes"]
     assert isinstance(val_loader.dataset, Sized)
     assert isinstance(test_loader.dataset, Sized)
-    writer = _epoch_metrics_writer(cfg, common_meta)
-    outcome = evaluate_segmentation(
-        model, loaders, cfg, num_classes, on_epoch=None if writer is None else writer.epoch
-    )
-    if writer is not None:
-        writer.selected(
-            outcome.best_epoch,
-            outcome.best_val_miou,
-            lr=outcome.lr,
-            weight_decay=outcome.weight_decay,
+    lbfgs = None
+    if cfg.segmentation.head == "linear_lbfgs":
+        from geo_eval_harness.segmentation_task import evaluate_segmentation_lbfgs
+
+        lbfgs = evaluate_segmentation_lbfgs(model, loaders, cfg, num_classes)
+        test_metrics, class_ious = _segmentation_test_metrics(lbfgs.test, cfg)
+        outcome = SegmentationOutcome(
+            metrics=test_metrics,
+            feature_dim=lbfgs.feature_dim,
+            lr=None,
+            batch_size=None,
+            best_epoch=None,
+            best_val_miou=lbfgs.best_val_miou,
+            class_ious=class_ious,
         )
+    else:
+        writer = _epoch_metrics_writer(cfg, common_meta)
+        outcome = evaluate_segmentation(
+            model, loaders, cfg, num_classes, on_epoch=None if writer is None else writer.epoch
+        )
+        if writer is not None:
+            writer.selected(
+                outcome.best_epoch,
+                outcome.best_val_miou,
+                lr=outcome.lr,
+                weight_decay=outcome.weight_decay,
+            )
     metrics = outcome.metrics
 
     segmentation_meta: ResultMetadata = {
@@ -723,6 +747,7 @@ def run_segmentation(
         metric_value=metrics["mIoU"],
         ci_lower=metrics["ci_lower"],
         ci_upper=metrics["ci_upper"],
+        best_c=lbfgs.best_c if lbfgs is not None else None,
         best_lr=outcome.lr,
         best_batch_size=outcome.batch_size,
         fw_iou=metrics["fw_IoU"],
@@ -750,6 +775,14 @@ def run_segmentation(
         for index, value in enumerate(outcome.class_ious or [])
     ]
     setup = segmentation_setup_columns(cfg.segmentation)
+    if lbfgs is not None:
+        setup.update(
+            sampled_pixels=format_setup_value(lbfgs.sampled_pixels),
+            encoder_batch_size=format_setup_value(train_loader.batch_size),
+            c_range_start=None,
+            c_range_stop=None,
+            c_range_num=None,
+        )
     yield [result.to_row() | setup for result in (row, *class_rows)]
 
 
@@ -1241,8 +1274,7 @@ def run_dataset(
         interpolation=cfg.input.interpolation,
         bands=cfg.input.bands,
         time_steps=cfg.input.time_steps,
-        # A fixed training order makes few-shot episodes identical across models.
-        shuffle_train=ds_cls.task == "segmentation",
+        shuffle_train=ds_cls.task == "segmentation" and cfg.segmentation.head != "linear_lbfgs",
     )
 
     bench = ds_cls()

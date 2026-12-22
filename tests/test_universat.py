@@ -97,7 +97,7 @@ def test_forward_routes_interleaved_sensors_and_pools_tokens(
     monkeypatch: pytest.MonkeyPatch, *, normalize: bool
 ) -> None:
     seen: dict[str, Any] = {}
-    tokens = torch.tensor([[[1.0, 4.0], [5.0, 4.0]]])
+    tokens = torch.tensor([[[1.0, 4.0], [5.0, 4.0], [2.0, 6.0], [4.0, 2.0]]])
 
     class _Encoder(torch.nn.Module):
         def encode(
@@ -124,6 +124,7 @@ def test_forward_routes_interleaved_sensors_and_pools_tokens(
     )
     images = torch.arange(16, dtype=torch.float32).reshape(1, 4, 2, 2)
     out = model(images)
+    spatial, valid = model.forward_spatial_features(images)
     torch.testing.assert_close(seen["images"]["s2"], images[:, [0, 2]])
     torch.testing.assert_close(seen["images"]["s1"], images[:, [1, 3]])
     assert seen["kwargs"] == {
@@ -146,6 +147,59 @@ def test_forward_routes_interleaved_sensors_and_pools_tokens(
     assert not model.model.training
     expected = torch.tensor([[0.6, 0.8]]) if normalize else torch.tensor([[3.0, 4.0]])
     torch.testing.assert_close(out, expected)
+    torch.testing.assert_close(
+        spatial, torch.tensor([[[[1.0, 5.0], [2.0, 4.0]], [[4.0, 4.0], [6.0, 2.0]]]])
+    )
+    assert valid == (1.0, 1.0)
+
+
+def test_spatial_features_use_default_subpatch_grid_and_normalization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Encoder(torch.nn.Module):
+        def encode(
+            self, inputs: dict[str, torch.Tensor], **kwargs: object
+        ) -> tuple[torch.Tensor, None]:
+            assert kwargs["output_grid"] is None
+            assert kwargs["input_res"] == {"naip": 2.0}
+            assert kwargs["subpatches"] == {"naip": 10}
+            torch.testing.assert_close(inputs["naip"], torch.full((1, 3, 40, 40), 2.0))
+            return torch.arange(400, dtype=torch.float32).reshape(1, 400, 1), None
+
+    monkeypatch.setattr(torch.hub, "load", lambda *args, **kwargs: _Encoder())
+    model = UniverSatBenchModel(_RGB, modality="naip", input_res=2.0, patch_size=40.0)
+
+    spatial, valid = model.forward_spatial_features(torch.full((1, 3, 40, 40), 0.2))
+
+    torch.testing.assert_close(
+        spatial, torch.arange(400, dtype=torch.float32).reshape(1, 1, 20, 20)
+    )
+    assert valid == (1.0, 1.0)
+
+
+@pytest.mark.parametrize(("shape", "message"), [((2, 4), "square input"), ((3, 3), "full patches")])
+def test_spatial_features_reject_incomplete_geometry(
+    monkeypatch: pytest.MonkeyPatch, shape: tuple[int, int], message: str
+) -> None:
+    monkeypatch.setattr(torch.hub, "load", lambda *args, **kwargs: torch.nn.Identity())
+    model = UniverSatBenchModel(_RGB, patch_size=20.0)
+
+    with pytest.raises(ValueError, match=message):
+        model.forward_spatial_features(torch.ones(1, 3, *shape))
+
+
+def test_spatial_features_reject_wrong_token_grid(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Encoder(torch.nn.Module):
+        def encode(
+            self, inputs: dict[str, torch.Tensor], **kwargs: object
+        ) -> tuple[torch.Tensor, None]:
+            return torch.ones(1, 9, 2), None
+
+    monkeypatch.setattr(torch.hub, "load", lambda *args, **kwargs: _Encoder())
+    model = UniverSatBenchModel(_RGB, output_grid=2)
+
+    with pytest.raises(RuntimeError, match=r"\(B, 4, D\) spatial tokens"):
+        model.forward_spatial_features(torch.ones(1, 3, 2, 2))
 
 
 @pytest.mark.parametrize(
@@ -244,10 +298,11 @@ def test_subpatch_override_must_tile() -> None:
 def _vhr_encoder(seen: dict[str, Any]) -> Any:
     class _Encoder(torch.nn.Module):
         def encode(
-            self, images: dict[str, torch.Tensor], **kwargs: object
+            self, images: dict[str, torch.Tensor], *, output_grid: int, **kwargs: object
         ) -> tuple[torch.Tensor, None]:
-            seen.update(kwargs)
-            return images["aerial"].mean(dim=(1, 2, 3))[:, None, None].expand(-1, 3, 2), None
+            seen.update(kwargs, output_grid=output_grid)
+            pooled = images["aerial"].mean(dim=(1, 2, 3))[:, None, None]
+            return pooled.expand(-1, output_grid**2, 2), None
 
     return _Encoder()
 
@@ -256,8 +311,10 @@ def test_vhr_patch_px_passes_a_tiling_subpatch(monkeypatch: pytest.MonkeyPatch) 
     # The registry's factor 10 does not divide a 16 px patch; upstream would drop 61% of pixels.
     seen: dict[str, Any] = {}
     monkeypatch.setattr(torch.hub, "load", lambda *_a, **_k: _vhr_encoder(seen))
-    UniverSatBenchModel(_AERIAL, patch_px=16, normalization="identity")(torch.rand(1, 3, 32, 32))
+    model = UniverSatBenchModel(_AERIAL, patch_px=16, normalization="identity")
+    spatial, _ = model.forward_spatial_features(torch.rand(1, 3, 32, 32))
     assert seen["subpatches"] == {"aerial": 4}
+    assert spatial.shape == (1, 2, 2, 2)
     with pytest.raises(ValueError, match="does not divide"):
         UniverSatBenchModel(_AERIAL, patch_px=16, subpatch=10, normalization="identity")
     with pytest.raises(ValueError, match="not in the input"):
@@ -268,16 +325,18 @@ def test_output_px_sets_a_dense_output_grid(monkeypatch: pytest.MonkeyPatch) -> 
     seen: dict[str, Any] = {}
     monkeypatch.setattr(torch.hub, "load", lambda *_a, **_k: _vhr_encoder(seen))
     model = UniverSatBenchModel(_AERIAL, patch_px=16, output_px=2, normalization="identity")
-    model(torch.rand(1, 3, 64, 64))
+    spatial, _ = model.forward_spatial_features(torch.rand(1, 3, 64, 64))
     assert seen["output_grid"] == 32
+    assert spatial.shape == (1, 2, 32, 32)
 
 
 def test_output_scale_multiplies_the_patch_grid(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
     monkeypatch.setattr(torch.hub, "load", lambda *_a, **_k: _vhr_encoder(seen))
     model = UniverSatBenchModel(_AERIAL, patch_px=16, output_scale=4, normalization="identity")
-    model(torch.rand(1, 3, 64, 64))
+    spatial, _ = model.forward_spatial_features(torch.rand(1, 3, 64, 64))
     assert seen["output_grid"] == 16
+    assert spatial.shape == (1, 2, 16, 16)
     with pytest.raises(ValueError, match="output_scale"):
         UniverSatBenchModel(_AERIAL, output_scale=4, output_px=2, normalization="identity")
     with pytest.raises(ValueError, match="output_scale"):

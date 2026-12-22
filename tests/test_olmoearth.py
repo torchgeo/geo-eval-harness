@@ -324,6 +324,24 @@ def test_sar_dataset_units() -> None:
     assert {b.unit for b in BENV2.bands if b.sensor == "s1"} == {"db"}
 
 
+def test_spatial_features_keep_grid_and_report_padding_after_resize(
+    tiny_olmoearth: dict[str, Any],
+) -> None:
+    model = OlmoEarthBenchModel(_rgb_bands(), model_size="nano", min_image_size=7)
+    images = torch.full((1, 3, 5, 10), 1500.0)
+
+    features, valid = model.forward_spatial_features(images)
+
+    expected = torch.arange(24, dtype=torch.float32).reshape(1, 2, 3, 4)
+    torch.testing.assert_close(features, expected.permute(0, 3, 1, 2))
+    assert valid == pytest.approx((7 / 8, 10 / 12))
+    normalized_inputs = tiny_olmoearth["normalizer_inputs"]["s2"]
+    assert normalized_inputs.shape[1:3] == (8, 12)
+    np.testing.assert_array_equal(normalized_inputs[0, :7, :10, 0, 0], 1500.0)
+    np.testing.assert_array_equal(normalized_inputs[0, 7:, :, 0, 0], 0.0)
+    np.testing.assert_array_equal(normalized_inputs[0, :, 10:, 0, 0], 0.0)
+
+
 @requires_olmoearth
 @pytest.mark.parametrize("normalization", ["auto", False])
 def test_landsat_dataset_scaling_is_unclipped_and_precedes_imputation(

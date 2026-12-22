@@ -10,6 +10,7 @@ import pytest
 
 from geo_eval_harness.config.presets import ModelPreset, merge_settings, resolve_run_config
 from geo_eval_harness.config.run import RunConfig
+from geo_eval_harness.config.schema import SegmentationConfig, SegmentationLBFGSConfig
 from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.results import append_rows_atomic, load_results
 from geo_eval_harness.resume import (
@@ -39,8 +40,10 @@ def _seg_hash(config: RunConfig) -> str:
     return _hash(config, "burn_scars")
 
 
-def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str:
-    """Reproduce the frozen-probe hash payload before segmentation selected an epoch."""
+def _legacy_frozen_probe_hash(
+    config: RunConfig, preset: ModelPreset, *, selection_protocol: str | None = None
+) -> str:
+    """Reproduce the frozen-probe hash payload without any L-BFGS settings."""
     assert config.segmentation.lora_rank is None
     payload = {
         "schema_version": config.schema_version,
@@ -51,7 +54,7 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
         },
         "input": config.input.model_dump(mode="json"),
         "classification": config.classification.model_dump(
-            mode="json", exclude={"methods", "feature_standardize"}
+            mode="json", exclude={"methods", "few_shot", "feature_standardize"}
         ),
         "segmentation": config.segmentation.model_dump(
             mode="json",
@@ -73,10 +76,13 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
                 "amp",
                 "sweep_learning_rates",
                 "sweep_weight_decays",
+                "lbfgs",
             },
         ),
         "runtime": config.runtime.model_dump(mode="json", include={"seed", "batch_size"}),
     }
+    if selection_protocol is not None:
+        payload["segmentation"]["selection_protocol"] = selection_protocol
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
@@ -151,12 +157,53 @@ def test_config_hash_changes_with_result_affecting_settings(overrides: dict) -> 
 
 
 @pytest.mark.parametrize(
-    "segmentation", [{"head": "linear"}, {"learning_rate": 0.01}, {"layers": ["blocks.1"]}]
+    "segmentation",
+    [
+        {"head": "linear"},
+        {"learning_rate": 0.01},
+        {"layers": ["blocks.1"]},
+        {"head": "linear_lbfgs", "lbfgs": {"fuse_layers": True}},
+    ],
 )
 def test_segmentation_settings_change_only_segmentation_hashes(segmentation: dict) -> None:
     changed = _cfg(segmentation=segmentation)
     assert _hash(changed) == _hash(_cfg())
     assert _seg_hash(changed) != _seg_hash(_cfg())
+
+
+def test_segmentation_lbfgs_hash_reflects_solver_settings() -> None:
+    options = SegmentationLBFGSConfig()
+    implicit = _cfg(segmentation={"head": "linear_lbfgs"})
+
+    def solver_hash(**settings: object) -> str:
+        config = _cfg(
+            segmentation={"head": "linear_lbfgs", "lbfgs": options.model_dump() | settings}
+        )
+        return _seg_hash(config)
+
+    base = _seg_hash(implicit)
+    assert solver_hash() == base
+    assert solver_hash(pixels=64) != base
+    assert solver_hash(feature_memory_mib=2) != base
+    assert solver_hash(max_iter=16) != base
+    assert solver_hash(l2=[0.25]) != base
+    assert solver_hash(fuse_layers=True) != base
+    adam_settings = _cfg(
+        segmentation={"head": "linear_lbfgs", "epochs": 50, "cache_features": False, "amp": "off"},
+    )
+    assert _seg_hash(adam_settings) == base
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"lora_rank": 4, "backbone_learning_rate": 1e-4},
+        {"full_finetune": True, "backbone_learning_rate": 1e-4},
+    ],
+)
+def test_segmentation_lbfgs_rejects_backbone_adaptation(settings: dict) -> None:
+    with pytest.raises(ValueError, match="linear_lbfgs requires a frozen backbone"):
+        SegmentationConfig.model_validate({"head": "linear_lbfgs"} | settings)
 
 
 def test_lora_settings_change_the_hash_only_when_lora_is_enabled() -> None:
@@ -342,8 +389,10 @@ def test_segmentation_resume_requires_best_validation_protocol(
     ds_cls = get_bench_dataset_class(dataset)
     metadata = _resume_row(config, method=f"seg-{config.segmentation.head}", metric_name="mIoU")
     protocol_hashes = {
-        "final-epoch": _hash_without_epoch_selection(config, preset),
-        "best-validation": resume_config_hash(config, preset, task=ds_cls.task),
+        "final-epoch": _legacy_frozen_probe_hash(config, preset),
+        "best-validation": _legacy_frozen_probe_hash(
+            config, preset, selection_protocol="best-validation-miou"
+        ),
     }
     assert metadata["config_hash"] == protocol_hashes["best-validation"]
     path = tmp_path / "results.csv"

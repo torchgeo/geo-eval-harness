@@ -1,8 +1,8 @@
 """Result rows, bootstrap CIs, atomic CSV writing, and per-model storage.
 
 ``EvaluationResult`` defines the CSV columns used by ``scripts/`` and ``experiments/``.
-Its field order is the header of every committed ``results/models/*.csv``; adding a column
-requires rewriting those headers to match.
+Its fields form the common header of ``results/models/*.csv``. Files with L-BFGS segmentation
+rows append the sampling and solver columns.
 
 Metrics go to ``results/models/<model name>.csv``, so rerunning a model touches only its own file.
 
@@ -14,6 +14,7 @@ Routine metric runs leave these files untouched.
 """
 
 import io
+import json
 import logging
 import math
 import os
@@ -28,7 +29,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from geo_eval_harness.config.schema import Adaptation, SegmentationConfig
+from geo_eval_harness.config.schema import Adaptation, SegmentationConfig, SegmentationLBFGSConfig
 from geo_eval_harness.devices import float64_device
 from geo_eval_harness.resume import EPISODE_COLS, KEY_COLS, _canonical_key_cell
 
@@ -134,7 +135,20 @@ def segmentation_setup_columns(seg: SegmentationConfig) -> dict[str, str | None]
         "selection_metric": SELECTION_METRIC,
         "early_stopping_patience": seg.early_stopping_patience,
     }
-    return {col: format_setup_value(columns[col]) for col in SETUP_COLS}
+    setup = {col: format_setup_value(columns[col]) for col in SETUP_COLS}
+    if seg.head == "linear_lbfgs":
+        options = seg.lbfgs or SegmentationLBFGSConfig()
+        setup.update(
+            head_lr=None,
+            weight_decay=None,
+            epochs=None,
+            early_stopping_patience=None,
+            lbfgs_pixels=str(options.pixels),
+            lbfgs_feature_memory_mib=str(options.feature_memory_mib),
+            lbfgs_max_iter=str(options.max_iter),
+            lbfgs_l2=json.dumps(options.l2),
+        )
+    return setup
 
 
 def _canonical_setup_cell(value: object) -> str:
@@ -231,6 +245,7 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
     A hashed row wins over an unhashed one; among hashed rows the last appended wins.
     Files without the episode or setup columns key them as empty.
     A train-only linear probe and one refit on train plus validation are separate groups.
+    L-BFGS uses the configuration hash to distinguish sampling and solver settings.
     """
     missing = [c for c in _BASE_DEDUP_KEY_COLS if c not in df.columns]
     if missing or "config_hash" not in df.columns:
@@ -249,12 +264,17 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
     order = pd.DataFrame(
         {
             "key": key,
+            "lbfgs_config": df["config_hash"]
+            .where(key_df["decoder"].eq("linear_lbfgs"), "")
+            .fillna(""),
             "train_only": train_only_linear_rows(df),
             "has_hash": has_hash,
             "pos": range(len(df)),
         }
     )
-    groups = order.sort_values(["has_hash", "pos"]).groupby(["key", "train_only"], sort=False)
+    groups = order.sort_values(["has_hash", "pos"]).groupby(
+        ["key", "lbfgs_config", "train_only"], sort=False
+    )
     keep = groups.tail(1)["pos"]
     return df.loc[sorted(keep)].reset_index(drop=True)
 

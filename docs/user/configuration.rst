@@ -225,11 +225,25 @@ Segmentation
 
 These YAML settings apply to segmentation datasets, independently of
 ``classification.methods``. Supported heads are ``linear``, ``conv_block``,
-``fpn``, ``dpt``, ``patch_linear``, ``upernet``, and ``unet``; not every head works with every
+``fpn``, ``dpt``, ``patch_linear``, ``upernet``, ``unet``, and ``linear_lbfgs``; not every head works with every
 backbone. ``unet`` (:class:`~geo_eval_harness.models.UNetHead`) is a U-Net decoder with ``hidden_dim`` channels per stage that stops at the finest hooked map, like ``upernet``; it needs a feature pyramid, so ViT blocks require ``neck: vit``. ``neck: vit`` adds the ViT neck (:class:`~geo_eval_harness.models.ViTNeck`) before a ``linear``, ``fpn``, ``upernet``, or ``unet`` head. It takes either one feature map or four layers that share one resolution and is recorded as ``neck: vit`` in the result row (see :ref:`segmentation-setup-columns`). ``neck_norm: layernorm`` (default) applies a learnable per-position LayerNorm to each level before the neck; ``none`` reproduces the neck without it. ``upsampler: anyup`` (``upernet`` only, ``cache_features: false``) puts frozen pretrained AnyUp between the fused features and the classifier, guided by the input's RGB bands, recorded as ``upsampler: anyup`` in the result row; the pinned code and checkpoint download through ``torch.hub``. Omit ``layers`` to inherit the model's selection. An explicit
-``[]`` clears it and is rejected by image segmentation, which requires explicit
-feature layers. See
+``[]`` clears it. Only the single-map L-BFGS probe can use a model's dense output without hook layers. See
 :doc:`segmentation-layers` for verified layer paths.
+
+Set ``head: linear_lbfgs`` to fit a frozen affine probe on labeled training pixels. By default, the probe uses the dense output of OlmoEarth, UniverSat or DEO, or the first configured layer on other backbones. Set ``segmentation.lbfgs.fuse_layers: true`` to use all configured spatial layers. Fusion requires at least two aligned maps and is unavailable for OlmoEarth.
+
+.. code-block:: yaml
+
+   segmentation:
+     head: linear_lbfgs
+     lbfgs:
+       pixels: 100000
+       feature_memory_mib: 256
+       max_iter: 20
+       l2: [0.001, 0.01, 0.1]
+       fuse_layers: false
+
+The defaults above cap both the number of pixels and the memory for sampled features. ``runtime.batch_size`` controls encoder batches. L-BFGS runs without autocast, uses float32 for fitting and prediction, and rejects LoRA, full fine-tuning and feature standardization. The AdamW settings below, including feature caching, AMP and epoch selection, do not apply to this probe.
 
 ``runtime.batch_size`` controls image loading, feature extraction, and uncached training. ``segmentation.batch_size`` controls training on cached features. ``temporal_pool`` is
 ``mean`` or ``max``, ``scheduler`` is ``cosine`` or ``none``, and the cache

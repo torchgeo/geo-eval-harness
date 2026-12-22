@@ -578,6 +578,9 @@ class OlmoEarthBenchModel(BenchModel):
 
     handles_own_normalization = True
     fixed_normalization = NormalizationStrategy.MODEL_NATIVE
+    supports_spatial_features = True
+    # Encoder blocks pack modalities, timestamps, and band sets into one token axis.
+    supports_spatial_layer_fusion = False
 
     @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
@@ -691,13 +694,7 @@ class OlmoEarthBenchModel(BenchModel):
 
         return g_nhwtc
 
-    @override
-    def _forward_patch_features(
-        self,
-        images: torch.Tensor,
-    ) -> torch.Tensor:
-        """Extract image-level embeddings from raw inputs."""
-        from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.nn.flexi_vit import PoolingType
+    def _encode(self, images: torch.Tensor) -> tuple[dict[str, Any], tuple[float, float]]:
         from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.utils.datatypes import (
             MaskedOlmoEarthSample,
         )
@@ -716,6 +713,7 @@ class OlmoEarthBenchModel(BenchModel):
         # v1.1's linear patch embedding requires H and W to be divisible by patch_size.
         pad_h = (self.patch_size - H % self.patch_size) % self.patch_size
         pad_w = (self.patch_size - W % self.patch_size) % self.patch_size
+        valid = (H / (H + pad_h), W / (W + pad_w))
         if pad_h > 0 or pad_w > 0:
             images = F.pad(images, (0, pad_w, 0, pad_h))
             B, _, H, W = images.shape
@@ -742,10 +740,27 @@ class OlmoEarthBenchModel(BenchModel):
             input_res=self.input_res,
             fast_pass=True,
         )
+        return outputs, valid
 
+    @staticmethod
+    def _pool_patch_tokens(outputs: dict[str, Any]) -> torch.Tensor:
+        from olmoearth_pretrain_minimal.olmoearth_pretrain_v1.nn.flexi_vit import PoolingType
+
+        return outputs["tokens_and_masks"].pool_spatially(PoolingType.MEAN)
+
+    @override
+    def _forward_spatial_features(
+        self, images: torch.Tensor
+    ) -> tuple[torch.Tensor, tuple[float, float]]:
+        outputs, valid = self._encode(images)
+        return self._pool_patch_tokens(outputs).permute(0, 3, 1, 2), valid
+
+    @override
+    def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
+        """Extract image-level embeddings from raw inputs."""
+        outputs, _ = self._encode(images)
         if self.embedding == "patch_tokens":
-            pooled = outputs["tokens_and_masks"].pool_spatially(PoolingType.MEAN)
-            embeddings = pooled.mean(dim=(1, 2))
+            embeddings = self._pool_patch_tokens(outputs).mean(dim=(1, 2))
         else:
             key = (
                 "location_tokens"

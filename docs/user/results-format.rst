@@ -65,6 +65,7 @@ Method values
                               ``n``-cell ``patch_linear`` learning-rate/weight-decay probe sweep (for example
                               ``seg-patch_linear-sweep<n>`` or ``seg-patch_linear-std-sweep<n>``).
                               -> ``results/models/``
+``seg-linear-lbfgs``          Frozen affine probe on one map. ``seg-linear-lbfgs-fused`` uses multiple maps.
 ============================= ==================================================================================
 
 CSV schema
@@ -80,10 +81,10 @@ Column                 Description
 ``ci_lower``           Bootstrap CI lower bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
 ``ci_upper``           Bootstrap CI upper bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
 ``feature_dim``        Embedding dimension produced by the backbone.
-``best_c``             Best ``C`` from the logistic-regression sweep
-                       (linear probe only, otherwise ``None``).
-``best_lr``            Best learning rate (segmentation only).
-``best_batch_size``    Best batch size (segmentation only).
+``best_c``             Selected classification ``C`` or reciprocal of the L2
+                       penalty selected for L-BFGS segmentation.
+``best_lr``            Learning rate for AdamW segmentation.
+``best_batch_size``    Training batch size for AdamW segmentation.
 ``n_train``            Train-split sample count; the episode size for ``linear-fewshot`` rows.
 ``n_val``              Validation-split sample count; 0 for ``linear-fewshot`` rows, which use none.
 ``n_test``             Test-split sample count.
@@ -124,14 +125,16 @@ Column                 Description
 
 Few-shot rows add ``shots`` (examples per class) and ``episode_seed``, both part of their resume key.
 
-Segmentation rows also include ``boundary_iou`` (mean Boundary IoU) and ``boundary_iou_width`` (the boundary tolerance in pixels, rounded from 2% of the image diagonal), plus ``best_val_epoch`` and ``best_val_miou``: the epoch restored for test evaluation and its validation mIoU (see :ref:`segmentation-model-selection`).
+Segmentation rows also include ``boundary_iou`` (mean Boundary IoU), ``boundary_iou_width`` (the boundary tolerance in pixels, rounded from 2% of the image diagonal) and ``best_val_miou``. AdamW rows record the restored epoch in ``best_val_epoch`` (see :ref:`segmentation-model-selection`).
+
+For L-BFGS segmentation, ``sampled_pixels`` is the number of training pixels used, while ``lbfgs_pixels`` and ``lbfgs_feature_memory_mib`` are the requested limits. ``encoder_batch_size`` controls feature extraction. ``lbfgs_max_iter`` limits the iterations per penalty and ``lbfgs_l2`` lists the penalties in validation order. The classification ``c_range_*`` fields and AdamW epoch settings stay empty.
 
 .. _segmentation-setup-columns:
 
 Segmentation setup columns
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``method`` is ``seg-<head>`` for every segmentation setup. The rest of the training setup is
+The method names above identify each probe. The rest of the training setup is
 recorded in the setup columns below, which follow ``pool`` in the CSV.
 ``geo_eval_harness.results.segmentation_setup_columns`` maps a resolved
 ``segmentation`` config to them. Every cell is text: whole numbers are written as integers
@@ -158,12 +161,11 @@ Column                       Value on a segmentation row
 ``lora_last_blocks``         ``segmentation.lora_last_blocks``; empty unless LoRA
                              is restricted to the last blocks.
 ``class_weights``            ``none`` (no class weighting).
-``selection_metric``         ``val_miou``: the best-validation-mIoU epoch is
-                             restored (:ref:`segmentation-model-selection`).
+``selection_metric``         ``val_miou`` selects the AdamW epoch or L-BFGS penalty.
 ``early_stopping_patience``  ``segmentation.early_stopping_patience``; empty when off.
 ============================ ==========================================================
 
-The setup columns join the de-duplication key of ``geo_eval_harness.results.load_results``, which excludes ``config_hash``. Runs with different training setups remain distinct. Numeric setup columns compare by value (``1e-3`` equals ``0.001``). Linear-probe rows with ``merge_val`` false also remain distinct from rows refit on train plus validation. Resume uses the configuration hash.
+The setup columns join the de-duplication key of ``geo_eval_harness.results.load_results``. For L-BFGS segmentation, the key also includes ``config_hash`` to distinguish sampling and solver settings. Numeric setup columns compare by value (``1e-3`` equals ``0.001``). Linear-probe rows with ``merge_val`` false also remain distinct from rows refit on train plus validation. Resume uses the configuration hash.
 
 .. _segmentation-per-class-iou:
 
@@ -177,7 +179,7 @@ Set ``output.per_class_iou`` to add one row per class next to each segmentation 
 Per-epoch segmentation metrics
 ------------------------------
 
-Set ``output.epoch_metrics`` to a JSON Lines path to record segmentation training curves. Lines are appended, and parent directories are created. The file is output only, so it does not change ``config_hash`` or resume.
+Set ``output.epoch_metrics`` to a JSON Lines path to record AdamW segmentation training curves. Lines are appended, and parent directories are created. The file is output only, so it does not change ``config_hash`` or resume.
 
 Each epoch appends one ``"event": "epoch"`` line as soon as it completes, so a failed run keeps the epochs it finished. A completed fit then appends one ``"event": "selected"`` line. Every line carries ``run_id`` (unique per fit), ``timestamp`` (UTC), and the result fields ``dataset``, ``name``, ``method``, ``bands``, ``partition``, ``image_size``, ``seed``, and ``config_hash``.
 
@@ -228,6 +230,6 @@ Resume checks each method separately, so ``--methods linear`` never requires a K
 
 The hash excludes both optional measurement sections. Changing ``profile.n_measure`` or ``intrinsic_dim.max_samples`` leaves the metric names and hash unchanged, so ``--resume`` can reuse measurements made with the old settings. Use a fresh ``--output-dir`` to keep the measurements separate, or ``--no-resume`` to repeat all requested work and append the results.
 
-Resume requires an exact ``config_hash`` match. The hash covers the resolved model, preprocessing, and evaluation settings plus ``runtime.seed`` and ``runtime.batch_size``, since batch size can change floating-point results, and ``runtime.matmul_precision`` when it is not ``highest``. It excludes ``runtime.device``, ``classification.knn_device``, and ``runtime.workers``, so completed results and profile measurements are reused on another device or worker count; use ``--no-resume`` or a separate output file to remeasure performance.
+Resume requires an exact ``config_hash`` match. The hash covers the resolved model, preprocessing, and evaluation settings plus ``runtime.seed`` and ``runtime.batch_size``, since batch size can change floating-point results, and ``runtime.matmul_precision`` when it is not ``highest``. It excludes the device index, ``classification.knn_device`` and ``runtime.workers``. L-BFGS segmentation includes the device type because the random pixel sample can differ between CPU and CUDA. Use ``--no-resume`` or a separate output file to remeasure performance.
 
-The hash of a classification, profile, or intrinsic-dimension row does not cover the ``segmentation`` section, so segmentation settings in a model preset or run config never change it. Segmentation hashes cover both the ``classification`` and ``segmentation`` sections and include the best-validation-mIoU selection policy described in :ref:`segmentation-model-selection`.
+Classification, profile and intrinsic-dimension hashes exclude ``segmentation``. AdamW segmentation hashes cover both the ``classification`` and ``segmentation`` sections and include the validation selection rule described in :ref:`segmentation-model-selection`. L-BFGS hashes the sampling procedure, probe settings and bootstrap count, so changing the AdamW schedule or the classification penalty grid does not invalidate an L-BFGS fit.

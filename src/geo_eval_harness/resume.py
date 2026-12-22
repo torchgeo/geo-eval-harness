@@ -11,7 +11,12 @@ import pandas as pd
 
 from geo_eval_harness.config.presets import ModelPreset
 from geo_eval_harness.config.run import FeatureProfileConfig, RunConfig
-from geo_eval_harness.config.schema import Adaptation, ClassificationConfig, SegmentationConfig
+from geo_eval_harness.config.schema import (
+    Adaptation,
+    ClassificationConfig,
+    SegmentationConfig,
+    SegmentationLBFGSConfig,
+)
 from geo_eval_harness.intrinsic_dim import FEATURE_SPECTRUM_METRICS
 
 if TYPE_CHECKING:
@@ -83,6 +88,8 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     ``segmentation`` section and the best-validation model-selection protocol, so segmentation
     settings such as a preset's ``segmentation.layers`` never change the hash of classification,
     profile, or intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
+    For L-BFGS, only the bootstrap count applies from classification. Its sampling backend
+    affects the random draws, while the CUDA device index does not.
     """
     classification_exclude = {"methods", "few_shot"}
     if not config.classification.feature_standardize:
@@ -107,9 +114,24 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     payload["classification"]["knn_device"] = None
     if task == "segmentation":
         segmentation = config.segmentation
-        payload["segmentation"] = segmentation.model_dump(
-            mode="json", exclude=_unset_segmentation_fields(segmentation)
-        ) | {"selection_protocol": "best-validation-miou"}
+        if segmentation.head == "linear_lbfgs":
+            options = segmentation.lbfgs or SegmentationLBFGSConfig()
+            payload["classification"] = {
+                "bootstrap_samples": config.classification.bootstrap_samples
+            }
+            payload["segmentation"] = {
+                "head": segmentation.head,
+                "layers": segmentation.layers if options.fuse_layers else segmentation.layers[:1],
+                "ignore_index": segmentation.ignore_index,
+                "temporal_pool": segmentation.temporal_pool,
+                "lbfgs": options.model_dump(mode="json"),
+                "sampling_backend": config.runtime.device.partition(":")[0],
+                "selection_protocol": "ordered-pixel-lbfgs-validation-miou-v2",
+            }
+        else:
+            payload["segmentation"] = segmentation.model_dump(
+                mode="json", exclude=_unset_segmentation_fields(segmentation)
+            ) | {"selection_protocol": "best-validation-miou"}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
@@ -142,7 +164,7 @@ def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str
 
 def _unset_segmentation_fields(segmentation: SegmentationConfig) -> set[str]:
     """Return segmentation fields left out of the resume hash because they are unset."""
-    segmentation_exclude = set(_UNHASHED_ADAPTATION_FIELDS[segmentation.adaptation])
+    segmentation_exclude = _UNHASHED_ADAPTATION_FIELDS[segmentation.adaptation] | {"lbfgs"}
     if segmentation.neck == "none":
         segmentation_exclude.add("neck")
     if segmentation.neck == "none" or segmentation.neck_norm == "none":

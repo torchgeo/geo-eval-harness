@@ -9,6 +9,38 @@ from torch import Tensor
 from geo_eval_harness.devices import resolve_device
 
 
+def optimize_lbfgs(  # noqa: PLR0913 - classification and segmentation use different stopping tolerances
+    model: torch.nn.Linear,
+    features: Tensor,
+    targets: Tensor,
+    criterion: torch.nn.Module,
+    reg: float,
+    *,
+    max_iter: int,
+    lr: float = 1.0,
+    tolerance_change: float = 1e-9,
+) -> int:
+    """Fit a linear classifier with an unpenalized bias and return the iteration count."""
+    optimizer = torch.optim.LBFGS(
+        model.parameters(),
+        lr=lr,
+        max_iter=max_iter,
+        history_size=10,
+        line_search_fn="strong_wolfe",
+        tolerance_grad=1e-7,
+        tolerance_change=tolerance_change,
+    )
+
+    def closure() -> Tensor:
+        optimizer.zero_grad(set_to_none=True)
+        loss = criterion(model(features), targets) + reg * model.weight.square().sum()
+        loss.backward()
+        return loss
+
+    optimizer.step(closure)
+    return int(optimizer.state[model.weight]["n_iter"])
+
+
 class LogisticRegression:
     """Logistic regression with identical objective scaling to sklearn.
 
@@ -154,29 +186,16 @@ class LogisticRegression:
         reg: float,
     ) -> None:
         """Optimize the full-batch objective with LBFGS."""
-        optimizer = torch.optim.LBFGS(
-            model.parameters(),
-            lr=self.lr,
+        self.n_iter_ = optimize_lbfgs(
+            model,
+            X,
+            y,
+            criterion,
+            reg,
             max_iter=self.max_iter,
-            history_size=10,
-            line_search_fn="strong_wolfe",
-            tolerance_grad=1e-7,
+            lr=self.lr,
             tolerance_change=self.tol * 0.1,
         )
-
-        def closure() -> Tensor:
-            optimizer.zero_grad(set_to_none=True)
-            logits = model(X)
-            loss = criterion(logits, y)
-            W = model.weight
-            loss = loss + reg * W.mul(W).sum()
-            loss.backward()
-            return loss
-
-        optimizer.step(closure)
-        first_param = next(iter(model.parameters()))
-        state = optimizer.state[first_param]
-        self.n_iter_ = int(state.get("n_iter", self.max_iter))
 
     def fit_adam(
         self,

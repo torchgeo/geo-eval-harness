@@ -6,6 +6,8 @@ Use this reference to choose `segmentation.layers` for a new model or check the 
 
 {py:class}`~geo_eval_harness.segmentation_probe.SegmentationProbe` matches `segmentation.layers` against the names returned by `named_modules()` on the model passed to the probe. It removes one leading `backbone.` from each module name before matching. For example, if the wrapper exposes `backbone.layer4`, write `layer4` in YAML. Keep any other path components, so `backbone.stages.3` becomes `stages.3`.
 
+The fused L-BFGS probe requires aligned spatial maps. Configured taps are candidates: check that the modules run for the selected bands and that their outputs map to the image grid. A global image embedding is not a spatial map.
+
 For every head, list each layer once in **coarse-to-fine order** (lowest resolution first). For blocks on the same grid, list the deepest block first. The probe rejects duplicate or missing names.
 
 ## Feature layouts
