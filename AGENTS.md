@@ -45,6 +45,7 @@ src/geo_eval_harness/        # Main source package (importable as geo_eval_harne
   ├── commands/            # Lazy command handlers, runtimes, and argument definitions
   ├── main.py              # Benchmark runner (classification + segmentation)
   ├── config/              # Python schemas, preset resolution, and catalog discovery
+  ├── mlm.py               # STAC MLM model metadata export
   ├── resume.py            # config_hash-based resume/skip logic
   ├── results.py            # EvaluationResult schema + atomic per-model CSV writes
   ├── download.py          # Dataset downloads (all registered GeoBench, torchgeo, and HF datasets)
@@ -253,7 +254,7 @@ geo-eval-harness profile --model rcf --dataset eurosat-spatial --device cpu
 - The installed CLI, `python -m geo_eval_harness`, and `python -m geo_eval_harness.cli` dispatch the same commands. Do not reintroduce a legacy override parser or a second configuration engine.
 - `config/` groups Python configuration code; `conf/` contains packaged YAML. `config/run.py` defines `RunConfig` and `load_run_config`; `config/schema.py` holds shared configuration sections and safe YAML loading. Unknown fields, duplicate YAML keys, and wrong types are errors. Profile and FLOPs have their own typed schemas (`config/profile.py` and `config/flops.py`).
 - `run`, `profile`, and `flops` declare CLI flags in `commands/<name>_arguments.py`, while `download`, `models`, and `datasets` declare their small argument sets in `cli.py`. Command entry points are lazily exposed via `commands/__init__.py` and dispatch to `commands/_<name>.py` with execution in `commands/_<name>_runtime.py` (`run`, `download`, `profile`, `flops`).
-- A run selects a packaged preset with `model: {name: rcf}` (or `timm/resnet50`, matching the relative path under `conf/model/` without `.yaml`), or a custom class with `model: {name: my-model, target: my_package.MyModel, kwargs: {...}}`. Setting `model.target` bypasses packaged preset defaults even if `model.name` matches a catalog preset. Presets in `conf/model/` are validated by `ModelPreset` in `config/presets.py` and support `name`, `target`, `flops_band_config`, `seed_from_run`, `supports_model_normalization`, `supported_datasets`, `kwargs`, `input`, `classification`, `segmentation`, and `dataset_overrides`. The preset's `name` field sets the CSV label and default `results/models/<name>.csv` filename (which can differ from the selector path, as with `timm/resnet50` -> `resnet50`). Metadata is never a constructor kwarg.
+- A run selects a packaged preset with `model: {name: rcf}` (or `timm/resnet50`, matching the relative path under `conf/model/` without `.yaml`), or a custom class with `model: {name: my-model, target: my_package.MyModel, kwargs: {...}}`. Setting `model.target` bypasses packaged preset defaults even if `model.name` matches a catalog preset. Presets in `conf/model/` are validated by `ModelPreset` in `config/presets.py` and support `name`, `target`, `flops_band_config`, `seed_from_run`, `supports_model_normalization`, `supported_datasets`, `mlm`, `kwargs`, `input`, `classification`, `segmentation`, and `dataset_overrides`. The preset's `name` field sets the CSV label and default `results/models/<name>.csv` filename (which can differ from the selector path, as with `timm/resnet50` -> `resnet50`). Metadata is never a constructor kwarg.
 - Preserve precedence: built-in defaults < model preset < preset's dataset defaults < explicit YAML < explicit flags. Use unset-aware serialization; explicit `false`, `null`, and `[]` must not be replaced by defaults.
 - `resolve_run_config` resolves effective settings per dataset. `build_model` receives runtime `BandSpec` objects and empirical-RCF datasets explicitly; never serialize them into YAML. Existing timm/RCF model dataclasses remain construction boundaries, not a competing configuration system.
 - Optional model dependencies stay lazy. Catalogs, schemas, and dry runs must not load weights or dataset samples.
@@ -421,7 +422,7 @@ def test_rgb_sample(dataset_name):
 
 ## Key Dependencies
 
-Core runtime dependencies and their version bounds live in `[project.dependencies]` in [pyproject.toml](pyproject.toml) (and locked versions in `uv.lock`). Optional extras live under `[project.optional-dependencies]` (`dev`, `docs`, `lora`, `olmoearth`, plus `all`). TerraTorch requires the separate source installation in [Installation](docs/user/installation.rst). Optional model wrappers import their dependencies lazily inside methods or `__init__`; do not add top-level imports for optional extras at module scope.
+Core runtime dependencies and their version bounds live in `[project.dependencies]` in [pyproject.toml](pyproject.toml) (and locked versions in `uv.lock`). Optional extras live under `[project.optional-dependencies]` (`dev`, `docs`, `lora`, `mlm`, `olmoearth`, plus `all`). TerraTorch requires the separate source installation in [Installation](docs/user/installation.rst). Optional model wrappers import their dependencies lazily inside methods or `__init__`; do not add top-level imports for optional extras at module scope.
 
 ## Common Gotchas
 

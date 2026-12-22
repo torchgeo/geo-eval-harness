@@ -247,7 +247,7 @@ Update your local :file:`new_model_run.yaml` to select the packaged preset and *
 
    model: {name: new_model}
 
-This selector replaces the entire local ``model`` block while ``datasets``, ``input``, and the scratch ``output.directory`` stay in the run file; keep only intentional run overrides while testing. A preset can also define defaults under ``input``, ``classification``, ``segmentation``, and ``dataset_overrides``, plus optional ``supported_datasets`` or ``supports_model_normalization: false`` to reject incompatible runs before loading data. For spatial encoders, list coarse-to-fine ``segmentation.layers`` in the preset.
+This selector replaces the entire local ``model`` block while ``datasets``, ``input``, and the scratch ``output.directory`` stay in the run file; keep only intentional run overrides while testing. A preset can also define defaults under ``input``, ``classification``, ``segmentation``, and ``dataset_overrides``, plus optional ``supported_datasets`` or ``supports_model_normalization: false`` to reject incompatible runs before loading data. For spatial encoders, list coarse-to-fine ``segmentation.layers`` in the preset. Include an ``mlm`` section (architecture, description, ``output_size``, ``pretrained``, and provenance) so :doc:`stac-models` can export STAC MLM metadata for the preset.
 
 **4. Declare optional dependencies** in :file:`pyproject.toml` if your model needs packages beyond the core dependencies. Put the dotted ``optional-dependencies.newmodel`` key under the existing ``[project]`` heading, alongside the other extras, and append ``geo-eval-harness[newmodel]`` to the existing ``optional-dependencies.all`` list:
 
@@ -403,7 +403,7 @@ Model contribution checklist
 * Test that a clean install of your branch downloads the public checkpoint automatically and matches the authors' implementation on a fixed input.
 * Run fast offline tests with ``pretrained=False`` through the packaged preset to check exact embedding width, error paths, and segmentation layers if supported.
 * Lock any new optional dependency with ``uv lock`` and import it lazily inside the wrapper.
-* Export the class, add its preset YAML, and document it in the user guide, API reference, and changelog.
+* Export the class, add its preset YAML with ``mlm`` metadata, and document it in the user guide, API reference, and changelog.
 * Run ``pre-commit`` and ``pytest`` until both pass locally.
 * Commit only your model's CSV under :file:`results/models/` and provide the :ref:`checkpoint details <contrib-weights>` and :ref:`run details <contrib-results>` in the PR.
 

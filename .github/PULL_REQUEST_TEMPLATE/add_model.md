@@ -32,6 +32,7 @@ Follow [Add your model to the catalog](https://torchgeo.org/geo-eval-harness/use
 - [ ] Class inherits `BenchModel` and implements `_forward_patch_features(images) -> (B, K)`.
 - [ ] Class is exported from `src/geo_eval_harness/models/__init__.py` and listed in `__all__`.
 - [ ] Model preset exists at `src/geo_eval_harness/conf/model/<name>.yaml` with the correct `target`, result `name`, and constructor `kwargs`.
+- [ ] Model preset includes STAC MLM metadata under `mlm:` (`architecture`, `description`, `output_size`, `pretrained`, and provenance).
 - [ ] The wrapper honors input BandSpecs and either supports selectable normalization or documents and reports its fixed preprocessing via `fixed_normalization`.
 - [ ] Model weights are publicly accessible without authentication.
 - [ ] Optional dependencies are declared under `[project.optional-dependencies]` in `pyproject.toml`, if needed.
