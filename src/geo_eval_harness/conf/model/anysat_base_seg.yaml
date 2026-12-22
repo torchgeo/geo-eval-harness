@@ -22,6 +22,9 @@ segmentation:
     - model.model.blocks.4
     - model.model.blocks.2
     - model.model.blocks.0
+  # AnySat's per-pixel projectors need several GB per 512 px tile, so a frozen backbone runs on
+  # two tiles at a time; the head still trains on the full batch.
+  backbone_batch_size: 2
 dataset_overrides:
   # Landsat-7 projector = the six HLS bands exactly (B,G,R,NIR,SWIR1,SWIR2), 30 m, 512 px.
   # The authors' Burn Scars numbers used a newly trained HLS projector instead.

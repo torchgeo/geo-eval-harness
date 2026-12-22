@@ -63,6 +63,7 @@ _OPTIONAL_SEGMENTATION_FIELDS = (
     "lora_last_blocks",
     "feature_standardize",
     "gradient_checkpointing",
+    "backbone_batch_size",
 )
 
 
