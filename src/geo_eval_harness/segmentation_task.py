@@ -25,6 +25,7 @@ from .results import per_class_iou
 from .segmentation_checkpointing import enable_gradient_checkpointing
 from .segmentation_lora import apply_lora, has_lora_adapters, merged_lora, set_lora_train_mode
 from .segmentation_probe import (
+    FLOAT32_HINT,
     MAX_NONFINITE_FRACTION,
     CachedFeaturesDataset,
     GPUTensorCache,
@@ -278,7 +279,7 @@ class SegmentationSolver:
             raise NonFiniteFeaturesError(
                 f"Segmentation epoch {tracker.epoch} skipped {tracker.nonfinite} of {total} "
                 f"training batches with non-finite backbone features (limit "
-                f"{MAX_NONFINITE_FRACTION:.0%}). Set segmentation.amp: off to run in float32."
+                f"{MAX_NONFINITE_FRACTION:.0%}). {FLOAT32_HINT}"
             )
 
     def _train_step(
@@ -704,8 +705,7 @@ class SegmentationSolver:
             if not bool(torch.isfinite(logits).all()):
                 raise FloatingPointError(
                     "Segmentation evaluation logits are not finite (float16 overflow or "
-                    "corrupted normalization statistics?). Set segmentation.amp: off to run in "
-                    "float32."
+                    f"corrupted normalization statistics?). {FLOAT32_HINT}"
                 )
             yield logits, masks
 

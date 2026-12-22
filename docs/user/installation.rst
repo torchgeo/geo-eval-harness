@@ -96,7 +96,7 @@ Extra             Pulls in
 :file:`pyproject.toml` lists each extra's packages and version bounds under ``optional-dependencies``.
 
 Datasets are not installed by these extras — see :doc:`datasets` for how to
-download GeoBench V1 / V2 with the bundled ``geo-eval-harness download`` command.
+download benchmark datasets with the bundled ``geo-eval-harness download`` command.
 
 TerraTorch models
 -----------------

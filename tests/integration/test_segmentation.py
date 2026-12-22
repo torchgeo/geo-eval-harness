@@ -152,7 +152,7 @@ def test_real_solver_learns_target_with_consistent_cached_and_uncached_updates(
             bands=get_bench_dataset_class("caffe").bands,
             normalization=NORMALIZATIONS[cfg.input.normalization],
         )
-        probe, solver = build_seg_probe_and_solver(model, 4, cfg.segmentation, torch.device("cpu"))
+        probe, solver = build_seg_probe_and_solver(model, 3, cfg.segmentation, torch.device("cpu"))
         backbone_before = {name: tensor.clone() for name, tensor in model.state_dict().items()}
         head_before = {name: tensor.clone() for name, tensor in probe.head.named_parameters()}
         assert solver.evaluate(test)["mIoU"] < 1
@@ -194,12 +194,12 @@ def test_real_solver_learns_target_with_consistent_cached_and_uncached_updates(
 def _assert_segmentation_results(output: Path, *, cached: bool) -> None:
     rows = pd.read_csv(output)
     row, per_class = rows.iloc[0], rows.iloc[1:]
-    assert per_class["metric_name"].tolist() == [f"IoU_class_{index}" for index in range(4)]
+    assert per_class["metric_name"].tolist() == [f"IoU_class_{index}" for index in range(3)]
     assert per_class["metric_value"].mean() == row["metric_value"]
     assert row["dataset"] == "caffe"
     assert row["method"] == "seg-linear"
     assert row["metric_name"] == "mIoU"
-    assert row["num_classes"] == 4
+    assert row["num_classes"] == 3
     assert row["n_train"] == 6
     assert row["n_val"] == 4
     assert row["n_test"] == 4

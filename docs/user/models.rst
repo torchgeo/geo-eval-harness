@@ -5,6 +5,8 @@ Select a model preset with ``--model``. This page describes its inputs, outputs,
 
 Commands that use ``docs/examples/`` paths run from the repository root. With an installed package, save the example YAML locally and pass that path to ``--config``.
 
+When trying a preset in a checkout, add ``--output-dir outputs/examples`` to the run commands below to keep your measurements separate from the reference CSVs.
+
 .. _model-presets:
 
 Available presets
@@ -85,10 +87,10 @@ TerraFM
 .. code-block:: yaml
 
    model:
-     name: terrafm/base_s2
+     name: terrafm/base_s2_l1c
      kwargs:
        checkpoint_path: checkpoints/TerraFM-B.pth
-   datasets: [m-eurosat]
+   datasets: [eurosat-spatial]
    input:
      bands: all
 
@@ -110,7 +112,7 @@ SkySense HR
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model skysense/hr --dataset m-eurosat
+   $ geo-eval-harness run --model skysense/hr --dataset eurosat-spatial
 
 The official checkpoints are released through a Notion page for non-commercial research use only. The wrapper downloads the safetensors weights from `BiliSakura/SkySense-transformers <https://huggingface.co/BiliSakura/SkySense-transformers>`_ at a pinned commit, verifies their SHA-256 digest (or a local ``model.kwargs.checkpoint_path`` copy), and loads them into a native Swin V2 backbone without ``trust_remote_code``; the upstream non-commercial terms still apply to the weights. Embeddings mean-pool the final 2816-channel feature map, and segmentation reads the four multi-scale stage outputs (``layers.3`` through ``layers.0``). Inputs default to 256 px so the last stage fills its 8×8 window without padding; ``--normalization model`` scales RGB inputs to display ``[0, 1]`` and applies ImageNet statistics.
 
@@ -124,7 +126,7 @@ CrossEarth-SAR
    $ geo-eval-harness run --model crossearth_sar/vit_s --dataset sen1floods11-s1
    $ geo-eval-harness run --model crossearth_sar/vit_b --dataset openearthmap-sar --normalization model
 
-The presets select all bands and extract 1 to 3 SAR channels (sensors ``s1``, ``sar``, ``s1_asc``, ``s1_desc``, or 3-channel grayscale SAR such as ``caffe`` and ``bright-post-sar-rgb``), expanding single-band SAR to ``[x, x, x]`` and dual-polarization inputs to ``[vv, vh, (vv + vh) / 2]``. Non-SAR datasets and >3-band SAR selections raise ``BandCompatibilityError``. With ``--normalization model``, 8-bit ``[0, 255]`` and ``[0, 1]`` SAR intensity inputs scale to ``[0, 1]`` with ImageNet statistics; dB, linear-power, and signed SAR inputs require ``--normalization dataset``. Embeddings apply final LayerNorm and patch-mean pooling (``pool: mean``, ``cls``, or ``both``); segmentation hooks intermediate transformer blocks (``blocks.11/8/5/2`` for ViT-S/B and ``blocks.23/15/11/7`` for ViT-L) and LoRA adapts dense attention projections. Segmentation runs in float32 (``amp: off`` with a float32 feature cache) because the MoE blocks overflow float16 once LoRA adapts the backbone.
+The presets select all bands and extract 1 to 3 SAR channels (sensors ``s1``, ``sar``, ``s1_asc``, ``s1_desc``, or 3-channel grayscale SAR such as ``caffe`` and ``bright-post-sar-rgb``), expanding single-band SAR to ``[x, x, x]`` and dual-polarization inputs to ``[vv, vh, (vv + vh) / 2]``. Non-SAR datasets and >3-band SAR selections raise ``BandCompatibilityError``. With ``--normalization model``, 8-bit ``[0, 255]`` and ``[0, 1]`` SAR intensity inputs scale to ``[0, 1]`` with ImageNet statistics; dB, linear-power, and signed SAR inputs require ``--normalization dataset``. Embeddings apply final LayerNorm and patch-mean pooling (``pool: mean``, ``cls``, or ``both``); segmentation hooks intermediate transformer blocks (``blocks.11/8/5/2`` for ViT-S/B and ``blocks.23/15/11/7`` for ViT-L) and LoRA adapts dense attention projections. The presets set ``amp: "off"`` and ``cache_dtype: float32`` because the MoE blocks overflow float16 once LoRA adapts the backbone.
 
 SMARTIES
 ^^^^^^^^
@@ -156,7 +158,7 @@ The ``satmaepp/rgb_vit_l`` preset runs the ViT-L/16 encoder pretrained on fMoW-R
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model satmaepp/rgb_vit_l --dataset m-eurosat --normalization model
+   $ geo-eval-harness run --model satmaepp/rgb_vit_l --dataset eurosat-spatial --normalization model
 
 The default input is 224 pixels. Use ``--image-size`` to select another multiple of 16. Position embeddings are interpolated to the selected patch grid. The default pooling is patch mean, with ``cls`` and ``both`` available through ``model.kwargs.pool``.
 
@@ -164,7 +166,7 @@ The ``satmaepp/s2_vit_l`` preset uses a ViT-L/8 pretrained on fMoW-Sentinel at 9
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model satmaepp/s2_vit_l --dataset m-eurosat --normalization model
+   $ geo-eval-harness run --model satmaepp/s2_vit_l --dataset eurosat-spatial --normalization model
 
 Random Convolutional Features (RCF)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -174,14 +176,14 @@ features in the spirit of MOSAIKS.
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset m-eurosat
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial
 
 For empirical features, pass this YAML through ``--config``:
 
 .. code-block:: yaml
 
    model: {name: rcf, kwargs: {mode: empirical, features: 1024}}
-   datasets: [m-eurosat]
+   datasets: [eurosat-spatial]
 
 Image statistics baseline
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -190,7 +192,7 @@ Image statistics baseline
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model imagestats --dataset m-eurosat
+   $ geo-eval-harness run --model imagestats --dataset eurosat-spatial
 
 Handcrafted baseline
 ^^^^^^^^^^^^^^^^^^^^
@@ -309,10 +311,10 @@ ViT / DeiT / Swin variants live under :file:`timm/vit/`.
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model timm/resnet50 --dataset m-eurosat
-   $ geo-eval-harness run --model timm/convnext_base --dataset m-eurosat
-   $ geo-eval-harness run --model timm/vit/vit_base_patch16_224 --dataset m-eurosat --image-size 224
-   $ geo-eval-harness run --model timm/vit/swin_base_patch4_window7_224 --dataset m-eurosat --methods knn
+   $ geo-eval-harness run --model timm/resnet50 --dataset eurosat-spatial
+   $ geo-eval-harness run --model timm/convnext_base --dataset eurosat-spatial
+   $ geo-eval-harness run --model timm/vit/vit_base_patch16_224 --dataset eurosat-spatial --image-size 224
+   $ geo-eval-harness run --model timm/vit/swin_base_patch4_window7_224 --dataset eurosat-spatial --methods knn
 
 ViT-style backbones expect a fixed spatial resolution.  Set
 ``--image-size 224`` (``bilinear`` by default; switch to
@@ -321,9 +323,9 @@ dataset tiles for any model.
 
 For supported timm ViTs, set ``model.kwargs.dynamic_img_size: true`` to interpolate positional embeddings across input sizes. Add ``model.kwargs.dynamic_img_pad: true`` to zero-pad partial patches when an input dimension is not divisible by the patch size.
 
-timm models rebuild their input convolution for any number of channels —
-they work with ``--bands all`` out of the box (pretrained
-3-channel weights are averaged / replicated as needed).
+Backbones whose input layer ``timm`` can adapt to ``in_chans`` work with ``--bands all`` when paired with a compatible normalization policy such as ``--normalization dataset`` (pretrained 3-channel weights are averaged or replicated as needed).
+
+With the default constructor setting ``input_normalization: bands_zscore``, :class:`~geo_eval_harness.models.TimmPatchBenchModel` delegates preprocessing to ``BenchModel`` so ``input.normalization`` (``--normalization``) controls scaling. Leave ``input_normalization`` at that default for comparable runs; shared ``--normalization model`` RGB statistics are populated only for 3-channel inputs when ``timm``'s pretrained config provides ``mean`` and ``std``. Setting ``model.kwargs.input_normalization`` explicitly to ``imagenet``, ``timm_default`` (both require 3 channels), or ``none`` bypasses ``input.normalization`` while the CSV ``normalization`` column still records the requested strategy (for example ``identity`` even when ``imagenet`` ran). See :ref:`input-normalization` for details.
 
 .. warning::
 
@@ -347,49 +349,49 @@ RGB-only self-supervised checkpoints from torchgeo's model hub.
 .. code-block:: console
 
    $ # Sentinel-2 RGB SSL
-   $ geo-eval-harness run --model torchgeo/resnet50_s2rgb_moco --dataset m-eurosat
-   $ geo-eval-harness run --model torchgeo/resnet18_s2rgb_seco --dataset m-eurosat --normalization model
-   $ geo-eval-harness run --model torchgeo/resnet50_fmow_gassl --dataset m-eurosat
+   $ geo-eval-harness run --model torchgeo/resnet50_s2rgb_moco --dataset eurosat-spatial
+   $ geo-eval-harness run --model torchgeo/resnet18_s2rgb_seco --dataset eurosat-spatial --normalization model
+   $ geo-eval-harness run --model torchgeo/resnet50_fmow_gassl --dataset eurosat-spatial
 
    $ # ScaleMAE on fMoW RGB
-   $ geo-eval-harness run --model torchgeo/scalemae_large_fmow --dataset m-eurosat
+   $ geo-eval-harness run --model torchgeo/scalemae_large_fmow --dataset eurosat-spatial
 
    $ # DOFA uses the selected bands' wavelengths
-   $ geo-eval-harness run --model torchgeo/dofa_base --dataset m-eurosat
+   $ geo-eval-harness run --model torchgeo/dofa_base --dataset eurosat-spatial
 
    $ # Satlas Swin-V2 (NAIP / Sentinel-2 RGB)
-   $ geo-eval-harness run --model torchgeo/swinv2b_naip_satlas_mi --dataset m-eurosat
-   $ geo-eval-harness run --model torchgeo/swinv2b_s2rgb_satlas_mi --dataset m-eurosat
+   $ geo-eval-harness run --model torchgeo/swinv2b_naip_satlas_mi --dataset eurosat-spatial
+   $ geo-eval-harness run --model torchgeo/swinv2b_s2rgb_satlas_mi --dataset eurosat-spatial
 
    $ # EarthLoc place-recognition descriptor
-   $ geo-eval-harness run --model torchgeo/earthloc_s2_resnet50 --dataset m-eurosat
+   $ geo-eval-harness run --model torchgeo/earthloc_s2_resnet50 --dataset eurosat-spatial
 
    $ # CROMA (optical Sentinel-2 ViT), Panopticon (wavelength-conditioned ViT-B/14), and DEO (Swin-B)
-   $ geo-eval-harness run --model torchgeo/croma_base --dataset m-eurosat --bands all
-   $ geo-eval-harness run --model torchgeo/panopticon --dataset m-eurosat --bands all
-   $ geo-eval-harness run --model torchgeo/deo_s2 --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model torchgeo/croma_base --dataset eurosat-spatial --bands all
+   $ geo-eval-harness run --model torchgeo/panopticon --dataset eurosat-spatial --bands all
+   $ geo-eval-harness run --model torchgeo/deo_s2 --dataset eurosat-spatial --bands all
 
    $ # DeCUR
-   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_decur --dataset m-eurosat --normalization model
+   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_decur --dataset eurosat-spatial --normalization model
    $ geo-eval-harness run --model torchgeo/resnet50_s1_all_decur --dataset sen1floods11-s1 --normalization model
 
    $ # FG-MAE
-   $ geo-eval-harness run --model torchgeo/vitb16_s2_all_fgmae --dataset m-eurosat --image-size 256
+   $ geo-eval-harness run --model torchgeo/vitb16_s2_all_fgmae --dataset eurosat-spatial --image-size 256
    $ geo-eval-harness run --model torchgeo/vitb16_s1_grd_fgmae --dataset sen1floods11-s1
 
    $ # CLOSP and GeoCLOSP
-   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_closp --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_closp --dataset eurosat-spatial --bands all
    $ geo-eval-harness run --model torchgeo/resnet50_s1_grd_geoclosp --dataset sen1floods11-s1 --bands all
 
    $ # Satlas multi-image multispectral Sentinel-2
-   $ geo-eval-harness run --model torchgeo/swinv2b_s2ms_satlas_mi --dataset m-eurosat --bands all --normalization model
+   $ geo-eval-harness run --model torchgeo/swinv2b_s2ms_satlas_mi --dataset eurosat-spatial --bands all --normalization model
 
    $ # SoftCon
-   $ geo-eval-harness run --model torchgeo/vitb14_dinov2_s2_all_softcon --dataset m-eurosat --bands all --normalization model
+   $ geo-eval-harness run --model torchgeo/vitb14_dinov2_s2_all_softcon --dataset eurosat-spatial --bands all --normalization model
    $ geo-eval-harness run --model torchgeo/vits14_dinov2_s1_grd_softcon --dataset sen1floods11-s1 --bands all
 
    $ # SeCo-Eco
-   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_seco_eco --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_seco_eco --dataset eurosat-spatial --bands all
 
 :class:`~geo_eval_harness.models.TorchGeoViTBench` uses the grid selected by ``--image-size``. It interpolates positional embeddings and zero-pads partial edge patches. Classification supports ``pool: mean``, ``cls``, and ``both``. Segmentation uses ``blocks.*`` hooks. Model-native normalization supports Sentinel-1 VV/VH and 13-band Sentinel-2 L1C weights. Other ViT weights can use dataset normalization.
 
@@ -418,22 +420,22 @@ optional ``olmoearth`` extra:
    $ pip install 'geo-eval-harness[olmoearth]'
 
    $ # OlmoEarth v1 (Nano / Tiny / Base / Large)
-   $ geo-eval-harness run --model olmoearth_nano --dataset m-eurosat
-   $ geo-eval-harness run --model olmoearth_base --dataset m-eurosat
-   $ geo-eval-harness run --model olmoearth_large --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model olmoearth_nano --dataset eurosat-spatial
+   $ geo-eval-harness run --model olmoearth_base --dataset eurosat-spatial
+   $ geo-eval-harness run --model olmoearth_large --dataset eurosat-spatial --bands all
 
    $ # OlmoEarth v1.1 (Nano / Tiny / Base)
-   $ geo-eval-harness run --model olmoearth_v1_1_nano --dataset m-eurosat
-   $ geo-eval-harness run --model olmoearth_v1_1_tiny --dataset m-eurosat
-   $ geo-eval-harness run --model olmoearth_v1_1_base --dataset m-eurosat
+   $ geo-eval-harness run --model olmoearth_v1_1_nano --dataset eurosat-spatial
+   $ geo-eval-harness run --model olmoearth_v1_1_tiny --dataset eurosat-spatial
+   $ geo-eval-harness run --model olmoearth_v1_1_base --dataset eurosat-spatial
 
    $ # OlmoEarth v1.2 (Nano / Tiny / Small / Base)
-   $ geo-eval-harness run --model olmoearth_v1_2_nano --dataset m-eurosat
-   $ geo-eval-harness run --model olmoearth_v1_2_small --dataset m-eurosat
-   $ geo-eval-harness run --model olmoearth_v1_2_base --dataset m-eurosat
+   $ geo-eval-harness run --model olmoearth_v1_2_nano --dataset eurosat-spatial
+   $ geo-eval-harness run --model olmoearth_v1_2_small --dataset eurosat-spatial
+   $ geo-eval-harness run --model olmoearth_v1_2_base --dataset eurosat-spatial
 
    $ # OlmoEarth v1.3 (Base)
-   $ geo-eval-harness run --model olmoearth_v1_3_base --dataset m-eurosat
+   $ geo-eval-harness run --model olmoearth_v1_3_base --dataset eurosat-spatial
 
 OlmoEarth v1.1 uses a **linear patch embedding** (vs. convolutional in v1),
 a single bandset per modality, and updated masking/loss functions, yielding a
@@ -518,18 +520,16 @@ The ``version`` parameter selects the weight family:
 
 .. note::
 
-   Input normalization is selected with ``--normalization``
-   (default ``dataset``). Each model receives the corresponding internal strategy through
-   :class:`~geo_eval_harness.models.BenchModel`; use ``model`` for
-   wrappers that declare pretrained input units / statistics, or ``none``
-   when a backbone owns all normalization internally. OlmoEarth normalizes each sensor itself, as described next: ``--normalization`` does not change its inputs, and its result rows record ``model_native``.
+   Input normalization is selected with ``--normalization`` (see :ref:`input-normalization`). OlmoEarth owns its preprocessing through ``handles_own_normalization = True`` and ``fixed_normalization = NormalizationStrategy.MODEL_NATIVE``, so ``--normalization`` does not change its inputs (and ``--normalization none`` is not required); result rows always record ``model_native``.
 
-   GeoBench delivers Landsat imagery (e.g. ``m-forestnet``) as uint8
+   GeoBench delivers Landsat imagery (e.g. ``forestnet``) as uint8
    [0, 255], a scale OlmoEarth's pretrained Landsat statistics (fit on real
    DN) can't match.  OlmoEarth therefore selects normalization per sensor
    (``norm_from_pretrained="auto"``, the default): Landsat is normalized with
-   dataset-specific ``BandSpec`` stats while Sentinel-2 and SAR declared in dB
-   or linear power use the pretrained normalizer. SAR bands in an undeclared
+   dataset-specific ``BandSpec`` stats while Sentinel-2 and SAR sensor groups
+   declared in dB or all in linear power use the pretrained normalizer
+   (converting an all-linear-power SAR group to dB, not mixed units per band).
+   SAR bands in an undeclared
    unit (for example So2Sat and OpenEarthMap-SAR) also use ``BandSpec``
    stats unless ``sar_log_scale`` is set. Only VV and VH backscatter bands fill
    the Sentinel-1 channels; complex parts, covariance cross-terms and VV/VH
@@ -562,7 +562,7 @@ SHA-256 verified before loading, as is a local copy passed as ``checkpoint_path`
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model sam3_encoder --dataset m-eurosat --bands red,green,blue
+   $ geo-eval-harness run --model sam3_encoder --dataset eurosat-spatial --bands red,green,blue
 
 The ViT layers bake their RoPE grid in at construction, so the encoder is built
 for one fixed input size (``input.image_size``, 224 by default) and rejects
@@ -575,7 +575,7 @@ Remote-sensing CLIP vision encoders
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model clip/skyclip_vit_b32 --dataset m-eurosat
+   $ geo-eval-harness run --model clip/skyclip_vit_b32 --dataset eurosat-spatial
 
 SkyCLIP offers ViT-B/32 and ViT-L/14 under ``clip/skyclip_vit_b32`` and ``clip/skyclip_vit_l14``. The default ``pool: proj`` returns the projected image embedding. ViTs also accept ``cls``, ``mean``, and ``both`` for pre-projection tokens. Set ``model.kwargs.normalize: true`` for unit-length embeddings.
 
@@ -594,7 +594,7 @@ code loads through ``torch.hub`` from a pinned commit of
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model anysat_base --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model anysat_base --dataset eurosat-spatial --bands all
    $ geo-eval-harness run --model anysat_base_seg --dataset sen1floods11-s2
 
 AnySat has one projector per modality, each built for a fixed band order and ground
@@ -632,7 +632,7 @@ UniverSat
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model universat_base --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model universat_base --dataset eurosat-spatial --bands all
    $ geo-eval-harness run --model universat_base_seg --dataset sen1floods11-s2 --bands all
 
 Because UniverSat's hub code also imports a top-level ``src`` package, it cannot be loaded in the same Python process as AnySat.
@@ -644,7 +644,7 @@ THOR
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model thor/base --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model thor/base --dataset eurosat-spatial --bands all
    $ geo-eval-harness run --model thor/base --dataset sen1floods11-s2 --bands all
 
 THOR embeds each band with its own patch kernel at the band's native GSD and averages the bands of a group (10 m, 20 m and 60 m Sentinel-2, Sentinel-1 VV/VH, Sentinel-1 HH/HV) into one token grid. The wrapper adapts each input as follows:
@@ -669,7 +669,7 @@ Sentinel-2 for one.  The weights come from a pinned commit of `pierreadorni/eos-
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model eosfm --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model eosfm --dataset eurosat-spatial --bands all
 
 The embedding concatenates the average-pooled last stage (320 channels) of every specialist, in
 checkpoint order: 7040 features for any input.  Each specialist gets one input built from its
@@ -724,7 +724,7 @@ RAMEN
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model ramen_base --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model ramen_base --dataset eurosat-spatial --bands all
    $ geo-eval-harness run --model ramen_base --dataset sen1floods11-s1 --bands all
 
 RAMEN has no patch embedding. It projects every pixel to a token from its channels' wavelengths or polarizations, resamples that feature map from ``input_gsd`` to ``target_gsd``, and attends over one token per pixel of the resampled grid for each modality. The wrapper adapts each input as follows:
@@ -738,29 +738,4 @@ Classification embeddings average each modality's final normed tokens and concat
 Adding a new model
 ------------------
 
-There are two contribution pathways.  **Stage 1** lets you benchmark your
-model locally and report results in a paper without opening a PR.  **Stage
-2** covers the full code contribution: exporting the class, writing tests,
-hosting weights, and submitting a PR.
-
-.. seealso::
-
-   :doc:`eval_own_model`
-      Stage 1 — evaluate your model locally and report results.
-
-   :doc:`contribute_model`
-      Stage 2 — contribute the model as a PR to the shared benchmark.
-
-.. note::
-
-   Two key patterns apply regardless of stage:
-
-   * **Do not put** ``bands`` **in the model YAML.**  The runner reads the
-     current dataset's :class:`~geo_eval_harness.datasets.BandSpec` list
-     and injects it into the constructor automatically, replacing any ``bands`` entry under ``kwargs``.
-   * Forward the constructor's ``normalization`` argument to ``BenchModel``. Wrappers that always normalize internally declare ``handles_own_normalization = True``; see :doc:`eval_own_model` for the complete pattern.
-
-For segmentation models, also pick the
-:attr:`segmentation.layers <geo_eval_harness.segmentation_probe.SegmentationProbe>`
-that the head will hook into — see :doc:`segmentation-layers` for
-verified values per timm backbone family.
+Follow :doc:`eval_own_model` to wrap a model and benchmark it locally. If you also want other users to find it with ``geo-eval-harness models``, the same guide shows how to :ref:`add it to the catalog <contrib-integrate>`.

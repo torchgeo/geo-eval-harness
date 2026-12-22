@@ -18,7 +18,7 @@ Models that need optional dependencies require the corresponding extra, such as 
 Start with existing linear-probe benchmark results in `results/models/`. Extract probabilities once per dataset, selecting the best compatible linear-probe row:
 
 ```bash
-python experiments/cleanlab/cleanlab_extract_probs.py --dataset m-eurosat --verbose
+python experiments/cleanlab/cleanlab_extract_probs.py --dataset eurosat-spatial --verbose
 ```
 
 The extractor accepts `--results results/all_results.csv` for a legacy combined CSV, or another results directory. It fits the probe on train+val at the recorded `best_c` and saves `results/cleanlab/probs/<dataset>__<model>_{train,test}.npz`. Existing train/test artifact pairs are skipped unless `--force` is supplied. Use `--device cpu`, `--batch-size`, and `--num-workers` as needed.

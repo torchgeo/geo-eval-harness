@@ -2,6 +2,32 @@
 
 Guidelines for AI coding agents working in the geo-eval-harness repository.
 
+## Task Index
+
+Use these repository-relative guides and files as the authoritative reference for each task:
+
+- **Run an experiment or configure YAML:** start with [Quickstart](docs/user/quickstart.rst), [Configuration](docs/user/configuration.rst), and the runnable examples in [docs/examples/](docs/examples/) ([image-run.yaml](docs/examples/image-run.yaml), [profile.yaml](docs/examples/profile.yaml), [flops.yaml](docs/examples/flops.yaml)).
+- **Interpret metrics, CSVs, and resume keys:** read [Methodology](docs/user/methodology.rst) and [Results format](docs/user/results-format.rst).
+- **Check installation and optional extras:** read [Installation](docs/user/installation.rst) and [pyproject.toml](pyproject.toml).
+- **Evaluate your own model privately:** follow [Run your own model with the harness](docs/user/eval_own_model.rst) and start from [contrib_template.py](src/geo_eval_harness/models/contrib_template.py).
+- **Add a model to the repository catalog:** follow [Add your model to the catalog](docs/user/eval_own_model.rst#add-your-model-to-the-catalog) (in the same unified guide), check [Segmentation layers](docs/user/segmentation-layers.md) and [Models](docs/user/models.rst), and use the model PR template at [.github/PULL_REQUEST_TEMPLATE/add_model.md](.github/PULL_REQUEST_TEMPLATE/add_model.md).
+- **Add a dataset:** follow [Add a Dataset](docs/user/contribute_dataset.rst) and check [Datasets](docs/user/datasets.rst).
+- **Inspect full benchmark studies:** browse [experiments/](experiments/), including [run_main_experiments.py](experiments/run_main_experiments.py) and [run_handcrafted.py](experiments/run_handcrafted.py).
+
+## Adding models and datasets
+
+### Adding a model (private vs. catalog)
+
+- **Private evaluation (stop after local CSVs):** copy [contrib_template.py](src/geo_eval_harness/models/contrib_template.py), subclass `BenchModel`, and implement `_forward_patch_features` (leave `forward_patch_features` intact so normalization runs once). Point `model.target` in a local YAML file at your class, set `output.directory` to a scratch folder outside `results/`, check the config with `--dry-run`, and verify loaded checkpoint weights against the upstream encoder before trusting scores.
+- **Catalog contribution:** move the wrapper into `src/geo_eval_harness/models/`, export the class alphabetically in `src/geo_eval_harness/models/__init__.py`, and add a packaged preset at `src/geo_eval_harness/conf/model/<selector>.yaml`. Remove `model.target` from your run YAML so packaged preset defaults apply. Pretrained weights must download automatically from a public URL without authentication and be verified with a SHA-256 checksum; on Hugging Face, also pin to a full commit hash via `geo_eval_harness.hub.fetch_pinned_file`. If the model needs new dependencies, declare an optional extra under `[project.optional-dependencies]` in `pyproject.toml`, add it to `all`, keep imports lazy inside the wrapper, and run `uv lock`.
+- **Model tests and docs:** add fast offline tests (`pretrained=False`, real dataset `BandSpec` lists, exact `(B, K)` output shapes, rejected bands/normalizations, and `SegmentationProbe` checks for spatial models) plus a `@pytest.mark.slow` checkpoint-parity test in `tests/test_<model>.py`. Update `docs/user/models.rst`, `docs/api/models.rst`, and `docs/user/changelog.rst`, commit benchmark rows only to `results/models/<model name>.csv`, and complete [.github/PULL_REQUEST_TEMPLATE/add_model.md](.github/PULL_REQUEST_TEMPLATE/add_model.md).
+
+### Adding a dataset
+
+- **Wrapper and registration:** subclass `BenchDataset` (or `_V1Dataset` / `_V2Dataset`) in `src/geo_eval_harness/datasets/`, returning raw `float32` image tensors that honor the requested band order (keeping classification labels and segmentation masks in their integer target dtypes). Register the entry in `_REGISTRY_SPEC` inside `src/geo_eval_harness/datasets/loading.py` and export the class name alphabetically in `src/geo_eval_harness/datasets/__init__.py` without a top-level import.
+- **Download, band stats, and geography:** connect `DatasetEntry.download` to an existing target, a new `download_<name>` function in `src/geo_eval_harness/download.py`, or `_V2_SOURCES` plus checksums for V2. After downloading into `data/`, measure train-split stats with `scripts/compute_band_statistics.py` (pass `--ignore-index <value>` when segmentation masks mark nodata pixels, and copy only `mean`, `std`, `min`, `max` so optical `wavelength_um` and any confirmed `unit` stay intact). Generate and commit both `<name>.json` and `index.json` under `src/geo_eval_harness/_static/_dataset_geography/` via `scripts/extract_dataset_geography.py` (if the dataset has no coordinates, add its confirmed reason to `NO_GEO` in `src/geo_eval_harness/geography.py` first).
+- **Dataset tests and docs:** add offline unit tests with tiny local fixtures in `tests/test_<dataset>.py`, add split counts to `EXPECTED_SIZES` in `tests/test_split_sizes.py`, and run the downloaded-data check locally (for example `pytest --no-cov tests/test_split_sizes.py -m slow -k eurosat-spatial`, replacing `eurosat-spatial` with your dataset name). Run a scratch `--output-dir` smoke test without modifying tracked CSVs under `results/models/`, and update `docs/user/datasets.rst`, `docs/api/datasets.rst`, and `docs/user/changelog.rst`.
+
 ## Project Overview
 
 **geo-eval-harness** is a Python benchmarking framework for evaluating geospatial foundation models on GeoBench datasets (V1 and V2). It uses PyTorch and strict Pydantic configuration with explicit CLI flags and YAML, and provides KNN-5, linear probing, and segmentation (mIoU) evaluation with bootstrapped confidence intervals. Legacy `key=value` and `+key=value` overrides are rejected.
@@ -16,6 +42,7 @@ Guidelines for AI coding agents working in the geo-eval-harness repository.
 ```
 src/geo_eval_harness/        # Main source package (importable as geo_eval_harness)
   ├── cli.py               # Unified CLI: run/models/datasets/download/profile/flops
+  ├── commands/            # Lazy command handlers, runtimes, and argument definitions
   ├── main.py              # Benchmark runner (classification + segmentation)
   ├── config/              # Python schemas, preset resolution, and catalog discovery
   ├── resume.py            # config_hash-based resume/skip logic
@@ -44,7 +71,9 @@ pyproject.toml             # Project config, dependencies, tool settings
 
 ### Where scripts belong
 
-`experiments/` holds runnable benchmark studies and the analysis specific to them, along with the GPU job runners they share (`_runner.py` for the classification studies, `_seg_sweep_common.py` for the segmentation sweeps). A study imports its runner as a plain sibling module (`from _runner import ...`) and is invoked as a file, for example `python experiments/run_main_experiments.py --devices 0 1`.
+Use the `geo-eval-harness` CLI for single-model, YAML-configured, and scratch experiments. In contrast, `experiments/` holds full runnable benchmark studies and their analysis, along with the GPU job runners they share (`_runner.py` for classification studies, `_seg_sweep_common.py` for segmentation sweeps). A study imports its runner as a plain sibling module (`from _runner import ...`) and is invoked as a file, for example `python experiments/run_main_experiments.py --devices 0 1`.
+
+Do not run full study scripts casually. For example, `python experiments/run_main_experiments.py --help` accepts only `--devices`; it has no `--dry-run` or dataset filter and launches every configured model across all registered datasets. Where a study script supports bounded runs (such as `experiments/run_handcrafted.py`, which accepts `--datasets`, `--levels`, `--output-dir`, and `--dry-run`), check `--help` first and pass a scratch output directory.
 
 `scripts/` holds everything that maintains the repository rather than producing benchmark numbers: dataset preparation, diagnostics, and results generation. These are standalone entry points run as `python scripts/<name>.py`.
 
@@ -102,18 +131,23 @@ Use American English spelling (e.g. `meter`, `center`, `normalize`, `color`) in 
 
 ## Environment Setup
 
-Two supported workflows — pick **one** (they manage *separate* environments):
+Pick **one** supported environment workflow, because they manage *separate* environments:
 
 ```bash
-# Option A — uv (the README's canonical path). Creates and manages its own .venv and ignores any active conda env. Run tools via `uv run …`:
+# Option A: uv (canonical checkout workflow). Creates and manages .venv and ignores any active conda env:
 uv sync --extra dev
 
-# Option B — conda (matches the Makefile). Create the env with `make install`, then install editable:
+# Option B: conda (via Makefile). Creates the geo-eval-harness conda env and already installs editable with [dev]:
+make install
 conda activate geo-eval-harness
+
+# Option C: existing activated venv or conda environment with pip:
 pip install -e ".[dev]"
 ```
 
-> Note: `uv sync` always uses its own `.venv`, so a preceding `conda activate` does **not** change what `uv sync` installs into.
+With Option A (`uv sync`), prefix CLI and tool commands (`geo-eval-harness`, `pytest`, `ruff`, `ty`, `pre-commit`) with `uv run` or activate `.venv` so you invoke the checkout environment. With Option B or C in an activated environment, run those commands directly without `uv run`. Because `uv sync` targets `.venv` by default, a preceding `conda activate` does not change what `uv sync` installs into.
+
+> Note: `uv sync` installs only the extras passed in that single command and removes unlisted extras, so combine extras in one call (for example `uv sync --extra dev --extra olmoearth`).
 
 ## Build/Lint/Test Commands
 
@@ -124,7 +158,7 @@ pytest                                    # Unit + offline toy integrations, wit
 pytest -m integration                     # Only offline integration tests
 pytest tests/test_model_settings.py -v     # Run a single test file
 pytest tests/test_model_settings.py::test_model_config_rejects_unknown_fields -v
-pytest -k "m-eurosat" -v                  # Run tests matching a pattern
+pytest -k "eurosat-spatial" -v            # Run tests matching a pattern
 pytest --no-cov                           # Skip coverage for faster iteration
 pytest -m slow                            # Only downloaded-data/weight tests
 pytest -m accuracy_check                  # Only model accuracy baselines
@@ -139,62 +173,87 @@ Only optional real-data tests skip for missing datasets. V1 slow tests use the J
 
 ### Linting and Formatting
 
+Prefix these commands with `uv run` when using Option A (`.venv` not activated), or run them directly in an activated pip/conda environment:
+
 ```bash
-ruff check .           # Check for lint errors
-ruff check . --fix     # Auto-fix lint errors
-ruff format .          # Format code
-uv run ty check        # Type check
-pre-commit run -a      # Everything CI runs (what `make lint` invokes)
+ruff check .                   # Check for lint errors
+ruff check . --fix             # Auto-fix lint errors
+ruff format .                  # Format code
+ty check                       # Type check
+pre-commit run --all-files     # Lint, format, ty, vulture, explicit-except, and uv-lock hooks (what `make lint` invokes)
 ```
 
-Pre-commit also runs a local `uv-lock` hook, so editing `pyproject.toml` without re-locking fails CI. Run `uv lock` (or `pre-commit run -a`) after any dependency change.
+`pre-commit` covers the repository's lint, formatting, type-checking, dead-code (`vulture`), `explicit-except`, and `uv-lock` hooks, not all of CI. GitHub Actions (`.github/workflows/ci.yaml`) also runs the cross-platform `pytest` matrix, `geography` tests, `install` smoke tests, `uv audit --locked`, wheel packaging checks, and `lowest-direct` dependency resolution.
 
-A second local hook, `explicit-except`, rejects any `except` clause that does not carry a `# allow-except: <reason>` comment. This is the mechanism behind the "no bare-`Exception` catches" rule below — when a recovery path is genuinely correct, annotate it, for example `except PackageNotFoundError:  # allow-except: source-only imports before package installation`.
+Pre-commit runs a local `uv-lock` hook, so editing `pyproject.toml` without re-locking fails CI. Run `uv lock` (or `pre-commit run --all-files`) after any dependency change.
+
+A second local hook, `explicit-except`, rejects any `except` clause that does not carry a `# allow-except: <reason>` comment. This is the mechanism behind the "no bare-`Exception` catches" rule below; when a recovery path is genuinely correct, annotate it, for example `except PackageNotFoundError:  # allow-except: source-only imports before package installation`.
 
 ### Downloading Datasets
 
+Download only the dataset required by your run (for example, `eurosat-spatial` for the first run below, stored under `data/eurosat/`):
+
 ```bash
-geo-eval-harness download geobench_v1                       # GeoBench V1 -> data/classification_v1.0_wds/
-geo-eval-harness download geobench_v2                       # all benchmark V2 datasets -> data/geobenchv2/<name>
-geo-eval-harness download geobench_v2 --datasets benv2,burn_scars  # subset
-geo-eval-harness download eurosat                           # torchgeo EuroSAT -> data/eurosat
-geo-eval-harness download resisc45                          # torchgeo RESISC45 -> data/resisc45
+geo-eval-harness download eurosat-spatial
 ```
+
+For other benchmarks, fetch individual datasets by name (for example `geo-eval-harness download resisc45` or `geo-eval-harness download burn_scars pastis flair2`). Optional bulk downloads such as `geo-eval-harness download geobench_v2` fetch every benchmark V2 dataset into `data/geobenchv2/<name>`, so add `--datasets flair2` if you only need one V2 dataset.
+
+Note that `eurosat-spatial` (torchgeo EuroSAT under `data/eurosat/`) and `m-eurosat` (GeoBench V1 under `data/classification_v1.0_wds/`, downloaded with `geo-eval-harness download m-eurosat` or `geo-eval-harness download geobench_v1 --datasets m-eurosat`) are distinct datasets. Therefore, check the command or YAML file you plan to run and download the dataset it names.
 
 ### Running the Benchmark
 
+In a repository checkout, default outputs append to tracked reference CSVs under `results/models/<model name>.csv` and `results/compute_cost.csv`. Therefore, pass a scratch `--output-dir` (such as `outputs/quickstart`) for local and exploratory runs so tracked files stay untouched. Prefix commands with `uv run` if you installed with `uv sync` and have not activated `.venv`.
+
+Assuming `eurosat-spatial` is already downloaded above, validate the configuration without loading weights or data and run RCF (which requires no pretrained weights):
+
 ```bash
-# Basic usage
-geo-eval-harness run --model timm/resnet50 --dataset m-eurosat
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart --dry-run
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart
+```
 
-# Quick eval (skip linear probing, minimal bootstrap)
-geo-eval-harness run --model rcf --dataset m-eurosat --methods knn --bootstrap-samples 100
+After this run completes, inspect `outputs/quickstart/models/rcf.csv`. For `eurosat-spatial`, the `knn5` and `linear` rows report `metric_name: accuracy`, where `metric_value` is the fraction of test images classified correctly and `ci_lower`/`ci_upper` give the 95% bootstrap confidence bounds. See [Results format](docs/user/results-format.rst) for the full schema.
 
-# Linear-only evaluation
-geo-eval-harness run --model rcf --dataset m-eurosat --methods linear
+Optional follow-up commands on `eurosat-spatial`:
 
-# Resume a previously interrupted run (skips completed experiments)
-geo-eval-harness run --config docs/examples/image-run.yaml --resume
+```bash
+# Resume an interrupted run into the same scratch directory (skips completed matching rows)
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --output-dir outputs/quickstart --resume
 
-# Evaluate segmentation datasets (V2)
-geo-eval-harness run --model timm/resnet50 --dataset burn_scars --dataset pastis --dataset flair2
+# Run from the checkout example YAML (timm/resnet50 on eurosat-spatial; writes outputs/quickstart/models/resnet50.csv)
+geo-eval-harness run --config docs/examples/image-run.yaml --output-dir outputs/quickstart --dry-run
+geo-eval-harness run --config docs/examples/image-run.yaml --output-dir outputs/quickstart --resume
 
-# Select specific GPU device
-geo-eval-harness run --model rcf --dataset m-eurosat --device cuda:1
+# Run only KNN (with minimal bootstrap) or only linear probing
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --methods knn --bootstrap-samples 100 --output-dir outputs/quickstart
+geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 8 --methods linear --output-dir outputs/quickstart
+```
 
-# Measure per-sample compute cost (GFLOPs, params, throughput) -> results/compute_cost.csv
-geo-eval-harness flops --model timm/resnet50
+Filenames under `models/` use each preset's YAML `name` field rather than its selector path, so `timm/resnet50` writes `outputs/quickstart/models/resnet50.csv`. To target a specific GPU on a multi-GPU machine, pass `--device cuda:1`.
 
-# Measure a fixed real batch -> JSON stdout
-geo-eval-harness profile --model rcf --dataset m-eurosat --device cpu
+Optional V2 segmentation run (download all three datasets first):
+
+```bash
+geo-eval-harness download burn_scars pastis flair2
+geo-eval-harness run --model timm/resnet50 --dataset burn_scars --dataset pastis --dataset flair2 --output-dir outputs/seg-smoke
+```
+
+Optional compute-cost and batch-profiling commands:
+
+```bash
+# Measure per-sample compute cost (GFLOPs, params, throughput) -> outputs/quickstart/compute_cost.csv
+geo-eval-harness flops --model timm/resnet50 --output-dir outputs/quickstart
+
+# Measure a fixed real batch -> JSON stdout (or profile.json under --output-dir)
+geo-eval-harness profile --model rcf --dataset eurosat-spatial --device cpu
 ```
 
 ## Configuration Architecture
 
 - The installed CLI, `python -m geo_eval_harness`, and `python -m geo_eval_harness.cli` dispatch the same commands. Do not reintroduce a legacy override parser or a second configuration engine.
-- `config/` groups Python configuration code; `conf/` contains packaged YAML. `config/run.py` defines `RunConfig` and `load_run_config`; `config/schema.py` holds shared configuration sections and safe YAML loading. Unknown fields, duplicate YAML keys, and wrong types are errors. Profile and FLOPs have their own typed schemas.
-- Benchmark commands declare flags in `commands/<name>_arguments.py` and dispatch directly through `commands.<name>` from `cli.py`. The run handler is `commands/_run.py`, with execution in `commands/_run_runtime.py`.
-- A run selects `model: {name: rcf}` or a custom `model: {name: my-model, target: my_package.MyModel, kwargs: {...}}`. Presets in `conf/model/` use `name`, `target`, `seed_from_run`, `kwargs`, `input`, `classification`, `segmentation`, and `dataset_overrides`. Metadata is never a constructor kwarg.
+- `config/` groups Python configuration code; `conf/` contains packaged YAML. `config/run.py` defines `RunConfig` and `load_run_config`; `config/schema.py` holds shared configuration sections and safe YAML loading. Unknown fields, duplicate YAML keys, and wrong types are errors. Profile and FLOPs have their own typed schemas (`config/profile.py` and `config/flops.py`).
+- `run`, `profile`, and `flops` declare CLI flags in `commands/<name>_arguments.py`, while `download`, `models`, and `datasets` declare their small argument sets in `cli.py`. Command entry points are lazily exposed via `commands/__init__.py` and dispatch to `commands/_<name>.py` with execution in `commands/_<name>_runtime.py` (`run`, `download`, `profile`, `flops`).
+- A run selects a packaged preset with `model: {name: rcf}` (or `timm/resnet50`, matching the relative path under `conf/model/` without `.yaml`), or a custom class with `model: {name: my-model, target: my_package.MyModel, kwargs: {...}}`. Setting `model.target` bypasses packaged preset defaults even if `model.name` matches a catalog preset. Presets in `conf/model/` are validated by `ModelPreset` in `config/presets.py` and support `name`, `target`, `flops_band_config`, `seed_from_run`, `supports_model_normalization`, `supported_datasets`, `kwargs`, `input`, `classification`, `segmentation`, and `dataset_overrides`. The preset's `name` field sets the CSV label and default `results/models/<name>.csv` filename (which can differ from the selector path, as with `timm/resnet50` -> `resnet50`). Metadata is never a constructor kwarg.
 - Preserve precedence: built-in defaults < model preset < preset's dataset defaults < explicit YAML < explicit flags. Use unset-aware serialization; explicit `false`, `null`, and `[]` must not be replaced by defaults.
 - `resolve_run_config` resolves effective settings per dataset. `build_model` receives runtime `BandSpec` objects and empirical-RCF datasets explicitly; never serialize them into YAML. Existing timm/RCF model dataclasses remain construction boundaries, not a competing configuration system.
 - Optional model dependencies stay lazy. Catalogs, schemas, and dry runs must not load weights or dataset samples.
@@ -202,31 +261,17 @@ geo-eval-harness profile --model rcf --dataset m-eurosat --device cpu
 ## Results Layout & Resume
 
 - Each model writes to its own `results/models/<model name>.csv` (not one shared file), so re-running one model only touches that file. Rows are appended, never rewritten in place.
-- `--resume` skips a (dataset, method, bands, normalization, ...) combo only if an existing row's `config_hash` matches the current run's config. Changing a hashed config field invalidates the match. Classification hashes do not cover the `segmentation` section. Additive `profile` and `intrinsic_dim` settings do not invalidate equivalent classification results; their own metric completeness is checked separately.
-- One-time, hardware-dependent measurements (`geo-eval-harness flops`, intrinsic-dimension probes) live in their own side files — `results/compute_cost.csv`, `results/profiles/<model name>.csv`, and `results/intrinsic_dim/<model name>.csv` — so a routine metrics rerun doesn't touch them. Few-shot episodes go to `results/few_shot/<model name>.csv`, keyed additionally by `shots` and `episode_seed`.
+- `--resume` skips a `(dataset, method, bands, normalization, ...)` combo only if an existing row's `config_hash` matches the current run's config. Changing a hashed config field invalidates the match. Classification hashes do not cover the `segmentation` section. Additive `profile` and `intrinsic_dim` settings do not invalidate equivalent classification results; their own metric completeness is checked separately.
+- `config_hash` hashes configuration values only; it does not inspect wrapper code changes or checkpoint file contents at the same path. After editing model code or replacing a checkpoint file, write to a new `--output-dir` or pass `--no-resume`.
+- `run` skips `profile` and `intrinsic_dim` for segmentation datasets. For classification, profiles use a training batch from each dataset, and intrinsic-dimension and feature-spectrum estimates use each selected split. Use a fresh `--output-dir` or `--no-resume` after changing profile timing or `intrinsic_dim.max_samples`; those settings are not hashed. Few-shot episodes go to `results/few_shot/<model name>.csv`, keyed additionally by `shots` and `episode_seed`.
 - `--output-dir` / `output.directory` sets one root for all command outputs. Image runs use `models/`, `profiles/`, `intrinsic_dim/`, and `few_shot/` beneath it; `flops` uses `compute_cost.csv`. `--output` / `output.file` overrides the root and combines image-run measurements in one CSV, except that `--output-dir` without `--output` overrides a YAML `output.file`. Standalone `profile` defaults to JSON stdout, or writes `profile.json` under an explicit root.
 - Don't hand-edit `config_hash`/`KEY_COLS` logic without checking `resume.py`'s docstring first; it's easy to silently invalidate every existing row across `results/models/`.
 
 ## Datasets
 
-All datasets are loaded from `./data/<canonical-subdir>` relative to the current working directory (no env vars, no overrides — keep it simple).
+All datasets are loaded from `./data/<canonical-subdir>` relative to the current working directory (no env vars, no overrides). GeoBench V1 datasets use the `m-` prefix (for example `m-eurosat` under `data/classification_v1.0_wds/`), while GeoBench V2 datasets (under `data/geobenchv2/`) and standalone torchgeo / Hugging Face datasets (such as `eurosat-spatial` under `data/eurosat/`) use no `m-` prefix.
 
-### GeoBench V1 (Classification) - use `m-` prefix
-`m-eurosat`, `m-forestnet`, `m-so2sat`, `m-pv4ger`, `m-brick-kiln`, `m-bigearthnet`
-
-### GeoBench V2 (Classification)
-`benv2`, `treesatai`, `so2sat`, `forestnet`
-
-### GeoBench V2 (Segmentation)
-`burn_scars`, `caffe`, `cloudsen12`, `dynamic_earthnet`, `flair2`, `fotw`, `kuro_siwo`, `pastis`, `spacenet2`, `spacenet7`
-
-### Standalone classification (torchgeo / Hugging Face)
-`eurosat`, `eurosat-spatial`, `eurosat-sar`, `eurosat-sar-spatial`, `resisc45`, `ucmerced`, `aid`, `infrabench-cls`, `eurosat-l`, `eurosat-l-spatial`, `bigearthnet-l`, `lc100-l`
-
-### Standalone segmentation (torchgeo / Hugging Face)
-`hotosm_buildings`, `openearthmap-sar`, `open_cities`, `loveda`, `sen1floods11-s1`, `sen1floods11-s2`, `bright-post-sar`, `bright-post-sar-rgb`, `oscd-post`, `planteur`, `planteur_loio_guadeloupe`, `planteur_loio_martinique`, `planteur_loio_guyane`, `planteur_loio_reunion`, `planteur_loio_mayotte`
-
-**Note:** V1 datasets use the `m-` prefix (e.g., `m-eurosat`), V2 datasets use no prefix. `geo-eval-harness datasets` prints the registry, which is the authoritative list.
+Do not rely on a copied list here. Query the live catalog with `geo-eval-harness datasets` (or `geo-eval-harness datasets <name>` for task metadata), inspect `_REGISTRY_SPEC` in [loading.py](src/geo_eval_harness/datasets/loading.py) for the authoritative registry and download targets, and see [Datasets](docs/user/datasets.rst) for splits, bands, and licenses.
 
 ## Code Style Guidelines
 
@@ -280,7 +325,8 @@ def get_datasets(
     interpolation: str = "bilinear",
     bands: str | Iterable[str] | None = "rgb",
     time_steps: int | None = None,
-) -> tuple: ...
+    shuffle_train: bool = True,
+) -> tuple[Any, ...]: ...
 ```
 
 ### Documentation Style (Google-style)
@@ -364,29 +410,23 @@ Implement `_forward_patch_features`, not the public `forward_patch_features`: th
 Every test should catch a regression the existing suite would miss. Before adding one, name that regression and check whether an existing test or parametrization already covers it; if so, add a case there instead of a new test. Prefer one representative case over a large parameter grid when the extra cases exercise the same code path. Don't add tests that pin superseded behavior, such as old hash values, retired formats, or proof that legacy rows are rejected. When a change makes an existing assertion obsolete, update or delete it rather than rewriting it to check the old behavior a different way.
 
 ```python
-class TestGeoBenchDatasetBasics:
-    def test_dataset_initialization(self, geobench_root):
-        bench = get_bench_dataset_class("m-eurosat")()
-        dataset = bench.get_dataset("train", bands=tuple(bench.rgb_bands))
-        assert len(dataset) > 0
-
-    @pytest.mark.parametrize("dataset_name", ["m-eurosat", "m-forestnet"])
-    def test_dataset_loads(self, geobench_root, dataset_name):
-        bench = get_bench_dataset_class(dataset_name)()
-        dataset = bench.get_dataset("train", bands=tuple(bench.rgb_bands))
-        assert len(dataset) > 0, f"{dataset_name} has no samples"
+@pytest.mark.slow
+@pytest.mark.parametrize("dataset_name", ["eurosat-spatial", "flair2"])
+def test_rgb_sample(dataset_name):
+    require_dataset_data(dataset_name)
+    bench = get_bench_dataset_class(dataset_name)()
+    sample = bench.get_dataset("train", bands=tuple(bench.rgb_bands))[0]
+    assert sample["image"].shape[0] == len(bench.rgb_bands)
 ```
 
 ## Key Dependencies
 
-Core (see `pyproject.toml` for the authoritative list): `einops>=0.8`, `filelock>=3.12`, `geobenchv2>=0.9`, `geopandas>=0.14`, `h5py>=3.8`, `huggingface-hub>=0.20`, `lazy-loader>=0.4`, `numpy>=1.24`, `pandas>=2`, `pillow>=13`, `pyarrow>=14`, `pydantic>=2.10`, `pyyaml>=6.0.1`, `rasterio>=1.3`, `safetensors>=0.4`, `scikit-learn>=1.4.2`, `segmentation-models-pytorch>=0.5`, `shapely>=2.0.4`, `tacoreader>=0.5.6`, `timm>=1.0.20`, `torch>=2.6`, `torchgeo>=0.10.1,<0.11`, `torchid>=0.7.0`, `torchmetrics>=1.4`, `torchvision>=0.21`, `tqdm>=4.66`, `transformers[torch]>=5.14` (SAM 3 encoder and the DPT segmentation head).
-
-Optional extras (`pip install 'geo-eval-harness[extra]'`, or `[all]` for every extra): `dev`, `docs`, `lora`, `olmoearth`. TerraTorch requires the separate source installation in `docs/user/installation.rst`. Optional model wrappers import their dependencies lazily — don't add a top-level import for one at module scope.
+Core runtime dependencies and their version bounds live in `[project.dependencies]` in [pyproject.toml](pyproject.toml) (and locked versions in `uv.lock`). Optional extras live under `[project.optional-dependencies]` (`dev`, `docs`, `lora`, `olmoearth`, plus `all`). TerraTorch requires the separate source installation in [Installation](docs/user/installation.rst). Optional model wrappers import their dependencies lazily inside methods or `__init__`; do not add top-level imports for optional extras at module scope.
 
 ## Common Gotchas
 
 1. **Data lives at `data/`**: Always `data/<canonical-subdir>/` from CWD. No env vars, no overrides. V1 uses the pinned `calebrob6/geobenchv1-webdataset` JSON mirror with archive SHA-256 checks. Pickle metadata is not supported.
 2. **No documentation for refactoring**: Don't create docs for internal refactors.
-3. **Tests need data**: Tests skip if `data/classification_v1.0_wds` / `data/geobenchv2` / `data/eurosat` aren't on disk.
+3. **Offline vs. downloaded tests**: Default `pytest` runs unit, offline `integration`, and `geography` tests without downloaded datasets or pretrained weights. Only `-m slow` and `-m accuracy_check` require downloaded data or weights (and optional slow real-data tests skip when their dataset directory under `data/` is absent).
 4. **Model reinitialization**: Models are reinitialized per-dataset to handle varying input channels.
 5. **V1 vs V2 datasets**: V1 uses `m-` prefix, V2 uses no prefix.

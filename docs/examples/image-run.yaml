@@ -1,10 +1,10 @@
 # Core image benchmark configuration (schema version 1).
-# Every field below is explicit with its default value. Omit fields to inherit model/dataset defaults.
+# Omit fields to inherit model and dataset defaults.
 schema_version: 1
 model:
   name: timm/resnet50
 datasets:
-  - m-eurosat
+  - eurosat-spatial
 input:
   bands: rgb
   partition: default
@@ -35,7 +35,7 @@ segmentation:
   weight_decay: 0.0
   head_dropout: 0.0
   early_stopping_patience: null
-  layers: []
+  # Omit layers to inherit the model preset's spatial layers. An empty list clears them.
   learning_rate: 1e-3
   epochs: 10
   batch_size: 64
