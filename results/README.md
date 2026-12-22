@@ -8,7 +8,7 @@ For full `EvaluationResult` column schemas, normalization strategy names, method
 
 Model rankings are published on the [SatML leaderboard](https://research.taylorgeospatial.org/satml-leaderboard/).
 
-The V2 `forestnet` accuracy, few-shot, and intrinsic-dimension rows in these tables were measured on the original GEO-Bench V2 archive. They do not measure performance on the clean ForestNet rebuild used by the harness. V1 `m-forestnet` is a separate dataset.
+V2 `forestnet` KNN-5 and linear probe accuracy use the clean rebuild. SAM 3 has no clean ForestNet accuracy rows because its gated checkpoint was unavailable for the rerun. The few-shot and intrinsic-dimension rows use the original GEO-Bench V2 archive. V1 `m-forestnet` is a separate dataset.
 
 | Path | Description |
 | --- | --- |
