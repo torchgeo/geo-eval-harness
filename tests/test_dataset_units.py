@@ -50,6 +50,13 @@ def test_burn_scars_no_data_is_ignored() -> None:
     assert BurnScars.num_classes == 2
 
 
+def test_pastis_void_is_ignored() -> None:
+    mask = torch.tensor([[0, 18, 19], [19, 1, 0]])
+    result = PASTIS().canonicalize_sample({"image": torch.zeros(16, 2, 3), "mask": mask})
+    torch.testing.assert_close(result["mask"], torch.tensor([[0, 18, 255], [255, 1, 0]]))
+    assert PASTIS.num_classes == 19
+
+
 def test_treesatai_sentinel1_is_decoded_to_signed_db() -> None:
     aerial = torch.full((4, 2, 2), 200.0)
     stored = torch.tensor([[[65526.0, 0.0], [3.0, 32767.0]], [[65523.0, 65516.0], [55537.0, 9.0]]])

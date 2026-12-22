@@ -249,7 +249,7 @@ CLI name             #cls   bands notes                                        C
 ``flair2``           13     5     aerial RGB + NIR + elevation                 :class:`~geo_eval_harness.datasets.FLAIR2`
 ``fotw``             3      4     Fields of the World; unknown (3) ignored     :class:`~geo_eval_harness.datasets.FieldsOfTheWorld`
 ``kuro_siwo``        3      3     SAR ``vv`` / ``vh`` + DEM; no-data ignored   :class:`~geo_eval_harness.datasets.KuroSiwo`
-``pastis``           20     16    Sentinel-2 + Sentinel-1 (multi-modal)        :class:`~geo_eval_harness.datasets.PASTIS`
+``pastis``           19     16    Sentinel-2 + Sentinel-1; void (19) ignored   :class:`~geo_eval_harness.datasets.PASTIS`
 ``spacenet2``        2      9     WorldView 8-band + pan                       :class:`~geo_eval_harness.datasets.SpaceNet2`
 ``spacenet7``        2      3                                                  :class:`~geo_eval_harness.datasets.SpaceNet7`
 ==================== ====== ===== ============================================ ==============================================================
