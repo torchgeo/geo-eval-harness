@@ -9,6 +9,7 @@ import pytest
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from timm.layers import PatchEmbed
 from torch.utils.data import DataLoader, TensorDataset
 from torchmetrics.functional.classification import (
     multiclass_confusion_matrix,
@@ -302,6 +303,17 @@ def test_frozen_features_reorders_torchvision_swin_stage() -> None:
     with torch.no_grad():
         expected = model.features[:2](images).permute(0, 3, 1, 2)
     with FrozenSegmentationFeatures(model, SegmentationConfig(layers=["features.1"])) as extract:
+        features, _ = extract(images)
+    torch.testing.assert_close(features, [expected])
+
+
+def test_frozen_features_accepts_timm_channels_last_format() -> None:
+    embed = PatchEmbed(img_size=12, patch_size=2, embed_dim=8, output_fmt="NHWC")
+    model = nn.Sequential(embed)
+    images = torch.randn(1, 3, 12, 12)
+    with torch.no_grad():
+        expected = embed(images).permute(0, 3, 1, 2)
+    with FrozenSegmentationFeatures(model, SegmentationConfig(layers=["0"])) as extract:
         features, _ = extract(images)
     torch.testing.assert_close(features, [expected])
 

@@ -1,6 +1,7 @@
 """Frozen spatial feature extraction for the sampled-pixel segmentation probe."""
 
 import math
+from enum import Enum
 from numbers import Real
 from typing import Self
 
@@ -83,7 +84,7 @@ def _layer_format(name: str, model: nn.Module) -> str | None:
         module = model.get_submodule(name)
         fmt = getattr(module, "output_fmt", None)
         if fmt is not None:
-            return str(fmt)
+            return str(fmt.value if isinstance(fmt, Enum) else fmt)
         if isinstance(module, SwinTransformer):
             relative = path.removeprefix(f"{name}.") if name else path
             parent, _, _ = relative.rpartition(".")
