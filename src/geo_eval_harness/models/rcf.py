@@ -8,7 +8,7 @@ The MOSAIKS-style extractor is adapted from ``torchgeo.models.RCF``.
 :class:`RCFBench` exposes it through the benchmark interface.
 """
 
-from collections.abc import Sized
+from collections.abc import Callable, Sized
 from dataclasses import dataclass
 from typing import Any, cast, override
 
@@ -194,17 +194,20 @@ class RCF(nn.Module):
 
 
 class _NormalizingDatasetView(Dataset[dict[str, Any]]):
-    """Wraps a benchmark dataset so ``__getitem__`` returns z-scored images.
+    """Wraps a benchmark dataset so ``__getitem__`` applies a normalization callable.
 
     Used by :class:`RCFBench` empirical mode so the patches sampled to seed
     the ZCA-whitened filter bank live in the same distribution as the inputs
     that :meth:`BenchModel.normalize_inputs` will produce at inference time.
     """
 
-    def __init__(self, base: Dataset[Any], mean: torch.Tensor, std: torch.Tensor) -> None:
+    def __init__(
+        self,
+        base: Dataset[Any],
+        normalize: Callable[[torch.Tensor], torch.Tensor],
+    ) -> None:
         self._base = base
-        self._mean = mean.detach().view(-1, 1, 1).cpu().float()
-        self._std = std.detach().clamp_min(1e-8).view(-1, 1, 1).cpu().float()
+        self._normalize = normalize
 
     def __len__(self) -> int:
         return len(cast(Sized, self._base))
@@ -214,7 +217,7 @@ class _NormalizingDatasetView(Dataset[dict[str, Any]]):
         sample = self._base[index]
         img = sample["image"].float()
         sample = dict(sample)
-        sample["image"] = (img - self._mean) / self._std
+        sample["image"] = self._normalize(img.unsqueeze(0)).squeeze(0)
         return sample
 
 
@@ -260,7 +263,7 @@ class RCFBench(BenchModel):
     - ``mode="empirical"``: filters are sampled from ``dataset``.  To keep
       the filter bank and inference inputs in the same distribution, the
       passed dataset is wrapped so its samples are pre-normalized with the
-      same per-channel z-score this :class:`RCFBench` will use at inference.
+      same input normalization this :class:`RCFBench` will use at inference.
 
     Args:
         bands: Ordered :class:`BandSpec` list for the input channels.
@@ -288,9 +291,7 @@ class RCFBench(BenchModel):
     ) -> None:
         super().__init__(bands=bands, **_kwargs)
         if mode == "empirical" and dataset is not None:
-            mean = torch.tensor([b.mean for b in self.bands], dtype=torch.float32)
-            std = torch.tensor([b.std for b in self.bands], dtype=torch.float32)
-            dataset = _NormalizingDatasetView(dataset, mean, std)
+            dataset = _NormalizingDatasetView(dataset, self.normalize_inputs)
         self.rcf = RCF(
             in_channels=self.num_channels,
             features=features,
