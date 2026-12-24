@@ -497,6 +497,14 @@ class UniverSatBenchModel(BenchModel):
         self._warned_remainder = False
 
     @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the pixel canvas covered by UniverSat after dropping remainder border pixels."""
+        patch_px = int(self._groups[0]["patch_pixels"])
+        if input_h < patch_px or input_w < patch_px:
+            return (input_h, input_w)
+        return ((input_h // patch_px) * patch_px, (input_w // patch_px) * patch_px)
+
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, 768)`` mean-pooled tile features."""
         x, wavelengths, input_res, subpatches = {}, {}, {}, {}

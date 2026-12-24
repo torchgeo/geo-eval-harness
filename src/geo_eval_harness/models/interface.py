@@ -91,6 +91,15 @@ class BenchModel(nn.Module, ABC):
         """Apply the configured normalization strategy."""
         return self._normalizer(images)
 
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the pixel canvas encoded by this backbone for an ``(input_h, input_w)`` input.
+
+        Backbones that pad or drop border pixels to a patch-size multiple override this so
+        segmentation decoders align logits to the encoded canvas before cropping or padding back
+        to ``(input_h, input_w)``.
+        """
+        return (input_h, input_w)
+
     @property
     def effective_normalization(self) -> str:
         """Return the input-normalization policy applied by this model.
