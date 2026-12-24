@@ -746,6 +746,8 @@ class ViTNeck(nn.Module):
             ]
         )
         self.fpn = BeitFPNNeck(BeitConfig(hidden_size=channels_list[0]))
+        # BeitFPNNeck defaults to ceil_mode=False, dropping the last row and column on odd grids.
+        self.fpn.add_module("fpn4", nn.MaxPool2d(kernel_size=2, stride=2, ceil_mode=True))
         self.native_finest = native_finest
         if native_finest:
             self.fpn.add_module("fpn1", nn.Identity())
