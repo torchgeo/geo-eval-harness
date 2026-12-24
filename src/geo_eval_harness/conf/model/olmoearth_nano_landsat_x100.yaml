@@ -7,6 +7,7 @@ kwargs:
   time_steps: 1
   std_multiplier: 2.0
   normalize: false
+  norm_from_pretrained: true
   landsat_scale_factor: 2.55
 input:
   image_size: null
