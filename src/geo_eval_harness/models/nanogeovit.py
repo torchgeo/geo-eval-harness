@@ -1,7 +1,7 @@
 """NanoGeoViT lightweight Vision Transformer encoder."""
 
 from pathlib import Path
-from typing import ClassVar, override
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -29,6 +29,7 @@ class PatchEmbed(nn.Module):
         self.n = (img_size // patch) ** 2
         self.proj = nn.Conv2d(in_ch, dim, kernel_size=patch, stride=patch)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Project input images into patch embeddings."""
         x = self.proj(x)
@@ -53,6 +54,7 @@ class TransformerBlock(nn.Module):
             nn.Dropout(drop),
         )
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Apply pre-norm self-attention and MLP residual blocks."""
         h = self.norm1(x)
@@ -98,6 +100,7 @@ class NanoGeoViT(nn.Module):
             x = block(x)
         return self.norm(x[:, 0])
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Return 3-class LULC logits."""
         return self.head(self.forward_features(x))
@@ -107,8 +110,6 @@ class NanoGeoViTBench(BenchModel):
     """BenchModel wrapper for NanoGeoViT (1.22M params, 64x64 RGB)."""
 
     expected_input_unit = InputUnit.REFLECTANCE_0_1
-    pretrain_mean: ClassVar[list[float]] = [0.5, 0.5, 0.5]
-    pretrain_std: ClassVar[list[float]] = [0.5, 0.5, 0.5]
     probe_input_size = 64
     band_order: tuple[str, ...] = ("red", "green", "blue")
 
@@ -120,6 +121,8 @@ class NanoGeoViTBench(BenchModel):
         checkpoint_path: str | Path | None = None,
         normalization: NormalizationStrategy | str = NormalizationStrategy.MODEL_NATIVE,
     ) -> None:
+        self.pretrain_mean = [0.5, 0.5, 0.5]
+        self.pretrain_std = [0.5, 0.5, 0.5]
         super().__init__(bands=bands, normalization=normalization)
         source = resolve_src_indices(bands, preferred_sensors=("s2",))
         missing = [name for name in self.band_order if name not in source]

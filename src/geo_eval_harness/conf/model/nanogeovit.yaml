@@ -1,4 +1,4 @@
-name: nanogeovit
-target: geo_eval_harness.models.NanoGeoViTBench
-supports_model_normalization: true
 flops_band_config: rgb
+name: nanogeovit
+supports_model_normalization: true
+target: geo_eval_harness.models.NanoGeoViTBench
