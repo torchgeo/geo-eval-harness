@@ -15,9 +15,9 @@ from ._input_units import InputUnit
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
 
-_HF_REPO_ID = "shivainduri/nanogeovit"
+_HF_REPO_ID = "shivakumarinduri/nanogeovit"
 _HF_FILENAME = "model.safetensors"
-_HF_REVISION = "845f3e55c9cd1ff91e59071615c21b46e44851ff"
+_HF_REVISION = "90f361174ad5ec366d56e8f01734a0f4501e7011"
 _HF_SHA256 = "a4915c1eee63b5f0ef2f986c70c6559822b28395e9b9575bca07f1714e8ba7f6"
 
 
