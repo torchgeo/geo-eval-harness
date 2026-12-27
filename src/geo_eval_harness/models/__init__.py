@@ -10,6 +10,7 @@ from .handcrafted import HandcraftedBench
 from .image_stats import ImageStatsBench
 from .interface import BenchModel
 from .mmearth import MMEarthBench
+from .nanogeovit import NanoGeoViTBench
 from .olmoearth import OlmoEarthBenchModel
 from .ramen import RamenBench
 from .rcf import RCFBench, RCFModelSettings
@@ -64,6 +65,7 @@ __all__: list[str] = [
     "InputUnit",
     "LinearHead",
     "MMEarthBench",
+    "NanoGeoViTBench",
     "NeckedHead",
     "NormalizationStrategy",
     "OlmoEarthBenchModel",
