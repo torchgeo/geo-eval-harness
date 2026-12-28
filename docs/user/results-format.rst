@@ -40,7 +40,7 @@ These illustrative rows show selected columns; they are not benchmark measuremen
    eurosat-spatial,linear,accuracy,0.857,0.835,0.878,512,0.1,16200,5400,5400,0,geo_eval_harness.models.RCFBench,rcf,bandspec_zscore,224,bilinear,default,rgb,10
    flair2,seg-upernet,mIoU,0.623,0.611,0.635,3840,,4049,1022,3022,0,geo_eval_harness.models.TimmPatchBenchModel,resnet50,bandspec_zscore,224,bilinear,default,rgb,13
 
-Datasets return raw tensors, and each model wrapper handles normalization before or inside its forward pass according to ``input.normalization`` or its own fixed preprocessing. The CSV ``normalization`` column records the internal strategy name from :ref:`input-normalization` (``bandspec_zscore``, ``model_native``, ``minmax``, ``minmax_zscore``, or ``identity``), or the wrapper's ``fixed_normalization`` label when one is declared. One exception to note is :class:`~geo_eval_harness.models.TimmPatchBenchModel`: setting ``model.kwargs.input_normalization`` to ``imagenet``, ``timm_default``, or ``none`` overrides the transform that runs without changing this recorded column.
+Datasets return raw tensors, and each model wrapper handles normalization before or inside its forward pass according to ``input.normalization`` or its own fixed preprocessing. The CSV ``normalization`` column records the internal strategy name from :ref:`input-normalization` (``bandspec_zscore``, ``model_native``, ``minmax``, ``minmax_zscore``, or ``identity``), or the wrapper's ``fixed_normalization`` label when one is declared. For :class:`~geo_eval_harness.models.TimmPatchBenchModel`, setting ``model.kwargs.input_normalization`` to ``imagenet``, ``timm_default``, or ``none`` records ``imagenet``, ``timm_default``, or ``identity``.
 
 Method values
 -------------
@@ -90,7 +90,7 @@ Column                 Description
 ``seed``               RNG seed used for the run.
 ``model``              Fully-qualified class from the resolved preset's ``target``.
 ``name``               Human-readable model name from the resolved preset.
-``normalization``      Recorded normalization strategy (internal name from :ref:`input-normalization`, or ``fixed_normalization`` when a wrapper declares one). For :class:`~geo_eval_harness.models.TimmPatchBenchModel`, setting ``model.kwargs.input_normalization`` to ``imagenet``, ``timm_default``, or ``none`` bypasses shared preprocessing without changing this column.
+``normalization``      Recorded normalization strategy (internal name from :ref:`input-normalization`, or ``fixed_normalization`` when a wrapper declares one). For :class:`~geo_eval_harness.models.TimmPatchBenchModel`, a ``model.kwargs.input_normalization`` override is recorded as ``imagenet``, ``timm_default``, or ``identity``.
 ``image_size``         Input resize size (``None`` if no resizing).
 ``interpolation``      Resize interpolation mode.
 ``partition``          Dataset training partition, such as ``default`` or ``full``.
