@@ -322,9 +322,14 @@ def plan_dataset_run(
 
     if ds_cls.task == "segmentation":
         seg_key = (ds_name, cfg.segmentation.method, *model_key)
+        class_rows = ds_cls.num_classes if cfg.output.per_class_iou else 0
+        done = seg_key in completed_runs and all(
+            seg_key in completed_metrics.get(f"IoU_class_{index}", ())
+            for index in range(class_rows)
+        )
         return DatasetRunPlan(
             metric_name="mIoU",
-            skip_dataset=bool(cfg.output.resume and seg_key in completed_runs),
+            skip_dataset=bool(cfg.output.resume and done),
             skip_knn=True,
             skip_linear=True,
             skip_id=True,

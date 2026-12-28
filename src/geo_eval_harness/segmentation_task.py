@@ -619,7 +619,7 @@ class SegmentationSolver:
                     tracker.nonfinite += 1
                     continue
                 with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                    logits = self.model.head(features, *input_hw)
+                    logits = self.model.decode_features(features, *input_hw)
                 loss = self._backward_and_step(logits, masks)
                 tracker.add_step(loss, len(masks), self._tracked_logits(logits), masks)
 
@@ -732,7 +732,7 @@ class SegmentationSolver:
             for features, masks in self._cached_batches(data, batch_size):
                 check_finite_features(features)
                 with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                    logits = self.model.head(features, *input_hw)
+                    logits = self.model.decode_features(features, *input_hw)
                 yield logits, masks
             return
 

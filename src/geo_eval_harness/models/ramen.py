@@ -240,6 +240,12 @@ class RamenBench(BenchModel):
             )
         return grid
 
+    @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the square extent of the token grid, which can stop short of the tile."""
+        span = round(self.grid_side(input_w) * self.target_gsd / self.input_gsd)
+        return span, span
+
     def tokens_to_grid(self, tokens: torch.Tensor) -> torch.Tensor:
         """Reshape ``(B, 1 + M * g², D)`` tokens into a ``(B, M * D, g, g)`` feature map."""
         n_mod = len(self.modalities)
