@@ -1,5 +1,4 @@
 {
-  "artifacts_s3": "s3://ftw-outlines-676206917878/experiments/geo-eval-harness/segmentation-compute-20261112-v1-highmem/",
   "backend_version_sets": [
     {
       "olmoearth-pretrain-minimal": "0.0.6",
@@ -27,8 +26,8 @@
     "unsupported_bands": 156,
     "unsupported_modality": 24
   },
-  "combined_data_sha256": "fba2e27a0625ca3b3a903fc01a7c4ec3570706da30b8aa1c425795e0b8407759",
-  "combined_rows": 3296,
+  "combined_data_sha256": "1b87a34cd8e451b052ca36f685fc6826889cb68a4dc924f3ac85a0bacbf2b334",
+  "combined_rows": 3920,
   "data_sha256": "da95509a4a277a5a0e11f87c94a8fc79c42aead34331b29bddbfec5f519a1232",
   "flops_convention": "One multiply-add is two operations; registered PyTorch operators only; coverage unverified.",
   "generated_at": "2026-11-12T19:32:02.836292+00:00",
@@ -212,7 +211,6 @@
   ],
   "supplemental_runs": [
     {
-      "artifacts_s3": "s3://ftw-outlines-676206917878/experiments/geo-eval-harness/smarties-clay-compute-20261115",
       "band_configs": [
         "rgb",
         "all"
@@ -262,7 +260,6 @@
       "warmup": 5
     },
     {
-      "artifacts_s3": "s3://geh-cls-676206917878-20261114/compute-20261117/",
       "environment_manifest_sha256": "1d45a28ce70e9a8f081182f437b97f9890e72e2c7079ecb18bf792772272a45a",
       "hardware": {
         "default_math_policy": {
@@ -365,7 +362,6 @@
       }
     },
     {
-      "artifacts_s3": "s3://geh-cls-676206917878-20261114/compute-20261117/",
       "environment_manifest_sha256": "1d45a28ce70e9a8f081182f437b97f9890e72e2c7079ecb18bf792772272a45a",
       "hardware": {
         "default_math_policy": {

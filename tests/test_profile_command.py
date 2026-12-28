@@ -276,6 +276,17 @@ class TestProfileCommand:
         assert options["resized_from"] == (16, 16)
         assert options["native_image_size"] == 8
 
+    def test_profile_reports_fixed_normalization_without_changing_the_request(
+        self, profile_config: ProfileConfig, profile_runtime: _Runtime
+    ) -> None:
+        profile_config.model = ModelConfig(name="imagestats")
+        profile_runtime.build.side_effect = build_model
+
+        record = profile_runtime.record(profile_config)
+
+        assert record["normalization"] == record["input_normalization"] == "identity"
+        assert record["model_config"]["input"]["normalization"] == "dataset"
+
     @pytest.mark.parametrize("normalization", list(NORMALIZATIONS))
     def test_profile_preserves_custom_constructor_and_normalization_metadata(
         self, profile_config: ProfileConfig, profile_runtime: _Runtime, normalization: str

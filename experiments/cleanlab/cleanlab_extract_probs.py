@@ -97,7 +97,7 @@ def parse_bands(value: object) -> str | list[str]:
 def parse_args() -> argparse.Namespace:
     """Parse probability extraction options."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", required=True, help="Dataset name (e.g. m-eurosat).")
+    parser.add_argument("--dataset", required=True, help="Dataset name (e.g. eurosat-spatial).")
     parser.add_argument(
         "--config",
         type=Path,
