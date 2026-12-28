@@ -498,11 +498,9 @@ class UniverSatBenchModel(BenchModel):
 
     @override
     def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
-        """Return the pixel canvas covered by UniverSat after dropping remainder border pixels."""
-        patch_px = int(self._groups[0]["patch_pixels"])
-        if input_h < patch_px or input_w < patch_px:
-            return (input_h, input_w)
-        return ((input_h // patch_px) * patch_px, (input_w // patch_px) * patch_px)
+        """Return the input extent, less the remainder UniverSat drops."""
+        p = self._groups[0]["patch_pixels"]
+        return input_h // p * p, input_w // p * p
 
     @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:

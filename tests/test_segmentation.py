@@ -1221,7 +1221,6 @@ def test_probe_patch_linear_head_vit() -> None:
 def test_probe_aligns_cropped_backbone_logits_without_stretching(
     head_type: str, sweep_heads: int
 ) -> None:
-    """Cropped backbones (e.g. UniverSat/Prithvi) decode on the encoded canvas then pad."""
 
     class CroppedViT12(nn.Module):
         probe_input_size = 48
@@ -1257,7 +1256,6 @@ def test_probe_aligns_cropped_backbone_logits_without_stretching(
 
 
 def test_timm_dynamic_img_pad_backbone_decodes_non_multiple_size_with_patch_linear() -> None:
-    """TimmPatchBenchModel with dynamic_img_pad=True declares its padded canvas."""
     from geo_eval_harness.models.timm import TimmPatchBenchModel
     from tests.support.models import bands
 

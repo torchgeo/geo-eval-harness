@@ -566,15 +566,11 @@ class OlmoEarthBenchModel(BenchModel):
 
     @override
     def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
-        """Return the padded pixel canvas when inputs are padded to ``patch_size``."""
-        if self.min_image_size is not None and (
-            self.min_image_size > input_h or self.min_image_size > input_w
-        ):
-            return (input_h, input_w)
-        return (
-            math.ceil(input_h / self.patch_size) * self.patch_size,
-            math.ceil(input_w / self.patch_size) * self.patch_size,
-        )
+        """Return the ``patch_size``-padded canvas; upsampled small tiles cover their own extent."""
+        if min(input_h, input_w) < (self.min_image_size or 0):
+            return input_h, input_w
+        p = self.patch_size
+        return math.ceil(input_h / p) * p, math.ceil(input_w / p) * p
 
     def tokens_to_grid(self, tokens: torch.Tensor) -> torch.Tensor:
         """Average block tokens over modality, time and band set into a ``(B, D, h, w)`` grid."""
