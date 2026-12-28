@@ -160,20 +160,17 @@ class GPUTensorCache:
         Args:
             cache: CPU-resident cached features.
             device: Target device.
-            amp: Keep each cached layer's dtype on CUDA so float16 caches stay float16 while
-                float32 caches are never downcast; ``False`` upcasts to float32.
+            amp: Keep each layer's cached dtype on CUDA; ``False`` converts to float32.
 
         Returns:
-            A cache on the selected storage device, preserving float32 caches and using float32
-            when ``amp`` is disabled or ``device`` is not CUDA.
+            A cache on the selected storage device, with dtype determined by ``device`` and ``amp``.
         """
         target_device = torch.device(device)
-        keep_dtype = amp and target_device.type == "cuda"
-        dtypes = [t.dtype if keep_dtype else torch.float32 for t in cache.layer_tensors]
+        dtype = None if amp and target_device.type == "cuda" else torch.float32
         if target_device.type == "cuda":
             needed = sum(
-                t.numel() * torch.empty((), dtype=dtype).element_size()
-                for t, dtype in zip(cache.layer_tensors, dtypes, strict=True)
+                t.numel() * torch.empty((), dtype=dtype or t.dtype).element_size()
+                for t in cache.layer_tensors
             )
             needed += cache.masks.numel() * torch.empty((), dtype=torch.long).element_size()
             free, _ = torch.cuda.mem_get_info(target_device)
@@ -183,10 +180,7 @@ class GPUTensorCache:
             if needed > free - _CACHE_HEADROOM_BYTES:
                 logger.info("Keeping %.1f GiB of cached features in host memory", needed / 2**30)
                 target_device = torch.device("cpu")
-        layer_tensors = [
-            t.to(target_device, dtype=dtype)
-            for t, dtype in zip(cache.layer_tensors, dtypes, strict=True)
-        ]
+        layer_tensors = [t.to(target_device, dtype=dtype) for t in cache.layer_tensors]
         masks = cache.masks.to(target_device, dtype=torch.long)
         return cls(layer_tensors, masks, target_device)
 

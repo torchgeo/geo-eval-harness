@@ -275,10 +275,6 @@ class SegmentationSolver:
                 f"{MAX_NONFINITE_FRACTION:.0%}). {FLOAT32_HINT}"
             )
 
-    def _has_labeled_pixels(self, masks: torch.Tensor) -> bool:
-        """Return whether ``masks`` has positive loss weight (at least one labeled pixel)."""
-        return bool(self._loss_weight(masks) > 0)
-
     def _train_step(
         self,
         images: torch.Tensor,
@@ -287,11 +283,11 @@ class SegmentationSolver:
         *,
         doy: torch.Tensor | None = None,
     ) -> None:
-        """Take one optimizer step, or skip unlabeled or non-finite batches before the head.
+        """Take one optimizer step, or count and skip an unlabeled or overflowed batch.
 
         The probe raises before its head runs, so head normalization statistics stay finite.
         """
-        if not self._has_labeled_pixels(masks):
+        if not self._loss_weight(masks) > 0:  # The mean loss of no pixels is NaN.
             tracker.skipped += 1
             return
         self.optimizer.zero_grad()
@@ -607,7 +603,7 @@ class SegmentationSolver:
                     skip_logged = True
                     tracker.skipped += 1
                     continue
-                if not self._has_labeled_pixels(masks):
+                if not self._loss_weight(masks) > 0:
                     tracker.skipped += 1
                     continue
                 try:
