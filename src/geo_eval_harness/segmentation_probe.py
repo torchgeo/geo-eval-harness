@@ -160,17 +160,17 @@ class GPUTensorCache:
         Args:
             cache: CPU-resident cached features.
             device: Target device.
-            amp: Store float16 features on CUDA for mixed precision; ``False`` keeps float32.
+            amp: Keep each layer's cached dtype on CUDA; ``False`` converts to float32.
 
         Returns:
             A cache on the selected storage device, with dtype determined by ``device`` and ``amp``.
         """
         target_device = torch.device(device)
-        dtype = torch.float16 if amp and target_device.type == "cuda" else torch.float32
+        dtype = None if amp and target_device.type == "cuda" else torch.float32
         if target_device.type == "cuda":
-            needed = (
-                sum(t.numel() for t in cache.layer_tensors)
-                * torch.empty((), dtype=dtype).element_size()
+            needed = sum(
+                t.numel() * torch.empty((), dtype=dtype or t.dtype).element_size()
+                for t in cache.layer_tensors
             )
             needed += cache.masks.numel() * torch.empty((), dtype=torch.long).element_size()
             free, _ = torch.cuda.mem_get_info(target_device)

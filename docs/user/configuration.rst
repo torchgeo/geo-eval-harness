@@ -254,7 +254,7 @@ See :ref:`segmentation-model-selection` for the validation requirements, model-s
 
 Set ``lora_rank`` and ``backbone_learning_rate`` to fine-tune with LoRA adapters; this requires the ``lora`` extra. ``lora_target_modules`` is a regular expression that fully matches the adapted ``nn.Linear`` module names in the same namespace as ``layers``. Presets that support LoRA define the targets. Adapter updates are scaled by ``lora_alpha / lora_rank``.
 
-``lora_last_blocks: k`` restricts adapters to the last ``k`` blocks. A block is the module path through its last numeric index, such as ``blocks.11`` or ``stages.3.blocks.26``. Earlier blocks stay frozen and skip the backward pass.
+``lora_last_blocks: k`` restricts adapters to the last ``k`` blocks. A block is the module path through its last numeric index, such as ``blocks.11`` or ``stages.3.blocks.26``; the attention and feed-forward halves of a Clay or CROMA ``transformer.layers.<k>`` pair count as one block. Earlier blocks stay frozen and skip the backward pass.
 
 ``full_finetune: true`` trains every backbone weight at ``backbone_learning_rate``. Both fine-tuning modes keep pretrained dropout and normalization statistics in eval mode. Result rows record ``adaptation: lora`` or ``adaptation: full``. Without LoRA, keep ``lora_alpha`` at its default and leave ``lora_last_blocks`` unset; set ``backbone_learning_rate`` only for a trainable backbone.
 
@@ -373,6 +373,9 @@ Only ``kwargs`` are constructor options. ``name``, ``target``,
 ``seed_from_run``, preprocessing/evaluation defaults, and dataset overrides
 are preset metadata. ``seed_from_run: true`` explicitly injects the run seed
 for constructors that support it, without interpolation.
+
+A packaged preset may set ``dataset_overrides_from: <preset name>`` to share
+that preset's ``dataset_overrides``; its own entries are merged on top.
 
 For a one-off custom model, a run file can instead contain:
 
