@@ -168,6 +168,17 @@ The ``satmaepp/s2_vit_l`` preset uses a ViT-L/8 pretrained on fMoW-Sentinel at 9
 
    $ geo-eval-harness run --model satmaepp/s2_vit_l --dataset eurosat-spatial --normalization model
 
+OpenAerial-SAR-T
+^^^^^^^^^^^^^^^^
+
+:class:`~geo_eval_harness.models.OpenAerialSARBench` (preset ``openaerial_sar_t``) runs a ConvNeXt-Femto encoder (4.83M parameters) for Sentinel-1. It starts from random weights and is distilled from the SoftCon ViT-B/14 Sentinel-1 teacher on unlabeled SSL4EO-S12 v1.1 crops. Weights (CC BY 4.0) download from `Yehuda-Rubin/OpenAerial-SAR-T <https://huggingface.co/Yehuda-Rubin/OpenAerial-SAR-T>`_ at a pinned commit with SHA-256 checks.
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model openaerial_sar_t --dataset eurosat-sar
+
+Inputs must be VV and VH, in that order, in dB. The channel statistics are stored in the weights, so the model always uses its own normalization. Classification concatenates the pooled, layer-normalized maps of the last two stages (576-d). Segmentation is not supported.
+
 Random Convolutional Features (RCF)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
