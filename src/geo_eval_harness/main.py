@@ -1222,9 +1222,13 @@ def run_dataset(
     ds_cls = get_bench_dataset_class(ds_name)
 
     cfg, model_cfg = resolve_run_config(cfg, ds_name)
-    config_hash = resume_config_hash(cfg, model_cfg, task=ds_cls.task)
+    config_hash = resume_config_hash(
+        cfg, model_cfg, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
     common_meta = dataset_metadata(cfg, ds_name, ds_cls, model_cfg, config_hash)
-    few_shot_hash = few_shot_config_hash(cfg, model_cfg, task=ds_cls.task)
+    few_shot_hash = few_shot_config_hash(
+        cfg, model_cfg, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
     plan = plan_dataset_run(cfg, ds_cls, common_meta, completed, few_shot_hash=few_shot_hash)
     if plan.skip_dataset:
         logger.info("[%s] Resume preflight: all requested work already complete", ds_name)

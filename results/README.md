@@ -6,7 +6,9 @@ For full `EvaluationResult` column schemas, normalization strategy names, method
 
 ## Canonical Benchmark Results
 
-These files are the up-to-date benchmark data read by `scripts/regen_leaderboard.py`, `scripts/regen_results_explorer.py`, and CI checks.
+Model rankings are published on the [SatML leaderboard](https://research.taylorgeospatial.org/satml-leaderboard/).
+
+The V2 `forestnet` accuracy, few-shot, and intrinsic-dimension rows in these tables were measured on the original GEO-Bench V2 archive. They do not measure performance on the clean ForestNet rebuild used by the harness. V1 `m-forestnet` is a separate dataset.
 
 | Path | Description |
 | --- | --- |

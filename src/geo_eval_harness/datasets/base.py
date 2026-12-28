@@ -53,6 +53,7 @@ class BenchDataset(ABC):
         rgb_bands: Short names of the bands to use for RGB-only mode.
         split_sizes: Number of samples per split for the *default* partition,
             keyed by ``"train"``, ``"val"``, ``"test"``.
+        data_revision: Pinned data version when the name alone no longer identifies the data.
         multilabel: Whether labels are multi-hot (e.g. BigEarthNet).
         supports_partitions: Whether the dataset supports non-default training partitions.
     """
@@ -65,6 +66,7 @@ class BenchDataset(ABC):
     bands: ClassVar[list[BandSpec]]
     rgb_bands: ClassVar[list[str]]
     split_sizes: ClassVar[dict[str, int]]
+    data_revision: ClassVar[str | None] = None
     multilabel: bool = False
     supports_partitions: bool = False
 

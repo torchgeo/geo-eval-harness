@@ -32,7 +32,10 @@ def _cfg(**sections) -> RunConfig:
 
 def _hash(config: RunConfig, dataset: str = "m-eurosat") -> str:
     resolved, preset = resolve_run_config(config, dataset)
-    return resume_config_hash(resolved, preset, task=get_bench_dataset_class(dataset).task)
+    ds_cls = get_bench_dataset_class(dataset)
+    return resume_config_hash(
+        resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
 
 
 def _seg_hash(config: RunConfig) -> str:
@@ -250,7 +253,23 @@ def test_config_hash_includes_resolved_model_target_and_kwargs() -> None:
 
 def test_config_hash_reflects_dataset_resolved_preset_overrides() -> None:
     config = _cfg(model={"name": "torchgeo/scalemae_large_fmow"})
-    assert _hash(config, "m-eurosat") != _hash(config, "forestnet")
+    assert _hash(config, "m-eurosat") != _hash(config, "m-forestnet")
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_forestnet_resume_requires_matching_data_revision(tmp_path: Path, *, clean: bool) -> None:
+    config, preset = resolve_run_config(
+        _cfg(datasets=["forestnet"], output={"resume": True}), "forestnet"
+    )
+    ds_cls = get_bench_dataset_class("forestnet")
+    metadata = _resume_row(config, method="knn5", metric_name="accuracy")
+    stored_hash = resume_config_hash(
+        config, preset, task=ds_cls.task, data_revision=ds_cls.data_revision if clean else None
+    )
+    path = tmp_path / "results.csv"
+    pd.DataFrame([{**metadata, "config_hash": stored_hash}]).to_csv(path, index=False)
+    completed = ResumeState(*load_completed(str(path)))
+    assert plan_dataset_run(config, ds_cls, metadata, completed).skip_knn is clean
 
 
 @pytest.mark.parametrize(
