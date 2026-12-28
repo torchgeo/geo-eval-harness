@@ -1041,6 +1041,26 @@ def test_upernet_rejects_an_epoch_without_a_usable_training_batch(*, cached: boo
     assert not solver.optimizer.state
 
 
+@pytest.mark.parametrize("cached", [False, True])
+def test_solver_skips_all_ignore_training_batches(mock_backbone, *, cached: bool) -> None:
+    """An unlabeled batch must not reach the loss or step AdamW."""
+    masks = torch.randint(0, NUM_CLASSES, (2, 16, 16))
+    masks[0] = 255
+    loader = DataLoader(TensorDataset(torch.randn(2, 3, 16, 16), masks), batch_size=1)
+    probe = make_probe(mock_backbone, ["layer1"], head_type="linear")
+    solver = SegmentationSolver(probe, NUM_CLASSES, device="cpu")
+
+    if cached:
+        cache = probe.extract_segmentation_features(loader, cache_dtype=torch.float32)
+        solver.fit_cached(cache, batch_size=1, epochs=1, verbose=False)
+    else:
+        solver.fit(loader, epochs=1, verbose=False)
+
+    record = solver.epoch_history[0]
+    assert math.isfinite(record.train_loss)
+    assert (record.train_steps, record.skipped_batches) == (1, 1)
+
+
 def test_upernet_head_decodes_same_scale_vit_features():
     from geo_eval_harness.models.segmentation_heads import UPerNetHead
 
@@ -1282,11 +1302,11 @@ def test_extract_segmentation_features_restores_backbone_mode(
     assert probe.backbone.training
 
 
-def _make_cpu_cache(mock_backbone, dummy_data):
+def _make_cpu_cache(mock_backbone, dummy_data, cache_dtype=torch.float16):
     images, masks = dummy_data["image"], dummy_data["mask"]
     loader = make_loader(images, masks)
     probe = make_probe(mock_backbone, ["layer1", "layer2"])
-    return probe.extract_segmentation_features(loader, cache_dtype=torch.float16)
+    return probe.extract_segmentation_features(loader, cache_dtype=cache_dtype)
 
 
 def test_gpu_tensor_cache_from_cached_cpu(mock_backbone, dummy_data, monkeypatch):
@@ -1304,17 +1324,18 @@ def test_gpu_tensor_cache_from_cached_cpu(mock_backbone, dummy_data, monkeypatch
     assert gpu_cache.masks.shape == (len(cache), 64, 64)
 
 
+@pytest.mark.parametrize("cache_dtype", [torch.float16, torch.float32])
 @pytest.mark.parametrize("amp", [True, False])
 def test_host_feature_cache_trains_and_evaluates_without_cuda(
-    mock_backbone, dummy_data, monkeypatch: pytest.MonkeyPatch, *, amp: bool
+    mock_backbone, dummy_data, monkeypatch: pytest.MonkeyPatch, *, amp: bool, cache_dtype
 ) -> None:
-    cache = _make_cpu_cache(mock_backbone, dummy_data)
+    cache = _make_cpu_cache(mock_backbone, dummy_data, cache_dtype)
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (0, 8 * 2**30))
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
 
     staged = GPUTensorCache.from_cached(cache, "cuda:0", amp=amp)
-    dtype = torch.float16 if amp else torch.float32
+    dtype = cache_dtype if amp else torch.float32
     assert staged.device == torch.device("cpu")
     for actual, expected in zip(staged.layer_tensors, cache.layer_tensors, strict=True):
         torch.testing.assert_close(actual, expected.to(dtype=dtype))
@@ -1460,7 +1481,7 @@ class FourBlockViT(nn.Module):
         return self.blocks(self.patch_embed(x).flatten(2).transpose(1, 2))
 
 
-@pytest.mark.parametrize("grid", [14, 16, 28])
+@pytest.mark.parametrize("grid", [14, 15, 28])
 def test_vit_neck_rescales_one_grid_into_a_stride_pyramid(grid: int) -> None:
     from geo_eval_harness.models.segmentation_heads import ViTNeck
 
@@ -1469,7 +1490,7 @@ def test_vit_neck_rescales_one_grid_into_a_stride_pyramid(grid: int) -> None:
     shapes = [tuple(f.shape) for f in neck(features)]
 
     assert shapes == [
-        (2, 8, grid // 2, grid // 2),
+        (2, 8, (grid + 1) // 2, (grid + 1) // 2),
         (2, 8, grid, grid),
         (2, 8, 2 * grid, 2 * grid),
         (2, 8, 4 * grid, 4 * grid),

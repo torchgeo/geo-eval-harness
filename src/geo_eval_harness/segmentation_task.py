@@ -57,7 +57,8 @@ class EpochRecord:
         backbone_lr: Learning rate of trainable backbone parameters, or ``None`` for a frozen
             backbone.
         train_steps: Optimizer steps taken.
-        skipped_batches: Training batches skipped as smaller than the head minimum.
+        skipped_batches: Training batches skipped as smaller than the head minimum or without
+            labeled pixels.
         nonfinite_batches: Training batches skipped because the backbone features were not
             finite (for example a float16 overflow); the head never saw them.
         epoch_seconds: Wall time for training and validation.
@@ -282,10 +283,13 @@ class SegmentationSolver:
         *,
         doy: torch.Tensor | None = None,
     ) -> None:
-        """Take one optimizer step, or count and skip a batch whose backbone features overflowed.
+        """Take one optimizer step, or count and skip an unlabeled or overflowed batch.
 
         The probe raises before its head runs, so head normalization statistics stay finite.
         """
+        if not self._loss_weight(masks) > 0:  # The mean loss of no pixels is NaN.
+            tracker.skipped += 1
+            return
         self.optimizer.zero_grad()
         with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
             try:
@@ -305,7 +309,8 @@ class SegmentationSolver:
         if steps == 0:
             raise ValueError(
                 f"Segmentation epoch {epoch} had no usable training batch; every batch was "
-                f"empty or smaller than the head minimum of {self._min_train_batch_size()}."
+                f"empty, unlabeled, or smaller than the head minimum of "
+                f"{self._min_train_batch_size()}."
             )
 
     def _skip_small_batch(self, size: int, *, skip_logged: bool) -> bool:
@@ -596,6 +601,9 @@ class SegmentationSolver:
             for features, masks in batches:
                 if self._skip_small_batch(len(masks), skip_logged=skip_logged):
                     skip_logged = True
+                    tracker.skipped += 1
+                    continue
+                if not self._loss_weight(masks) > 0:
                     tracker.skipped += 1
                     continue
                 try:

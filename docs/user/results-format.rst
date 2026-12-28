@@ -193,7 +193,8 @@ Epoch field            Description
 ``head_lr``            Head learning rate used during the epoch.
 ``backbone_lr``        Trainable backbone learning rate; ``null`` for a frozen backbone.
 ``train_steps``        Optimizer steps taken.
-``skipped_batches``    Training batches smaller than the head minimum.
+``skipped_batches``    Training batches smaller than the head minimum or without labeled
+                       pixels.
 ``nonfinite_batches``  Training batches skipped before the head because the backbone
                        features were not finite (for example a float16 overflow).
 ``epoch_seconds``      Wall time for training and validation.
