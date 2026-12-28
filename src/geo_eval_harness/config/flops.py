@@ -2,7 +2,7 @@
 
 from typing import Literal, Self
 
-from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
+from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from ..datasets import list_datasets
 from .presets import ModelPreset, load_model_preset, merge_settings
@@ -152,24 +152,6 @@ class FlopsConfig(StrictModel):
     timing: FlopsTimingConfig = Field(default_factory=FlopsTimingConfig)
     output: FlopsOutputConfig = Field(default_factory=FlopsOutputConfig)
 
-    @model_validator(mode="after")
-    def validate_segmentation_band_configs(self) -> Self:
-        """Require segmentation band configs to be a subset of input band configs."""
-        if (
-            "band_configs" not in self.input.model_fields_set
-            or "band_configs" not in self.segmentation.model_fields_set
-        ):
-            return self
-        extra = [
-            band for band in self.segmentation.band_configs if band not in self.input.band_configs
-        ]
-        if extra:
-            raise ValueError(
-                f"segmentation.band_configs {extra} must be a subset of "
-                f"input.band_configs {self.input.band_configs}"
-            )
-        return self
-
     def resolve(self) -> tuple[Self, ModelPreset]:
         """Apply model/dataset defaults beneath explicit YAML or CLI settings."""
         preset = load_model_preset(self.model, seed=self.runtime.seed)
@@ -195,6 +177,12 @@ class FlopsConfig(StrictModel):
             },
         }
         effective = self.model_validate(merge_settings(defaults, self.model_dump_yaml()))
+        extra = set(effective.segmentation.band_configs) - set(effective.input.band_configs)
+        if extra:
+            raise ValueError(
+                f"segmentation.band_configs {sorted(extra)} must be a subset of "
+                f"input.band_configs {effective.input.band_configs}"
+            )
         probe = effective.segmentation.probe
         if probe.lora_rank is not None and probe.lora_target_modules is None:
             raise ValueError(
@@ -202,15 +190,4 @@ class FlopsConfig(StrictModel):
                 f"{preset.name!r} does not define LoRA target modules"
             )
         preset_input = preset.input.model_copy(update={"image_size": effective.input.image_size})
-        kwargs = dict(preset.kwargs)
-        if (
-            "image_size" in explicit_input
-            and "target_size" not in self.model.kwargs
-            and "auto_resize" not in self.model.kwargs
-            and (
-                kwargs.get("auto_resize") is True
-                or (kwargs.get("auto_resize", True) and kwargs.get("target_size") is not None)
-            )
-        ):
-            kwargs["target_size"] = effective.input.image_size
-        return effective, preset.model_copy(update={"input": preset_input, "kwargs": kwargs})
+        return effective, preset.model_copy(update={"input": preset_input})

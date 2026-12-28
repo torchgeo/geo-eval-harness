@@ -388,6 +388,22 @@ def test_terramind_modality_mismatch_is_rejected(
         _build_model(cfg, bands, "identity", band_config)
 
 
+@pytest.mark.parametrize(
+    ("dataset", "selection", "modality"),
+    [
+        ("aid", None, "RGB"),
+        ("kuro_siwo", None, "S1RTC"),
+        ("pastis", ("vv_asc", "vh_asc"), "S1GRD"),
+    ],
+)
+def test_terramind_expects_the_modality_of_single_modality_bands(
+    dataset: str, selection: tuple[str, ...] | None, modality: str
+) -> None:
+    bands = get_bench_dataset_class(dataset)().select_band_specs(selection)
+    declared = "S1RTC" if modality == "S1RTC" else "RGB"
+    assert flops_pipeline._expected_terramind_modality("all", bands, declared) == modality
+
+
 @pytest.fixture
 def flops_config(tmp_path):
     return FlopsConfig.model_validate(

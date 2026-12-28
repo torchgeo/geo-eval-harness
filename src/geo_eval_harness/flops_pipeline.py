@@ -39,6 +39,11 @@ from geo_eval_harness.model_profile import (
     _count_params,
     measure_profile,
 )
+from geo_eval_harness.models._band_mapping import (
+    ELEVATION_SENSORS,
+    SAR_ORBIT_SENSORS,
+    is_ordered_rgb,
+)
 from geo_eval_harness.models.interface import BenchModel
 from geo_eval_harness.results import append_rows_atomic
 
@@ -49,7 +54,6 @@ logger = logging.getLogger(__name__)
 # TerraMind's modality selects its tokenizer, band table, and normalization.
 _MODALITY_FOR_BAND_CONFIG = {"rgb": "RGB", "s2": "S2L2A"}
 _SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
-_SAR_ONLY_SENSORS = frozenset({"s1", "sar", "dem"})
 
 # Appending rows with other names or another order rewrites an existing compute_cost.csv.
 _COLUMNS = (
@@ -125,9 +129,9 @@ def _expected_terramind_modality(
     """Return the TerraMind modality compatible with ``band_config`` and ``band_specs``."""
     if band_config in _MODALITY_FOR_BAND_CONFIG:
         return _MODALITY_FOR_BAND_CONFIG[band_config]
-    if band_specs and all(spec.sensor in _SAR_ONLY_SENSORS for spec in band_specs):
+    if all(spec.sensor in SAR_ORBIT_SENSORS | ELEVATION_SENSORS for spec in band_specs):
         return declared if declared in _SAR_MODALITIES else "S1GRD"
-    return "S2L2A"
+    return "RGB" if is_ordered_rgb(band_specs) else "S2L2A"
 
 
 def _build_model(
@@ -225,29 +229,18 @@ def _probe_gflops(
     return gflops, _count_params(probe), feature_dim
 
 
-def _encoder_image_size(model: nn.Module, image_size: int) -> int:
-    """Return the spatial size the encoder receives after any internal wrapper resize."""
-    target = getattr(model, "target_size", None)
-    if (
-        isinstance(target, int)
-        and not isinstance(target, bool)
-        and target > 0
-        and getattr(model, "auto_resize", True)
-    ):
-        return target
-    return image_size
-
-
 def _n_tokens(model: nn.Module, image_size: int) -> int | None:
     """Count patch tokens across spectral groups, including padded edge patches when enabled."""
     if getattr(model, "patch_size_unit", "pixels") != "pixels":
         return None
-    effective_size = _encoder_image_size(model, image_size)
+    # Wrappers with a target_size resize to it unless auto_resize is off.
+    target = getattr(model, "target_size", None) if getattr(model, "auto_resize", True) else None
+    side = target or image_size
     groups = getattr(model, "num_patch_groups", 1)
     patch: tuple[int, int] | None = None
     for module in model.modules():
         if isinstance(module, PatchEmbed):
-            height, width = module.dynamic_feat_size((effective_size, effective_size))
+            height, width = module.dynamic_feat_size((side, side))
             return groups * height * width
         p = getattr(module, "patch_size", None)
         if isinstance(p, (tuple, list)) and len(p) == 2:
@@ -260,7 +253,7 @@ def _n_tokens(model: nn.Module, image_size: int) -> int | None:
     if patch is None or patch[0] <= 0 or patch[1] <= 0:
         return None
     # Use measured encoder size, not grid_size: non-native resolutions change the attention cost.
-    return groups * (effective_size // patch[0]) * (effective_size // patch[1])
+    return groups * (side // patch[0]) * (side // patch[1])
 
 
 def _flops_row(
