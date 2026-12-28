@@ -4,7 +4,7 @@ from typing import Any, ClassVar, override
 
 import torch
 
-from .base import BandSpec
+from .base import IGNORE_INDEX, BandSpec
 from .geobench_v2 import _V2Dataset
 
 
@@ -12,8 +12,7 @@ class KuroSiwo(_V2Dataset):
     """SAR flood mapping segmentation (3 classes).
 
     Classes: no water, permanent water, flood. Upstream puts its no-data label first (index 0);
-    :meth:`canonicalize_sample` maps it to ``ignore_label``, the default
-    ``segmentation.ignore_index``, so it is excluded from loss and metrics.
+    :meth:`canonicalize_sample` maps it to ``IGNORE_INDEX``.
 
     Upstream provides three SAR dates and a static DEM. Its stacked output fails when SAR and DEM
     have different channel counts. Join post-event SAR and optional DEM as ``(C, H, W)`` instead,
@@ -31,7 +30,6 @@ class KuroSiwo(_V2Dataset):
     task = "segmentation"
     num_classes = 3
     no_data_label = 0
-    ignore_label = 255
     rgb_bands: ClassVar[list[str]] = ["vv", "vh"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 
@@ -79,5 +77,5 @@ class KuroSiwo(_V2Dataset):
         mask = sample.get("mask")
         if mask is not None:
             mask = torch.as_tensor(mask)
-            sample["mask"] = torch.where(mask == self.no_data_label, self.ignore_label, mask - 1)
+            sample["mask"] = torch.where(mask == self.no_data_label, IGNORE_INDEX, mask - 1)
         return sample

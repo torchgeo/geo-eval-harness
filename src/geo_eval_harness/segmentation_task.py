@@ -21,6 +21,7 @@ from tqdm.auto import tqdm
 
 from .boundary_iou import MulticlassBoundaryIoU
 from .config.schema import Adaptation, SegmentationConfig
+from .datasets.base import IGNORE_INDEX
 from .results import per_class_iou
 from .segmentation_checkpointing import enable_gradient_checkpointing
 from .segmentation_lora import apply_lora, has_lora_adapters, merged_lora, set_lora_train_mode
@@ -94,7 +95,6 @@ class _EpochTracker:
         optimizer: torch.optim.Optimizer,
         device: str,
         num_classes: int,
-        ignore_index: int,
     ) -> None:
         self.epoch = epoch
         self.lrs = [float(group["lr"]) for group in optimizer.param_groups]
@@ -104,7 +104,6 @@ class _EpochTracker:
         self.samples = 0
         self.loss_sum = torch.zeros((), device=device)
         self.num_classes = num_classes
-        self.ignore_index = ignore_index
         self.confusion = torch.zeros(num_classes * num_classes, dtype=torch.long, device=device)
         self.started = time.perf_counter()
 
@@ -115,7 +114,7 @@ class _EpochTracker:
         self.loss_sum += loss.detach().float() * batch_size
         self.samples += batch_size
         self.steps += 1
-        valid = masks != self.ignore_index
+        valid = masks != IGNORE_INDEX
         predictions = logits.detach().argmax(dim=1)
         indices = masks[valid] * self.num_classes + predictions[valid]
         self.confusion += torch.bincount(indices, minlength=self.num_classes**2)
@@ -146,10 +145,9 @@ class SegmentationSolver:
         device: str = "cuda",
         criterion: nn.Module | None = None,
         lr_scheduler: str = "cosine",
-        ignore_index: int = 255,
+        *,
         backbone_lr: float | None = None,
         early_stopping_patience: int | None = None,
-        *,
         amp: bool = True,
     ) -> None:
         """Configure the optimizer, loss, and segmentation metrics.
@@ -160,9 +158,8 @@ class SegmentationSolver:
             lr: Learning rate for the optimizer.
             weight_decay: Weight decay for the optimizer.
             device: Device to run training on ('cuda' or 'cpu').
-            criterion: Loss module. Defaults to CrossEntropyLoss with ignore_index.
+            criterion: Loss module that ignores pixels labeled 255. Defaults to cross entropy.
             lr_scheduler: LR schedule: "cosine" (CosineAnnealingLR) or "none" (constant LR).
-            ignore_index: Label value to ignore in loss and metrics (default: 255).
             backbone_lr: Learning rate for trainable backbone parameters, such as LoRA adapters.
                 ``None`` trains all parameters at ``lr``.
             early_stopping_patience: Stop training once the validation selection metric has not
@@ -171,12 +168,12 @@ class SegmentationSolver:
             amp: Train and evaluate under CUDA float16 autocast with gradient scaling.
                 ``False`` runs in float32.
         """
-        if 0 <= ignore_index < num_classes:
+        if num_classes > IGNORE_INDEX:
             raise ValueError(
-                f"ignore_index={ignore_index} is one of the {num_classes} class ids, so metrics "
-                "would disagree on whether that class counts. Remap ignored pixels to a value "
-                "outside [0, num_classes)."
+                f"Class ID {IGNORE_INDEX} is reserved for ignored pixels, got {num_classes} classes."
             )
+        if getattr(criterion, "ignore_index", IGNORE_INDEX) != IGNORE_INDEX:
+            raise ValueError(f"Segmentation loss must use ignore_index={IGNORE_INDEX}.")
         self.model = model.to(device)
         self.backbone_eval_mode = False
         self.num_classes = num_classes
@@ -188,7 +185,6 @@ class SegmentationSolver:
         self.best_val_score: float | None = None
         self._best_state: list[tuple[torch.Tensor, torch.Tensor]] = []
 
-        self.ignore_index = ignore_index
         params = filter(lambda p: p.requires_grad, self.model.parameters())
         if backbone_lr is not None:
             params = [
@@ -201,9 +197,7 @@ class SegmentationSolver:
         self.optimizer = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
 
         self.criterion = (
-            criterion
-            if criterion is not None
-            else nn.CrossEntropyLoss(ignore_index=self.ignore_index)
+            criterion if criterion is not None else nn.CrossEntropyLoss(ignore_index=IGNORE_INDEX)
         )
 
         self._init_metrics()
@@ -215,25 +209,23 @@ class SegmentationSolver:
 
     def _init_metrics(self) -> None:
         """Create the evaluation metrics."""
-        num_classes, ignore_index = self.num_classes, self.ignore_index
-        self._boundary_iou = MulticlassBoundaryIoU(
-            num_classes=num_classes, ignore_index=ignore_index
-        )
+        num_classes = self.num_classes
+        self._boundary_iou = MulticlassBoundaryIoU(num_classes=num_classes)
         self._metrics: dict[str, Metric] = {
             "mIoU": MulticlassJaccardIndex(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="macro"
             ),
             "fw_IoU": MulticlassJaccardIndex(
-                num_classes=num_classes, ignore_index=ignore_index, average="weighted"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="weighted"
             ),
             "precision": MulticlassPrecision(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="macro"
             ),
             "recall": MulticlassRecall(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="macro"
             ),
             "f1": MulticlassF1Score(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="macro"
             ),
             "boundary_IoU": self._boundary_iou,
         }
@@ -364,9 +356,7 @@ class SegmentationSolver:
         self._set_train_mode()
         if self._tracks_cuda_memory():
             torch.cuda.reset_peak_memory_stats(self.device)
-        return _EpochTracker(
-            epoch, self.optimizer, self.device, self.num_classes, self.ignore_index
-        )
+        return _EpochTracker(epoch, self.optimizer, self.device, self.num_classes)
 
     def _tracks_cuda_memory(self) -> bool:
         """Return whether peak CUDA memory can be measured on this device."""
@@ -669,7 +659,7 @@ class SegmentationSolver:
         """Return one confusion matrix per image, excluding ignored labels."""
         predictions = predictions.reshape(len(predictions), -1)
         masks = masks.reshape(len(masks), -1)
-        valid = masks != self.ignore_index
+        valid = masks != IGNORE_INDEX
         offsets = torch.arange(len(masks), device=masks.device).unsqueeze(1)
         indices = offsets * self.num_classes**2 + masks * self.num_classes + predictions
         indices = indices[valid]
@@ -682,7 +672,7 @@ class SegmentationSolver:
         Mean cross-entropy divides by the summed class weight of the labeled pixels, which is
         their count without class weights.
         """
-        labeled = masks != self.ignore_index
+        labeled = masks != IGNORE_INDEX
         class_weight = getattr(self.criterion, "weight", None)
         if class_weight is None:
             return labeled.sum()
@@ -815,19 +805,15 @@ class SweepCrossEntropy(nn.Module):
     ``(B, C, H, W)`` logits of a selected head get the plain cross-entropy.
     """
 
-    def __init__(self, ignore_index: int) -> None:
-        super().__init__()
-        self.ignore_index = ignore_index
-
     @override
     def forward(self, logits: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
         """Return the summed per-head loss."""
         if logits.ndim == masks.ndim + 1:
-            return nn.functional.cross_entropy(logits, masks, ignore_index=self.ignore_index)
+            return nn.functional.cross_entropy(logits, masks, ignore_index=IGNORE_INDEX)
         n_heads = logits.shape[0]
         targets = masks.unsqueeze(0).expand(n_heads, *masks.shape).flatten(0, 1)
         loss = nn.functional.cross_entropy(
-            logits.flatten(0, 1).float(), targets, ignore_index=self.ignore_index
+            logits.flatten(0, 1).float(), targets, ignore_index=IGNORE_INDEX
         )
         return loss * n_heads
 
@@ -848,7 +834,6 @@ class SweepSegmentationSolver(SegmentationSolver):
         weight_decays: Weight-decay grid values (minor axis).
         device: Target torch device string.
         lr_scheduler: Learning-rate schedule name (e.g. ``"cosine"``).
-        ignore_index: Target mask label ignored by the loss and metrics.
         early_stopping_patience: Optional epochs without validation mIoU gain before stopping.
         amp: Whether to enable automatic mixed precision on CUDA.
     """
@@ -861,9 +846,8 @@ class SweepSegmentationSolver(SegmentationSolver):
         weight_decays: list[float],
         device: str = "cuda",
         lr_scheduler: str = "cosine",
-        ignore_index: int = 255,
-        early_stopping_patience: int | None = None,
         *,
+        early_stopping_patience: int | None = None,
         amp: bool = True,
     ) -> None:
         """Configure one AdamW parameter group per sweep head."""
@@ -880,9 +864,8 @@ class SweepSegmentationSolver(SegmentationSolver):
             num_classes=num_classes,
             lr=learning_rates[0],
             device=device,
-            criterion=SweepCrossEntropy(ignore_index),
+            criterion=SweepCrossEntropy(),
             lr_scheduler=lr_scheduler,
-            ignore_index=ignore_index,
             early_stopping_patience=early_stopping_patience,
             amp=amp,
         )
@@ -968,7 +951,7 @@ class SweepSegmentationSolver(SegmentationSolver):
         offsets = torch.arange(n_heads, device=self.device).view(n_heads, 1, 1, 1) * classes**2
         for logits, masks in self._evaluation_batches(data, batch_size):
             predictions = logits.argmax(dim=2)
-            valid = (masks != self.ignore_index).unsqueeze(0).expand_as(predictions)
+            valid = (masks != IGNORE_INDEX).unsqueeze(0).expand_as(predictions)
             indices = offsets + masks.unsqueeze(0) * classes + predictions
             confusion += torch.bincount(indices[valid], minlength=n_heads * classes**2)
         confusion = confusion.view(n_heads, classes, classes).cpu()
@@ -1086,20 +1069,16 @@ def build_seg_probe_and_solver(
             weight_decays=config.sweep_weight_decays,
             device=str(device),
             lr_scheduler=config.scheduler,
-            ignore_index=config.ignore_index,
             early_stopping_patience=config.early_stopping_patience,
             amp=config.amp == "fp16",
         )
         return probe, sweep_solver
-    criterion = nn.CrossEntropyLoss(ignore_index=config.ignore_index)
     solver = SegmentationSolver(
         model=probe,
         num_classes=num_classes,
         lr=config.learning_rate,
         device=str(device),
-        criterion=criterion,
         lr_scheduler=config.scheduler,
-        ignore_index=config.ignore_index,
         backbone_lr=config.backbone_learning_rate,
         weight_decay=config.weight_decay,
         early_stopping_patience=config.early_stopping_patience,

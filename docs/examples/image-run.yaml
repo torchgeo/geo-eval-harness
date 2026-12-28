@@ -41,7 +41,6 @@ segmentation:
   batch_size: 64
   temporal_pool: mean
   scheduler: cosine
-  ignore_index: 255
   cache_features: true
   cache_dtype: float16
   amp: fp16

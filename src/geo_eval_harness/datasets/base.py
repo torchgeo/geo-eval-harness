@@ -20,7 +20,10 @@ if TYPE_CHECKING:
     import torch.utils.data
     from torch.utils.data import Dataset
 
-__all__ = ["BandSpec", "BenchDataset", "aerial_rgb_bands"]
+__all__ = ["IGNORE_INDEX", "BandSpec", "BenchDataset", "aerial_rgb_bands"]
+
+# Dataset wrappers map unlabeled pixels to this value before returning segmentation masks.
+IGNORE_INDEX = 255
 
 
 def aerial_rgb_bands(
