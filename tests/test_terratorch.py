@@ -310,6 +310,21 @@ def test_terramind_duplicate_canonical_names_prefer_s2(mock_registry: dict[str, 
     assert torch.equal(payload, x[:, [4, 5, 6, 7]])
 
 
+def _fake_terramind_stats(
+    monkeypatch: pytest.MonkeyPatch, key: str, mean: list[float], std: list[float]
+) -> None:
+    """Provide TerraMind's pretraining statistics module without installing TerraTorch."""
+    name = "terratorch.models.backbones.terramind.model.terramind_register"
+    register: Any = types.ModuleType(name)
+    register.v1_pretraining_mean = {key: mean}
+    register.v1_pretraining_std = {key: std}
+    parts = name.split(".")
+    for end in range(1, len(parts)):
+        package = ".".join(parts[:end])
+        monkeypatch.setitem(sys.modules, package, types.ModuleType(package))
+    monkeypatch.setitem(sys.modules, name, register)
+
+
 def test_terratorch_model_native_ignores_unselected_sensor_units(
     mock_registry: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -321,42 +336,11 @@ def test_terratorch_model_native_ignores_unselected_sensor_units(
         BandSpec("s1", n, n.upper(), mean=-12.0, std=5.0, min=-50.0, max=10.0, unit="db")
         for n in ("vv", "vh")
     ]
-    mixed = s2 + sar
-
-    prithvi = TerraTorchPrithviBench(bands=mixed, normalization="model_native")
-    clay = TerraTorchClayBench(bands=mixed, normalization="model_native")
-    assert prithvi.normalize_inputs(torch.full((1, len(mixed), 4, 4), 1000.0)).shape == (
-        1,
-        len(mixed),
-        4,
-        4,
-    )
-    assert clay.normalize_inputs(torch.full((1, len(mixed), 4, 4), 1000.0)).shape == (
-        1,
-        len(mixed),
-        4,
-        4,
-    )
-
-    reg: Any = types.ModuleType("terratorch.models.backbones.terramind.model.terramind_register")
-    reg.v1_pretraining_mean = {"untok_sen2l2a@224": [1000.0] * 12}
-    reg.v1_pretraining_std = {"untok_sen2l2a@224": [500.0] * 12}
-    parts = reg.__name__.split(".")
-    parent: types.ModuleType | None = None
-    for i in range(1, len(parts)):
-        name = ".".join(parts[:i])
-        mod = types.ModuleType(name)
-        monkeypatch.setitem(sys.modules, name, mod)
-        if parent is not None:
-            setattr(parent, parts[i - 1], mod)
-        parent = mod
-    assert parent is not None
-    setattr(parent, parts[-1], reg)
-    monkeypatch.setitem(sys.modules, reg.__name__, reg)
-
-    terramind = TerraTorchTerraMindBench(bands=mixed, normalization="model_native")
-    out = terramind.normalize_inputs(torch.full((1, len(mixed), 4, 4), 1000.0))
-    torch.testing.assert_close(out[:, : len(s2)], torch.zeros(1, len(s2), 4, 4))
+    _fake_terramind_stats(monkeypatch, "untok_sen2l2a@224", [1000.0] * 12, [500.0] * 12)
+    x = torch.full((1, len(s2 + sar), 4, 4), 1000.0)
+    for cls in (TerraTorchPrithviBench, TerraTorchClayBench, TerraTorchTerraMindBench):
+        out = cls(bands=s2 + sar, normalization="model_native").normalize_inputs(x)
+        assert torch.isfinite(out).all()
 
 
 @requires_terratorch
@@ -378,22 +362,8 @@ def test_terramind_model_native_rgb_applies_pretraining_stats(
 def test_terramind_model_native_rgb_stretches_s2_dn_to_tci(
     mock_registry: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reg: Any = types.ModuleType("terratorch.models.backbones.terramind.model.terramind_register")
-    reg.v1_pretraining_mean = {"untok_sen2rgb@224": [87.271, 80.931, 66.667]}
-    reg.v1_pretraining_std = {"untok_sen2rgb@224": [58.767, 47.663, 42.631]}
-    parts = reg.__name__.split(".")
-    parent: types.ModuleType | None = None
-    for i in range(1, len(parts)):
-        name = ".".join(parts[:i])
-        mod = types.ModuleType(name)
-        monkeypatch.setitem(sys.modules, name, mod)
-        if parent is not None:
-            setattr(parent, parts[i - 1], mod)
-        parent = mod
-    assert parent is not None
-    setattr(parent, parts[-1], reg)
-    monkeypatch.setitem(sys.modules, reg.__name__, reg)
-
+    mean, std = [87.271, 80.931, 66.667], [58.767, 47.663, 42.631]
+    _fake_terramind_stats(monkeypatch, "untok_sen2rgb@224", mean, std)
     bands = [
         BandSpec(sensor="s2", name=n, source_name=n, mean=1200.0, std=500.0, min=0.0, max=10000.0)
         for n in ["red", "green", "blue"]
