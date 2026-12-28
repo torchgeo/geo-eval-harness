@@ -44,7 +44,7 @@ dependencies = [
   # Open Cities: label GeoJSONs, window reads, and mask rasterization.
   "geopandas>=0.14",
   "h5py>=3.8",
-  "huggingface-hub>=0.20",
+  "huggingface-hub>=2.4",
   "lazy-loader>=0.4",
   "numpy>=1.24",
   "pandas>=2",
@@ -66,7 +66,7 @@ dependencies = [
   "torchvision>=0.21",
   "tqdm>=4.66",
   # SAM3 (Sam3Model / Sam3Config) and the DPT segmentation head.
-  "transformers[torch]>=5.14",
+  "transformers[torch]>=5.25",
 ]
 optional-dependencies.all = [
   "geo-eval-harness[dev]",
@@ -78,7 +78,7 @@ optional-dependencies.dev = [
   "geo-eval-harness[lora]", # Tests exercise the optional LoRA segmentation path.
   "mdformat>=0.7.22",
   "pre-commit>=4.3",
-  "pyproject-fmt>=2.21",
+  "pyproject-fmt>=2.31.6",
   "pytest>=8.2",
   "pytest-cov>=7",
   "pytest-xdist>=3.6",
@@ -89,9 +89,9 @@ optional-dependencies.dev = [
 ]
 optional-dependencies.docs = [
   "linkify-it-py>=2",
-  "myst-parser>=2",
+  "myst-parser>=5.2",
   "pydata-sphinx-theme>=0.15",
-  "sphinx>=7",
+  "sphinx>=9.1",
   "sphinx-copybutton>=0.5",
   "sphinx-design>=0.5",
 ]
@@ -116,6 +116,15 @@ build-backend.source-exclude = [
   "/docs/plans",
 ]
 build-backend.source-include = [ "docs/**" ]
+audit.ignore = [
+  # Sphinx 9.1 on Python 3.12 requires docutils<0.23; 0.23.1 is the first patched release.
+  "GHSA-c3cf-rq9c-2hg9",
+  "GHSA-v94f-35v7-v735",
+]
+audit.ignore-until-fixed = [
+  # Pillow 13.1.0 is scheduled for 2027-01-02 and is the first patched release.
+  "GHSA-rr9w-vmjp-9cg9",
+]
 
 [tool.ruff]
 target-version = "py312"
