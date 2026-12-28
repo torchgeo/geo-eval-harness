@@ -94,13 +94,13 @@ def test_sweep_cross_entropy_sums_per_head_losses() -> None:
     logits = torch.randn(3, 2, NUM_CLASSES, 8, 8)
     masks = torch.randint(0, NUM_CLASSES, (2, 8, 8))
     masks[0, 0] = 255
-    loss = SweepCrossEntropy(255)(logits, masks)
+    loss = SweepCrossEntropy()(logits, masks)
     expected = sum(
         nn.functional.cross_entropy(logits[i], masks, ignore_index=255) for i in range(3)
     )
     torch.testing.assert_close(loss, expected)
     torch.testing.assert_close(
-        SweepCrossEntropy(255)(logits[0], masks),
+        SweepCrossEntropy()(logits[0], masks),
         nn.functional.cross_entropy(logits[0], masks, ignore_index=255),
     )
 
