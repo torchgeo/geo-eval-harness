@@ -322,6 +322,28 @@ def test_download_geobench_v2_uses_dataset_specific_huggingface_root(
     )
 
 
+def test_forestnet_download_requests_only_the_clean_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "forestnet"
+    target.mkdir()
+    archive = "geobench_forestnet.tortilla"
+    (target / archive).write_bytes(b"old Forestnet archive")
+    snapshot = mock.Mock()
+    monkeypatch.setattr(hub, "snapshot_download", snapshot)
+
+    with pytest.raises(ValueError, match="SHA-256 checksum mismatch"):
+        download_geobench_v2_dataset("forestnet", tmp_path)
+
+    snapshot.assert_called_once_with(
+        repo_id="blumenstiel/geobench2-forestnet-clean",
+        repo_type="dataset",
+        revision="507f0628f8530a72a03a9d2b3771f3f9eefc934b",
+        local_dir=target,
+        allow_patterns=[archive],
+    )
+
+
 @pytest.mark.parametrize("failure", ["checksum", "missing", "extra"])
 def test_v2_download_rejects_invalid_cached_bytes(
     tmp_path: Path, v2_archive: Path, failure: str

@@ -4,6 +4,16 @@ Changelog
 Unreleased
 ----------
 
+* Standalone ``profile`` JSON reports the fixed normalization policy that wrappers such as ImageStats and OlmoEarth apply.
+
+* ``forestnet`` uses the clean rebuild of the Landsat-8 imagery and split-specific sample counts after deduplication. Re-download with ``geo-eval-harness download forestnet``. ``m-forestnet`` is unchanged.
+
+* Segmentation datasets mark ignored pixels with ``255``. Remove ``segmentation.ignore_index`` from run YAML and omit ``ignore_index`` when constructing either segmentation solver. Pass ``backbone_lr`` and ``early_stopping_patience`` by keyword. Existing runs that used ``255`` keep the same resume hash.
+
+* ``kuro_siwo`` has 3 classes, no water, permanent water and flood, and its no-data pixels are ignored in the loss and metrics.
+
+* ``pastis`` has 19 classes, background and 18 crop types, and its void pixels (label 19) are ignored in the loss and metrics.
+
 * The ranking explorer, the results explorer, and the workflow that regenerated them are removed. Model rankings are published on the `SatML leaderboard <https://research.taylorgeospatial.org/satml-leaderboard/>`__.
 
 * ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
@@ -11,6 +21,8 @@ Unreleased
 * Runs with only few-shot episodes pending embed just the episodes' training samples and the test split on datasets that list their labels without reading images: the single-label GeoBench V1 sets, So2Sat and ForestNet from GeoBench V2, EuroSAT, EuroSAT-SAR, EuroSAT-L, RESISC45, UC Merced, AID, and Infra-Bench CLS.
 
 * Classification runs read the training split in dataset order instead of shuffling it, so intrinsic-dimension subsamples of the training split and the batch timed by ``profile`` change.
+
+* ``run --resume`` checks profile timing settings and ``intrinsic_dim.max_samples`` before reusing measurements. Since older profile, intrinsic-dimension, and feature-spectrum rows lack these settings in their hashes, the runner recomputes them once when requested, even with default settings. Matching classification scores remain reusable.
 
 * ``dynamic_earthnet``, ``m-forestnet``, ``spacenet2``, and ``spacenet7`` declare ``wavelength_um`` for every optical band, so wavelength-aware models such as DOFA, Panopticon, and RAMEN use the sensor's band centers instead of Sentinel-2 fallbacks or rejecting the band.
 
@@ -26,7 +38,7 @@ Unreleased
 
 * ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
 
-* CrossEarth-SAR presets run segmentation in float32 (``amp: off``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
+* CrossEarth-SAR presets run segmentation in float32 (``amp: "off"``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
 
 * ``clip/remoteclip_rn50`` defaults to ``pool: mean`` (2048-d averaged features) instead of the 1024-d attention-pooled projection.
 

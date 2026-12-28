@@ -20,7 +20,10 @@ if TYPE_CHECKING:
     import torch.utils.data
     from torch.utils.data import Dataset
 
-__all__ = ["BandSpec", "BenchDataset", "aerial_rgb_bands"]
+__all__ = ["IGNORE_INDEX", "BandSpec", "BenchDataset", "aerial_rgb_bands"]
+
+# Dataset wrappers map unlabeled pixels to this value before returning segmentation masks.
+IGNORE_INDEX = 255
 
 
 def aerial_rgb_bands(
@@ -44,7 +47,7 @@ class BenchDataset(ABC):
     and implement :meth:`get_dataset`.
 
     Attributes:
-        name: Dataset identifier used on the command line (e.g. ``"m-eurosat"``).
+        name: Dataset identifier used on the command line (e.g. ``"eurosat-spatial"``).
         data_dir: Directory under ``data/`` holding the files, for wrappers outside V1/V2.
         task: ``"classification"`` or ``"segmentation"``.
         num_classes: Number of output classes.
@@ -53,9 +56,9 @@ class BenchDataset(ABC):
         rgb_bands: Short names of the bands to use for RGB-only mode.
         split_sizes: Number of samples per split for the *default* partition,
             keyed by ``"train"``, ``"val"``, ``"test"``.
+        data_revision: Pinned data version when the name alone no longer identifies the data.
         multilabel: Whether labels are multi-hot (e.g. BigEarthNet).
-        supports_partitions: Whether the dataset honors a non-default
-            ``partition`` argument (V1 GeoBench datasets do; V2 does not).
+        supports_partitions: Whether the dataset supports non-default training partitions.
     """
 
     name: str
@@ -66,6 +69,7 @@ class BenchDataset(ABC):
     bands: ClassVar[list[BandSpec]]
     rgb_bands: ClassVar[list[str]]
     split_sizes: ClassVar[dict[str, int]]
+    data_revision: ClassVar[str | None] = None
     multilabel: bool = False
     supports_partitions: bool = False
 
@@ -154,9 +158,9 @@ class BenchDataset(ABC):
 
         Args:
             split: ``"train"``, ``"val"``, or ``"test"``.
-            partition: Partition name (V1 only, e.g. ``"0.01x_train"``).
-                Ignored by datasets where :attr:`supports_partitions` is
-                ``False``.
+            partition: Training partition name. Non-default names depend on the dataset
+                and require :attr:`supports_partitions` to be ``True``. The runner uses
+                ``"default"`` for validation and test splits.
             bands: Tuple of canonical band names to load. ``None`` loads all.
             transform: Optional sample transform callable.
         """
