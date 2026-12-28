@@ -86,13 +86,23 @@ class ModelPreset(PresetDefaults):
         return ModelPreset.model_validate(values)
 
 
+def load_preset_yaml(name: str) -> dict[str, Any]:
+    """Read a packaged preset, merging in the overrides named by ``dataset_overrides_from``."""
+    from .catalog import model_config_path
+
+    raw = load_yaml(model_config_path(name))
+    source = raw.pop("dataset_overrides_from", None)
+    if source is not None:
+        shared = load_yaml(model_config_path(source))["dataset_overrides"]
+        raw["dataset_overrides"] = merge_settings(shared, raw.get("dataset_overrides", {}))
+    return raw
+
+
 def load_model_preset(selection: ModelConfig, *, seed: int = 0) -> ModelPreset:
     """Load a packaged preset or a custom constructor without importing weights."""
     if selection.target is not None:
         return ModelPreset(name=selection.name, target=selection.target, kwargs=selection.kwargs)
-    from .catalog import model_config_path
-
-    preset = ModelPreset.model_validate(load_yaml(model_config_path(selection.name)))
+    preset = ModelPreset.model_validate(load_preset_yaml(selection.name))
     kwargs = dict(preset.kwargs)
     if preset.seed_from_run:
         kwargs["seed"] = seed
