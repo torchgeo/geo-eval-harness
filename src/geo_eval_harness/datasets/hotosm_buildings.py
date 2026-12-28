@@ -17,7 +17,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset, aerial_rgb_bands
+from .base import IGNORE_INDEX, BandSpec, BenchDataset, aerial_rgb_bands
 
 # Benchmark split name -> upstream parquet shard prefix.
 UPSTREAM_SPLITS: dict[str, str] = {"train": "train", "val": "validation", "test": "test"}
@@ -54,7 +54,7 @@ def _encode_mask(mask_bytes: bytes, image_bytes: bytes) -> bytes:
     mask = (np.asarray(Image.open(io.BytesIO(mask_bytes))) > 0).astype(np.uint8)
     image = Image.open(io.BytesIO(image_bytes))
     if image.mode == "RGBA":
-        mask[np.asarray(image.getchannel("A")) == 0] = 255
+        mask[np.asarray(image.getchannel("A")) == 0] = IGNORE_INDEX
     buffer = io.BytesIO()
     Image.fromarray(mask).save(buffer, format="PNG")
     return buffer.getvalue()

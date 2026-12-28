@@ -208,7 +208,6 @@ Segmentation
      batch_size: 64
      temporal_pool: mean
      scheduler: cosine
-     ignore_index: 255
      cache_features: true
      cache_dtype: float16
      amp: fp16
@@ -231,10 +230,9 @@ backbone. ``unet`` (:class:`~geo_eval_harness.models.UNetHead`) is a U-Net decod
 feature layers. See
 :doc:`segmentation-layers` for verified layer paths.
 
-``runtime.batch_size`` controls image loading, feature extraction, and uncached training. ``segmentation.batch_size`` controls training on cached features. ``temporal_pool`` is
-``mean`` or ``max``, ``scheduler`` is ``cosine`` or ``none``, and the cache
-dtype is ``float16`` or ``float32``. The loss is cross entropy with the
-configured ``ignore_index``; there is no constructor-style criterion block.
+``runtime.batch_size`` controls image loading, feature extraction, and uncached training. ``segmentation.batch_size`` controls training on cached features. ``temporal_pool`` is ``mean`` or ``max``, ``scheduler`` is ``cosine`` or ``none``, and the cache dtype is ``float16`` or ``float32``.
+
+Dataset wrappers map each dataset's unlabeled pixels to ``255``, which the cross-entropy loss and segmentation metrics ignore. This value is fixed. If you saved a copy of an older example, remove ``ignore_index`` from the ``segmentation`` section. The configuration validator rejects that key even when its value is ``255``.
 
 Feature caches stay on the training device when they fit in available CUDA memory with 6 GiB reserved for decoder activations. Larger caches stay in host memory and transfer one batch at a time, preserving the configured precision.
 
@@ -438,6 +436,10 @@ operation support depends on the model and device.
 The JSON includes effective preprocessing, device, precision, timing, and
 memory metadata. Local dataset samples must already be available.
 Use ``--device mps`` to profile on an Apple GPU. CUDA and MPS timings include synchronization after warmup and after each measured forward pass. Peak allocated and reserved memory are available on CUDA and on MPS with PyTorch 2.13 or later. Other devices and older MPS builds report null for these fields.
+
+In the JSON record, ``normalization`` reports the wrapper's normalization policy, while ``model_config.input.normalization`` retains the requested setting used to compute ``model_config_hash``. For example, requesting ``dataset`` gives ``identity`` for ImageStats and ``model_native`` for OlmoEarth.
+
+The top-level ``input_normalization`` matches ``normalization`` unless the preset or your configuration sets ``model.kwargs.input_normalization``. For timm models, check this field for ``imagenet``, ``timm_default``, or ``none`` because these options override the shared preprocessing.
 
 Synthetic compute measurements
 -------------------------------

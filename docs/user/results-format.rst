@@ -170,7 +170,7 @@ The setup columns join the de-duplication key of ``geo_eval_harness.results.load
 Per-class segmentation IoU
 --------------------------
 
-Set ``output.per_class_iou`` to add one row per class next to each segmentation ``mIoU`` row, with ``metric_name`` ``IoU_class_<index>``. The values use the same test predictions as ``mIoU`` and exclude ``ignore_index`` pixels. A class absent from the test labels and never predicted gets NaN and is left out of ``mIoU``, so the non-NaN values average to ``mIoU``; a class absent from the labels but predicted gets 0. The option is output only, so it does not change ``config_hash``; enabling it later does not add per-class rows to runs that ``--resume`` skips.
+Set ``output.per_class_iou`` to add one row per class next to each segmentation ``mIoU`` row, with ``metric_name`` ``IoU_class_<index>``. The values use the same test predictions as ``mIoU`` and exclude pixels labeled ``255``. A class absent from the test labels and never predicted gets NaN and is left out of ``mIoU``, so the non-NaN values average to ``mIoU``; a class absent from the labels but predicted gets 0. The option is output only, so it does not change ``config_hash``; enabling it later does not add per-class rows to runs that ``--resume`` skips.
 
 .. _segmentation-epoch-metrics:
 
@@ -224,9 +224,10 @@ all four files -- ``results/models/<name>.csv``,
    (dataset, method, model, name, normalization, image_size, interpolation,
     partition, bands, num_classes, res, pool, config_hash)
 
-Resume checks each method separately, so ``--methods linear`` never requires a KNN row. For ``profile`` and ``intrinsic_dim``, resume also checks which metrics are present. For example, adding a split requests its missing estimates without repeating estimates for completed splits.
+Resume checks each method separately, so ``--methods linear`` never requires a KNN row. Optional measurements leave the classification scores' ``config_hash`` unchanged. Their own hashes include the following settings in addition to the classification hash:
 
-The hash excludes both optional measurement sections. Changing ``profile.n_measure`` or ``intrinsic_dim.max_samples`` leaves the metric names and hash unchanged, so ``--resume`` can reuse measurements made with the old settings. Use a fresh ``--output-dir`` to keep the measurements separate, or ``--no-resume`` to repeat all requested work and append the results.
+* Device profiles include ``profile.n_warmup`` and ``profile.n_measure``. The optional CPU throughput and latency rows use ``n_warmup``, ``n_measure``, ``batch_size``, and ``time_budget_s`` from ``profile.cpu_throughput`` instead, so enabling CPU measurements reuses a completed device profile.
+* Intrinsic-dimension and feature-spectrum rows include ``intrinsic_dim.max_samples`` (``null`` for no limit). Resume checks each metric by name, so adding estimators or splits only computes the missing metrics.
 
 Resume requires an exact ``config_hash`` match. The hash covers the resolved model, preprocessing, and evaluation settings plus ``runtime.seed`` and ``runtime.batch_size``, since batch size can change floating-point results, and ``runtime.matmul_precision`` when it is not ``highest``. It excludes ``runtime.device``, ``classification.knn_device``, and ``runtime.workers``, so completed results and profile measurements are reused on another device or worker count; use ``--no-resume`` or a separate output file to remeasure performance.
 
