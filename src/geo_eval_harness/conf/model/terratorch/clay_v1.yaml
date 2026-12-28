@@ -12,3 +12,4 @@ segmentation:
     - clay_encoder.transformer.layers.8.1
     - clay_encoder.transformer.layers.5.1
     - clay_encoder.transformer.layers.2.1
+dataset_overrides_from: terratorch/clay_v1_5

@@ -80,7 +80,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         if any("=" in value and not value.startswith("--") for value in extras):
             parser.error(
                 "key=value and +key=value overrides have been retired; use explicit flags "
-                "(for example --model rcf --dataset m-eurosat) or --config run.yaml"
+                "(for example --model rcf --dataset eurosat-spatial) or --config run.yaml"
             )
         parser.error(f"unrecognized arguments: {' '.join(extras)}")
     return args

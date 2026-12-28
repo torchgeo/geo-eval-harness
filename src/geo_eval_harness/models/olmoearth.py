@@ -430,8 +430,7 @@ class OlmoEarthBenchModel(BenchModel):
             route Landsat RGB+NIR through the aerial/S2 path.
         min_image_size: If set, upsample inputs smaller than this value
             to ``min_image_size x min_image_size`` via bilinear interpolation.
-            Useful for datasets with small native images (e.g. m-so2sat at
-            32 px) where the patch grid would otherwise be too sparse.
+            Useful for small native images where the patch grid would otherwise be too sparse.
         embedding: Which encoder output is mean-pooled into the image
             embedding: ``"patch_tokens"`` (the transformer's patch tokens),
             ``"location_tokens"`` (the AttentionPooler grid) or ``"student"``
