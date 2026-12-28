@@ -11,7 +11,7 @@ from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.hub import fetch_pinned_file
 
 from ._band_mapping import resolve_src_indices
-from ._input_units import InputUnit
+from ._input_units import detect_input_unit, to_rgb_display_scale
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
 
@@ -109,7 +109,6 @@ class NanoGeoViT(nn.Module):
 class NanoGeoViTBench(BenchModel):
     """BenchModel wrapper for NanoGeoViT (1.22M params, 64x64 RGB)."""
 
-    expected_input_unit = InputUnit.REFLECTANCE_0_1
     probe_input_size = 64
     band_order: tuple[str, ...] = ("red", "green", "blue")
 
@@ -121,8 +120,9 @@ class NanoGeoViTBench(BenchModel):
         checkpoint_path: str | Path | None = None,
         normalization: NormalizationStrategy | str = NormalizationStrategy.MODEL_NATIVE,
     ) -> None:
-        self.pretrain_mean = [0.5, 0.5, 0.5]
-        self.pretrain_std = [0.5, 0.5, 0.5]
+        self.handles_own_normalization = (
+            NormalizationStrategy(normalization) == NormalizationStrategy.MODEL_NATIVE
+        )
         super().__init__(bands=bands, normalization=normalization)
         source = resolve_src_indices(bands, preferred_sensors=("s2",))
         missing = [name for name in self.band_order if name not in source]
@@ -131,6 +131,11 @@ class NanoGeoViTBench(BenchModel):
                 f"NanoGeoViT requires {missing}; available bands: {sorted(source)}."
             )
         self._indices = [source[name] for name in self.band_order]
+        self._unit = (
+            detect_input_unit([bands[i] for i in self._indices])
+            if self.handles_own_normalization
+            else None
+        )
         self.backbone = NanoGeoViT()
         if pretrained:
             path = fetch_pinned_file(
@@ -146,4 +151,6 @@ class NanoGeoViTBench(BenchModel):
     @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         rgb = images[:, self._indices]
+        if self._unit is not None:
+            rgb = (to_rgb_display_scale(rgb, self._unit) - 0.5) / 0.5
         return self.backbone.forward_features(rgb)
