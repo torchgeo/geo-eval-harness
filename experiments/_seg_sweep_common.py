@@ -22,6 +22,13 @@ from geo_eval_harness.config.run import RunConfig
 
 logger = logging.getLogger(__name__)
 
+# The sweeps record one input protocol in their metadata, so these override model preset inputs.
+INPUT_PROTOCOL_ARGS = (
+    *("--normalization", "dataset"),
+    *("--interpolation", "bilinear"),
+    *("--partition", "default"),
+)
+
 
 @dataclass(frozen=True)
 class Model:
