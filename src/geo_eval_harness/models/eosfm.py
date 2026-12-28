@@ -154,14 +154,6 @@ def _is_sar(name: str) -> bool:
     )
 
 
-def _band_wavelength_nm(band: BandSpec, upstream_name: str) -> float | None:
-    if band.sensor in SAR_ORBIT_SENSORS or _is_sar(upstream_name):
-        return None
-    if upstream_name in WAVELENGTH_NM:
-        return WAVELENGTH_NM[upstream_name]
-    return band.wavelength_um * 1000.0 if band.wavelength_um is not None else None
-
-
 class _Adapter:
     """Map one specialist's training bands onto the available bands, as upstream does."""
 
@@ -188,8 +180,6 @@ class _Adapter:
             return self.available.index(band)
         target = WAVELENGTH_NM.get(band)
         if target is not None:
-            if target in self.wavelengths:
-                return self.wavelengths.index(target)
             same = [
                 (abs(wl - target), i)
                 for i, (b, wl) in enumerate(zip(self.available, self.wavelengths, strict=True))
@@ -218,8 +208,10 @@ def plan_views(bands: list[BandSpec], specialists: list[Specialist]) -> list[Vie
     # Upstream reads optical bands first, then SAR bands.
     order = sorted(used, key=lambda i: bands[i].sensor in SAR_ORBIT_SENSORS or _is_sar(names[i]))
     available = [canonical_upstream_band(names[i]) for i in order]
+    declared = [bands[i].wavelength_um for i in order]
     wavelengths = [
-        _band_wavelength_nm(bands[i], avail) for i, avail in zip(order, available, strict=True)
+        WAVELENGTH_NM.get(name, None if um is None else um * 1000)
+        for name, um in zip(available, declared, strict=True)
     ]
 
     def to_input(channel: Channel) -> Channel:
