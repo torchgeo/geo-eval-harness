@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from _seg_sweep_common import (
+    INPUT_PROTOCOL_ARGS,
     BaseGpuRunner,
     Model,
     RunnerConfig,
@@ -249,6 +250,7 @@ class SweepRunner(BaseGpuRunner):
             job.bands,
             "--image-size",
             str(self.config.image_size),
+            *INPUT_PROTOCOL_ARGS,
             "--batch-size",
             str(loader_batch),
             "--workers",

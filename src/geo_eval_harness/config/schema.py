@@ -318,7 +318,6 @@ class SegmentationConfig(StrictModel):
     batch_size: StrictInt = Field(default=64, gt=0)
     temporal_pool: Literal["mean", "max"] = "mean"
     scheduler: Literal["cosine", "none"] = "cosine"
-    ignore_index: StrictInt = 255
     cache_features: StrictBool = True
     cache_dtype: Literal["float16", "float32"] = "float16"
     amp: Literal["fp16", "off"] = "fp16"
@@ -376,7 +375,7 @@ class SegmentationConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_precision(self) -> "SegmentationConfig":
-        """Reject ``amp: off`` with a float16 feature cache, which would still overflow."""
+        """Reject ``amp: "off"`` with a float16 feature cache, which can still overflow."""
         if self.amp == "off" and self.uses_feature_cache and self.cache_dtype == "float16":
             raise ValueError(
                 "amp 'off' with cached frozen features requires cache_dtype 'float32'; a float16 "

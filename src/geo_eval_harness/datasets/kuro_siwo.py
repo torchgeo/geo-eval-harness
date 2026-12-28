@@ -4,18 +4,19 @@ from typing import Any, ClassVar, override
 
 import torch
 
-from .base import BandSpec
+from .base import IGNORE_INDEX, BandSpec
 from .geobench_v2 import _V2Dataset
 
 
 class KuroSiwo(_V2Dataset):
-    """SAR flood mapping segmentation (4 classes).
+    """SAR flood mapping segmentation (3 classes).
 
-    Upstream provides three SAR dates and a static DEM.
+    Classes: no water, permanent water, flood. Upstream puts its no-data label first (index 0);
+    :meth:`canonicalize_sample` maps it to ``IGNORE_INDEX``.
 
-    Its stacked output fails when SAR and DEM have different channel counts.
-
-    Join post-event SAR and optional DEM as ``(C, H, W)`` instead.
+    Upstream provides three SAR dates and a static DEM. Its stacked output fails when SAR and DEM
+    have different channel counts. Join post-event SAR and optional DEM as ``(C, H, W)`` instead,
+    replacing int16 ``-32768`` DEM no-data pixels with the sample's valid DEM mean.
     """
 
     band_order_strategy = "by_sensor"
@@ -25,8 +26,10 @@ class KuroSiwo(_V2Dataset):
     }
 
     name = "kuro_siwo"
+    dem_no_data = -32768
     task = "segmentation"
-    num_classes = 4
+    num_classes = 3
+    no_data_label = 0
     rgb_bands: ClassVar[list[str]] = ["vv", "vh"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 
@@ -51,10 +54,19 @@ class KuroSiwo(_V2Dataset):
 
     @override
     def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
-        """Join post-event SAR and optional DEM into a ``(C, H, W)`` image.
+        """Join post-event SAR and optional DEM into a ``(C, H, W)`` image and ignore no-data.
 
-        Place ``image_post`` channels before ``image_dem`` and remove the original keys.
+        Place ``image_post`` channels before ``image_dem`` and remove the original keys. Replace
+        ``dem_no_data`` (-32768) pixels in ``image_dem`` with the mean of valid DEM pixels in the
+        sample.
         """
+        dem = sample.get("image_dem")
+        if dem is not None:
+            dem = torch.as_tensor(dem, dtype=torch.float32)
+            valid = dem != self.dem_no_data
+            total = (dem * valid).sum((-2, -1), keepdim=True)
+            fill = total / valid.sum((-2, -1), keepdim=True).clamp(min=1)
+            sample["image_dem"] = torch.where(valid, dem, fill)
         modalities: list[torch.Tensor] = [
             sample.pop(key) for key in ("image_post", "image_dem") if key in sample
         ]
@@ -62,4 +74,8 @@ class KuroSiwo(_V2Dataset):
             sample["image"] = (
                 modalities[0] if len(modalities) == 1 else torch.cat(modalities, dim=0)
             )
+        mask = sample.get("mask")
+        if mask is not None:
+            mask = torch.as_tensor(mask)
+            sample["mask"] = torch.where(mask == self.no_data_label, IGNORE_INDEX, mask - 1)
         return sample

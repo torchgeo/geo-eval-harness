@@ -27,6 +27,7 @@ from geo_eval_harness.models.segmentation_heads import (
     UNetHead,
     UPerNetHead,
     ViTNeck,
+    crop_or_pad,
     feature_moments,
 )
 
@@ -38,6 +39,10 @@ logger = logging.getLogger(__name__)
 #: Largest share of an epoch's training batches, or of the samples that fit the feature
 #: standardizer, that may be skipped for non-finite backbone features.
 MAX_NONFINITE_FRACTION = 0.05
+FLOAT32_HINT = (
+    'To run in float32, set amp: "off" under segmentation. '
+    "If caching features, also set cache_dtype: float32."
+)
 
 # Leave room for decoder activations when placing a feature cache on CUDA.
 _CACHE_HEADROOM_BYTES = 6 * 2**30
@@ -63,8 +68,7 @@ def check_finite_features(features: list[torch.Tensor]) -> None:
     """Raise :class:`NonFiniteFeaturesError` if any feature map has a non-finite value."""
     if not all(bool(torch.isfinite(f).all()) for f in features):
         raise NonFiniteFeaturesError(
-            "Backbone features are not finite (float16 overflow?). Set segmentation.amp: off "
-            "to run in float32."
+            f"Backbone features are not finite (float16 overflow?). {FLOAT32_HINT}"
         )
 
 
@@ -157,17 +161,17 @@ class GPUTensorCache:
         Args:
             cache: CPU-resident cached features.
             device: Target device.
-            amp: Store float16 features on CUDA for mixed precision; ``False`` keeps float32.
+            amp: Keep each layer's cached dtype on CUDA; ``False`` converts to float32.
 
         Returns:
             A cache on the selected storage device, with dtype determined by ``device`` and ``amp``.
         """
         target_device = torch.device(device)
-        dtype = torch.float16 if amp and target_device.type == "cuda" else torch.float32
+        dtype = None if amp and target_device.type == "cuda" else torch.float32
         if target_device.type == "cuda":
-            needed = (
-                sum(t.numel() for t in cache.layer_tensors)
-                * torch.empty((), dtype=dtype).element_size()
+            needed = sum(
+                t.numel() * torch.empty((), dtype=dtype or t.dtype).element_size()
+                for t in cache.layer_tensors
             )
             needed += cache.masks.numel() * torch.empty((), dtype=torch.long).element_size()
             free, _ = torch.cuda.mem_get_info(target_device)
@@ -205,9 +209,9 @@ class SegmentationProbe(nn.Module):
     For ResNet, use ``["layer4", "layer3", "layer2", "layer1"]``.
 
     Args:
-        backbone: Feature extractor. May be a raw backbone or a ``BenchModel``
-            wrapper (``backbone.*`` prefixes are stripped automatically).
-        layer_names: Ordered list of layer names to hook (coarse-to-fine).
+        backbone: Feature extractor, either a raw backbone or a ``BenchModel`` wrapper.
+        layer_names: Unique module names in coarse-to-fine order. Omit one leading
+            ``backbone.`` from the paths returned by ``named_modules()``.
         num_classes: Number of segmentation output classes.
         freeze_backbone: If ``True`` (default), backbone parameters are frozen
             and the backbone runs in eval mode during inference.
@@ -215,10 +219,11 @@ class SegmentationProbe(nn.Module):
             ``"fpn"``, ``"dpt"``, ``"patch_linear"``, ``"upernet"``, ``"unet"``.
         hidden_dim: Hidden channel dimension for ``conv_block``, ``fpn``,
             ``dpt``, ``upernet``, and ``unet`` heads (default 256).
-        neck: ``"none"`` (default), ``"vit"`` or ``"vit_fine"``. ``"vit"`` puts a
-            :class:`~geo_eval_harness.models.ViTNeck` before an ``fpn``, ``upernet``, or ``unet``
-            head; it needs exactly four layers at one resolution. ``"vit_fine"`` takes the finest
-            level from the last layer at its own resolution, so only the first three must share one.
+        neck: ``"none"`` (default) or a :class:`~geo_eval_harness.models.ViTNeck` before a
+            ``linear``, ``fpn``, ``upernet``, or ``unet`` head. ``"vit"`` builds a pyramid
+            from one map or four maps at the same resolution. ``"vit_fine"`` takes four maps:
+            the first three share a resolution and the fourth supplies the finest level.
+            Both variants require the same channel count across all input maps.
         neck_norm: Per-level input normalization of the ViT neck, ``"layernorm"`` (default) or
             ``"none"``.
         head_dropout: Channel dropout (``nn.Dropout2d``, as mmsegmentation's UPerHead) before the
@@ -231,7 +236,8 @@ class SegmentationProbe(nn.Module):
             ``0`` (default) builds a single ``PatchLinearHead``.
         feature_standardize: Z-score each hooked feature channel with statistics fit on the
             training split (:meth:`fit_standardizer`) before the head. Frozen backbones only.
-        amp: Run a frozen backbone under CUDA float16 autocast. ``False`` keeps it in float32.
+        amp: Use CUDA float16 autocast for uncached frozen backbone passes. Cached features
+            are extracted in float32 regardless of this setting.
     """
 
     def __init__(  # noqa: PLR0913 -- Public constructor options.
@@ -305,7 +311,7 @@ class SegmentationProbe(nn.Module):
                 )
             ]
             with torch.no_grad():
-                _ = self.head(dry_run_features, *self.dry_run_input_hw)
+                _ = self.head(dry_run_features, *self.encoded_input_hw(*self.dry_run_input_hw))
         else:
             raise ValueError(
                 "Unknown head_type: "
@@ -402,8 +408,8 @@ class SegmentationProbe(nn.Module):
             if dropped > MAX_NONFINITE_FRACTION * samples:
                 raise NonFiniteFeaturesError(
                     f"Feature standardization left out {dropped} of {samples} samples with "
-                    f"non-finite backbone features (limit {MAX_NONFINITE_FRACTION:.0%}). Set "
-                    "segmentation.amp: off to run in float32."
+                    f"non-finite backbone features (limit {MAX_NONFINITE_FRACTION:.0%}). "
+                    f"{FLOAT32_HINT}"
                 )
         if not sums:
             raise ValueError("Feature standardization needs a non-empty training split.")
@@ -556,7 +562,7 @@ class SegmentationProbe(nn.Module):
             ]
             raise ValueError(
                 f"Segmentation layers not found in backbone: {sorted(missing_layers)}. "
-                f"Set eval.segmentation.layers for this model to names it exposes, e.g. "
+                f"Set segmentation.layers for this model to names it exposes, e.g. "
                 f"{[n for n in available if n][:8]}."
             )
 
@@ -720,6 +726,18 @@ class SegmentationProbe(nn.Module):
         logger.info("Cached features for %s samples.", masks_tensor.shape[0])
         return CachedFeaturesDataset(layer_tensors, masks_tensor)
 
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the backbone's encoded canvas; plain modules cover the input."""
+        encoded = getattr(self.backbone, "encoded_input_hw", None)
+        return (input_h, input_w) if encoded is None else encoded(input_h, input_w)
+
+    def decode_features(
+        self, features: list[torch.Tensor], input_h: int, input_w: int
+    ) -> torch.Tensor:
+        """Decode on the encoded canvas, then crop or pad the logits to ``(input_h, input_w)``."""
+        logits = self.head(features, *self.encoded_input_hw(input_h, input_w))
+        return crop_or_pad(logits, input_h, input_w)
+
     @override
     def forward(self, x: torch.Tensor, *, doy: torch.Tensor | None = None) -> torch.Tensor:
         """Compute segmentation logits from input images.
@@ -753,12 +771,13 @@ class SegmentationProbe(nn.Module):
         if self._anyup is not None:
             if steps:
                 raise ValueError("upsampler 'anyup' does not support time series inputs.")
-            self._anyup.guidance = anyup.anyup_guidance(x, self._anyup_rgb)
+            guidance = anyup.anyup_guidance(x, self._anyup_rgb)
+            self._anyup.guidance = crop_or_pad(guidance, *self.encoded_input_hw(input_h, input_w))
             try:
-                return self.head(features, input_h, input_w)
+                return self.decode_features(features, input_h, input_w)
             finally:
                 self._anyup.guidance = None
-        return self.head(features, input_h, input_w)
+        return self.decode_features(features, input_h, input_w)
 
     def _pool_time(self, feat: torch.Tensor, steps: int) -> torch.Tensor:
         """Reduce ``(B*T, C, H, W)`` back to ``(B, C, H, W)`` over time."""

@@ -7,7 +7,7 @@ from typing import Any, ClassVar, override
 import torch
 from torch.utils.data import Dataset
 
-from .base import BandSpec
+from .base import IGNORE_INDEX, BandSpec
 from .geobench_v2 import GeoBenchv2, _V2Dataset
 
 
@@ -40,9 +40,10 @@ class _DatedSnapshotDataset(Dataset[dict[str, Any]]):
 
 
 class PASTIS(_V2Dataset):
-    """Sentinel-2 + SAR crop type segmentation (20 classes).
+    """Sentinel-2 + SAR crop type segmentation (19 classes).
 
-    Includes ascending and descending SAR orbit passes (``s1_asc``, ``s1_desc``).
+    Includes ascending and descending SAR orbit passes (``s1_asc``, ``s1_desc``). GeoBench V2
+    labels void pixels as 19; :meth:`canonicalize_sample` maps them to ``IGNORE_INDEX``.
     """
 
     band_order_strategy = "by_sensor"
@@ -50,9 +51,19 @@ class PASTIS(_V2Dataset):
 
     name = "pastis"
     task = "segmentation"
-    num_classes = 20
+    num_classes = 19
+    void_label = 19
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 1455, "val": 482, "test": 496}
+
+    @override
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
+        """Ignore void pixels."""
+        mask = sample.get("mask")
+        if mask is not None:
+            mask = torch.as_tensor(mask)
+            sample["mask"] = mask.masked_fill(mask == self.void_label, IGNORE_INDEX)
+        return sample
 
     @override
     def get_dataset(

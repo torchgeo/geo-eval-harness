@@ -8,6 +8,7 @@ from torch import nn
 from geo_eval_harness.config.schema import NECK_HEADS, SegmentationConfig
 from geo_eval_harness.model_profile import _count_gflops
 from geo_eval_harness.models import anyup
+from geo_eval_harness.models.segmentation_heads import crop_or_pad
 from geo_eval_harness.segmentation_lora import apply_configured_lora, has_lora_adapters
 from geo_eval_harness.segmentation_probe import SegmentationProbe
 
@@ -72,12 +73,13 @@ def _seg_head_gflops(
 
         @override
         def forward(self, feats: list[torch.Tensor]) -> torch.Tensor:
-            return self.head(feats, image_size, image_size)
+            return probe.decode_features(feats, image_size, image_size)
 
     wrapper = _HeadOnly(probe.head).to(device).eval()
     if probe._anyup is None:
         return _count_gflops(wrapper, features)
-    probe._anyup.guidance = anyup.anyup_guidance(x, probe._anyup_rgb)
+    guidance = anyup.anyup_guidance(x, probe._anyup_rgb)
+    probe._anyup.guidance = crop_or_pad(guidance, *probe.encoded_input_hw(image_size, image_size))
     try:
         return _count_gflops(wrapper, features)
     finally:

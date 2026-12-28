@@ -16,3 +16,4 @@ segmentation:
   layers:
     - model.model.blocks.14
   lora_target_modules: 'model\.model\.blocks\.([1-9]|1[0-2])\.(attn\.(wq|wk|wv|proj)|mlp\.fc[12])'
+dataset_overrides_from: universat_base_seg
