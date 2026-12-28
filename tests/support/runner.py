@@ -14,11 +14,7 @@ from geo_eval_harness.config.presets import merge_settings, resolve_run_config
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.main import dataset_metadata
-from geo_eval_harness.resume import (
-    intrinsic_dim_config_hash,
-    profile_config_hash,
-    resume_config_hash,
-)
+from geo_eval_harness.resume import measurement_config_hash, resume_config_hash
 
 
 class _DictTensorDataset(Dataset):
@@ -82,21 +78,27 @@ def _synthetic_embeddings() -> list[tuple[np.ndarray, np.ndarray]]:
 def _hash_for(cfg: RunConfig, ds_name: str | None = None) -> str:
     dataset = ds_name or cfg.datasets[0]
     resolved, preset = resolve_run_config(cfg, dataset)
-    return resume_config_hash(resolved, preset, task=get_bench_dataset_class(dataset).task)
+    ds_cls = get_bench_dataset_class(dataset)
+    return resume_config_hash(
+        resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
 
 
 def _resume_row(cfg: RunConfig, *, method: str, metric_name: str) -> dict[str, object]:
     ds_name = cfg.datasets[0]
     resolved, preset = resolve_run_config(cfg, ds_name)
     ds_cls = get_bench_dataset_class(ds_name)
-    if method == "intrinsic_dim":
-        config_hash = intrinsic_dim_config_hash(resolved, preset, task=ds_cls.task)
-    elif method == "profile":
-        config_hash = profile_config_hash(resolved, preset, task=ds_cls.task)
-    else:
-        config_hash = resume_config_hash(resolved, preset, task=ds_cls.task)
+    base = resume_config_hash(
+        resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
     return {
-        **dataset_metadata(resolved, ds_name, ds_cls, preset, config_hash),
+        **dataset_metadata(
+            resolved,
+            ds_name,
+            ds_cls,
+            preset,
+            measurement_config_hash(resolved, base, method, metric_name),
+        ),
         "method": method,
         "metric_name": metric_name,
         "metric_value": 0.1,

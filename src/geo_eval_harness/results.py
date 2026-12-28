@@ -77,7 +77,6 @@ NUMERIC_SETUP_COLS = frozenset(
         "lora_rank",
         "lora_alpha",
         "lora_last_blocks",
-        "early_stopping_patience",
     }
 )
 
@@ -169,16 +168,12 @@ def load_results(
     results_dir: str | Path = DEFAULT_RESULTS_DIR,
     *,
     names: list[str] | None = None,
-    dedup: bool = True,
 ) -> pd.DataFrame:
     """Concatenate every per-model CSV under ``results_dir``.
 
     Args:
         results_dir: Directory holding ``<model name>.csv`` files.
         names: Restrict to these model names; ``None`` loads all.
-        dedup: Collapse duplicate measurement groups via :func:`_dedup_results`.
-            Set ``False`` to retain ablation variants that differ only in
-            un-keyed hashed settings.
 
     Returns:
         One DataFrame of all rows, or an empty one if nothing is stored yet.
@@ -199,7 +194,7 @@ def load_results(
         return pd.DataFrame()
     df = pd.concat(frames, ignore_index=True, sort=False)
     df = _relabel_olmoearth_normalization(df)
-    return _dedup_results(df) if dedup else df
+    return _dedup_results(df)
 
 
 def _relabel_olmoearth_normalization(df: pd.DataFrame) -> pd.DataFrame:
@@ -240,13 +235,14 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
     missing = [c for c in _BASE_DEDUP_KEY_COLS if c not in df.columns]
     if missing or "config_hash" not in df.columns:
         return df
-    hashes = df["config_hash"].fillna("").astype(str)
-    has_hash = hashes.str.len() > 0
-    key_df = df.reindex(columns=list(DEDUP_KEY_COLS)).astype(object).fillna("")
+    has_hash = df["config_hash"].fillna("").astype(str).str.len() > 0
+    key_df = df.reindex(columns=list(DEDUP_KEY_COLS))
     cell_fns = [
         _canonical_setup_cell if c in NUMERIC_SETUP_COLS else _canonical_key_cell
         for c in DEDUP_KEY_COLS
     ]
+    optional = [*EPISODE_COLS, *SETUP_COLS]
+    key_df[optional] = key_df[optional].astype(object).fillna("")
     key = key_df.apply(
         lambda row: tuple(fn(v) for fn, v in zip(cell_fns, row, strict=True)), axis=1
     )
@@ -255,19 +251,11 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
             "key": key,
             "train_only": train_only_linear_rows(df),
             "has_hash": has_hash,
-            "config_hash": hashes,
             "pos": range(len(df)),
         }
     )
     groups = order.sort_values(["has_hash", "pos"]).groupby(["key", "train_only"], sort=False)
     keep = groups.tail(1)["pos"]
-    n_distinct = sum(col[col != ""].nunique() > 1 for _, col in groups["config_hash"])
-    if n_distinct:
-        logger.warning(
-            "Deduplication collapsed %d measurement group(s) with distinct config_hash values; "
-            "pass dedup=False to retain un-keyed ablation variants.",
-            n_distinct,
-        )
     return df.loc[sorted(keep)].reset_index(drop=True)
 
 

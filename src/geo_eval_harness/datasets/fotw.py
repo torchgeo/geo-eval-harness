@@ -4,7 +4,7 @@ from typing import Any, ClassVar, override
 
 import torch
 
-from .base import BandSpec
+from .base import IGNORE_INDEX, BandSpec
 from .geobench_v2 import _V2Dataset
 
 
@@ -12,8 +12,7 @@ class FieldsOfTheWorld(_V2Dataset):
     """Sentinel-2 field boundary segmentation (3 classes).
 
     Classes: background, field, boundary. Fields of the World labels value 3 as unknown;
-    :meth:`canonicalize_sample` maps it to ``ignore_label``, the default
-    ``segmentation.ignore_index``, so it is excluded from loss and metrics. Upstream returns
+    :meth:`canonicalize_sample` maps it to ``IGNORE_INDEX``. Upstream returns
     ``image_a`` / ``image_b`` change-detection pairs; :meth:`canonicalize_sample` keeps the later
     acquisition (``image_b``).
     """
@@ -22,7 +21,6 @@ class FieldsOfTheWorld(_V2Dataset):
     task = "segmentation"
     num_classes = 3
     unknown_label = 3
-    ignore_label = 255
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 
@@ -45,5 +43,5 @@ class FieldsOfTheWorld(_V2Dataset):
         mask = sample.get("mask")
         if mask is not None:
             mask = torch.as_tensor(mask)
-            sample["mask"] = mask.masked_fill(mask == self.unknown_label, self.ignore_label)
+            sample["mask"] = mask.masked_fill(mask == self.unknown_label, IGNORE_INDEX)
         return sample

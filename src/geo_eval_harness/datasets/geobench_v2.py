@@ -20,14 +20,15 @@ class _V2Source(NamedTuple):
 
     Attributes:
         upstream_class: Loader class in ``geobench_v2.datasets``.
-        revision: Pinned ``aialliance/<name>`` commit; archive digests are in
-            checksums/geobench_v2.sha256.
+        revision: Pinned Hugging Face commit; archive digests are in checksums/geobench_v2.sha256.
         val_split: Name the loader gives the validation split.
+        repo_id: Hugging Face repository when it differs from ``aialliance/<name>``.
     """
 
     upstream_class: str
     revision: str
     val_split: str = "validation"
+    repo_id: str | None = None
 
 
 # fmt: off
@@ -38,7 +39,7 @@ _V2_SOURCES: dict[str, _V2Source] = {
     "cloudsen12": _V2Source("GeoBenchCloudSen12", "7b72e755b787231c2263ad70c9d04eba38bdbb93"),
     "dynamic_earthnet": _V2Source("GeoBenchDynamicEarthNet", "b5374f7ad00aeedf8436029aab09d23362e319cd"),
     "flair2": _V2Source("GeoBenchFLAIR2", "e81a78d922f6e60953e5bab6404b1fc21896fdd1"),
-    "forestnet": _V2Source("GeoBenchForestnet", "06c344cebeba8cc176688dceb48ff1a0b98327d4"),
+    "forestnet": _V2Source("GeoBenchForestnet", "507f0628f8530a72a03a9d2b3771f3f9eefc934b", repo_id="blumenstiel/geobench2-forestnet-clean"),
     "fotw": _V2Source("GeoBenchFieldsOfTheWorld", "53840eaa234c6e9dee8a21776b872b208998a946"),
     "kuro_siwo": _V2Source("GeoBenchKuroSiwo", "25997dc683df721de44fe6f68a4ce1b36f4562eb", val_split="val"),
     "pastis": _V2Source("GeoBenchPASTIS", "b4918975bf6650250715a0f922fd496266737a96"),
@@ -55,6 +56,11 @@ V2_REVISIONS: dict[str, str] = {name: source.revision for name, source in _V2_SO
 def list_v2_datasets() -> list[str]:
     """Return the sorted set of dataset names handled by the V2 adapter."""
     return sorted(_V2_SOURCES)
+
+
+def v2_repo_id(dataset: str) -> str:
+    """Return the Hugging Face dataset repository for a V2 dataset."""
+    return _V2_SOURCES[dataset].repo_id or f"aialliance/{dataset}"
 
 
 def v2_checksums(dataset: str) -> dict[str, str]:

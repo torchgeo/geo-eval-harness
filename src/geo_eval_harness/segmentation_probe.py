@@ -38,6 +38,10 @@ logger = logging.getLogger(__name__)
 #: Largest share of an epoch's training batches, or of the samples that fit the feature
 #: standardizer, that may be skipped for non-finite backbone features.
 MAX_NONFINITE_FRACTION = 0.05
+FLOAT32_HINT = (
+    'To run in float32, set amp: "off" under segmentation. '
+    "If caching features, also set cache_dtype: float32."
+)
 
 # Leave room for decoder activations when placing a feature cache on CUDA.
 _CACHE_HEADROOM_BYTES = 6 * 2**30
@@ -63,8 +67,7 @@ def check_finite_features(features: list[torch.Tensor]) -> None:
     """Raise :class:`NonFiniteFeaturesError` if any feature map has a non-finite value."""
     if not all(bool(torch.isfinite(f).all()) for f in features):
         raise NonFiniteFeaturesError(
-            "Backbone features are not finite (float16 overflow?). Set segmentation.amp: off "
-            "to run in float32."
+            f"Backbone features are not finite (float16 overflow?). {FLOAT32_HINT}"
         )
 
 
@@ -205,9 +208,9 @@ class SegmentationProbe(nn.Module):
     For ResNet, use ``["layer4", "layer3", "layer2", "layer1"]``.
 
     Args:
-        backbone: Feature extractor. May be a raw backbone or a ``BenchModel``
-            wrapper (``backbone.*`` prefixes are stripped automatically).
-        layer_names: Ordered list of layer names to hook (coarse-to-fine).
+        backbone: Feature extractor, either a raw backbone or a ``BenchModel`` wrapper.
+        layer_names: Unique module names in coarse-to-fine order. Omit one leading
+            ``backbone.`` from the paths returned by ``named_modules()``.
         num_classes: Number of segmentation output classes.
         freeze_backbone: If ``True`` (default), backbone parameters are frozen
             and the backbone runs in eval mode during inference.
@@ -215,10 +218,11 @@ class SegmentationProbe(nn.Module):
             ``"fpn"``, ``"dpt"``, ``"patch_linear"``, ``"upernet"``, ``"unet"``.
         hidden_dim: Hidden channel dimension for ``conv_block``, ``fpn``,
             ``dpt``, ``upernet``, and ``unet`` heads (default 256).
-        neck: ``"none"`` (default), ``"vit"`` or ``"vit_fine"``. ``"vit"`` puts a
-            :class:`~geo_eval_harness.models.ViTNeck` before an ``fpn``, ``upernet``, or ``unet``
-            head; it needs exactly four layers at one resolution. ``"vit_fine"`` takes the finest
-            level from the last layer at its own resolution, so only the first three must share one.
+        neck: ``"none"`` (default) or a :class:`~geo_eval_harness.models.ViTNeck` before a
+            ``linear``, ``fpn``, ``upernet``, or ``unet`` head. ``"vit"`` builds a pyramid
+            from one map or four maps at the same resolution. ``"vit_fine"`` takes four maps:
+            the first three share a resolution and the fourth supplies the finest level.
+            Both variants require the same channel count across all input maps.
         neck_norm: Per-level input normalization of the ViT neck, ``"layernorm"`` (default) or
             ``"none"``.
         head_dropout: Channel dropout (``nn.Dropout2d``, as mmsegmentation's UPerHead) before the
@@ -231,7 +235,8 @@ class SegmentationProbe(nn.Module):
             ``0`` (default) builds a single ``PatchLinearHead``.
         feature_standardize: Z-score each hooked feature channel with statistics fit on the
             training split (:meth:`fit_standardizer`) before the head. Frozen backbones only.
-        amp: Run a frozen backbone under CUDA float16 autocast. ``False`` keeps it in float32.
+        amp: Use CUDA float16 autocast for uncached frozen backbone passes. Cached features
+            are extracted in float32 regardless of this setting.
     """
 
     def __init__(  # noqa: PLR0913 -- Public constructor options.
@@ -381,8 +386,8 @@ class SegmentationProbe(nn.Module):
             if dropped > MAX_NONFINITE_FRACTION * samples:
                 raise NonFiniteFeaturesError(
                     f"Feature standardization left out {dropped} of {samples} samples with "
-                    f"non-finite backbone features (limit {MAX_NONFINITE_FRACTION:.0%}). Set "
-                    "segmentation.amp: off to run in float32."
+                    f"non-finite backbone features (limit {MAX_NONFINITE_FRACTION:.0%}). "
+                    f"{FLOAT32_HINT}"
                 )
         if not sums:
             raise ValueError("Feature standardization needs a non-empty training split.")
@@ -535,7 +540,7 @@ class SegmentationProbe(nn.Module):
             ]
             raise ValueError(
                 f"Segmentation layers not found in backbone: {sorted(missing_layers)}. "
-                f"Set eval.segmentation.layers for this model to names it exposes, e.g. "
+                f"Set segmentation.layers for this model to names it exposes, e.g. "
                 f"{[n for n in available if n][:8]}."
             )
 

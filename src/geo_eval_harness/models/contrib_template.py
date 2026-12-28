@@ -1,9 +1,8 @@
 """Copy-paste skeleton for external model contributions.
 
 This file is **not** part of the public ``geo_eval_harness.models`` namespace.
-Copy it to your working directory, fill in the TODO sections, and follow the
-contribution guide at ``docs/user/eval_own_model.rst`` (Stage 1) or
-``docs/user/contribute_model.rst`` (Stage 2).
+Copy it to your working directory, fill in the TODO sections, and follow
+``docs/user/eval_own_model.rst`` to run the model or add it to the catalog.
 """
 
 import logging
@@ -21,18 +20,21 @@ logger = logging.getLogger(__name__)
 class NewModel(BenchModel):
     """Template BenchModel subclass — fill in the TODOs before running.
 
-    The runner calls ``NewModel(bands=<list[BandSpec]>, **yaml_kwargs)`` once
-    per dataset.  ``self.num_channels`` is set to ``len(bands)`` by
-    ``BenchModel.__init__`` before your code runs.
+    The runner passes ``bands`` and ``normalization`` explicitly for each dataset.
+    ``BenchModel.__init__`` sets ``self.num_channels`` to ``len(bands)``.
+
+    If your backbone always normalizes raw inputs internally, changing the constructor
+    default is not enough. Set ``handles_own_normalization = True`` on the class to
+    bypass shared normalization.
+    Set ``fixed_normalization`` to report the policy your backbone applies. See
+    "Implementing normalization" in ``docs/user/eval_own_model.rst``.
 
     Args:
         bands: Ordered list of :class:`BandSpec` from the dataset wrapper.
             Do **not** include ``bands`` in the model YAML - the runner
             injects it at construction time.
         pretrained: Load pretrained weights (default: ``True``).
-        normalization: Input strategy forwarded to ``BenchModel``. Defaults
-            to ``"bandspec_zscore"``. Use ``"identity"`` if your backbone
-            normalizes raw sensor values internally.
+        normalization: Input strategy forwarded to ``BenchModel``.
     """
 
     def __init__(
@@ -55,14 +57,14 @@ class NewModel(BenchModel):
 
     @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
-        """Return embeddings ``(B, K)`` from already-normalized inputs.
+        """Return embeddings ``(B, K)`` from the backbone.
 
-        ``images`` has shape ``(B, C, H, W)`` and has already been passed
-        through ``normalize_inputs`` by the sealed ``forward_patch_features``.
-        With ``normalization="identity"``, ``images`` is the raw sensor tensor.
+        ``forward_patch_features`` already called ``normalize_inputs``. Do not
+        apply the same normalization again here.
 
         Args:
-            images: Normalized input tensor of shape ``(B, C, H, W)``.
+            images: Tensor of shape ``(B, C, H, W)``, still raw if the backbone
+                handles normalization internally or the user selected ``none``.
 
         Returns:
             Embedding tensor of shape ``(B, K)``.

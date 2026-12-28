@@ -17,7 +17,6 @@ segmentation:
   layers: [layer1]
   epochs: 1
   batch_size: 4
-  ignore_index: 255
   cache_features: false
 output:
   directory: results
