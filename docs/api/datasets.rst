@@ -6,9 +6,7 @@ geo_eval_harness.datasets
 Every benchmark dataset is a subclass of :class:`BenchDataset` that declares
 its metadata (bands, number of classes, task type, split sizes) and knows how
 to produce a PyTorch :class:`~torch.utils.data.Dataset` for each split.
-Datasets are registered automatically on import so that
-:func:`get_bench_dataset_class` can resolve them by their CLI name
-(e.g. ``"m-eurosat"`` or ``"benv2"``).
+Look up a wrapper by its CLI name with :func:`get_bench_dataset_class`, for example ``get_bench_dataset_class("eurosat-spatial")`` or ``get_bench_dataset_class("flair2")``.
 
 Base classes
 ------------
