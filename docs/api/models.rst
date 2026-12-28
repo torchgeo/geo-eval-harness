@@ -110,6 +110,11 @@ SAM 3
 
 .. autoclass:: SAM3Encoder
 
+OpenAerial-SAR-T
+^^^^^^^^^^^^^^^^
+
+.. autoclass:: OpenAerialSARBench
+
 Remote-sensing CLIP vision encoders
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
