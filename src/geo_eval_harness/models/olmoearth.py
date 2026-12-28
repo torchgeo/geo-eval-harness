@@ -180,7 +180,7 @@ _SENSOR_INPUT_RES: dict[str, int] = {
     "naip": 1,
 }
 
-# Under norm_from_pretrained="auto", Landsat uses dataset statistics.
+# Under norm_from_pretrained="auto", Landsat uses dataset statistics unless rescaled to DN.
 # GeoBench's uint8 Landsat scale does not match the pretrained DN statistics.
 _DATASET_STATS_SENSORS: frozenset[str] = frozenset({"landsat"})
 
@@ -365,7 +365,8 @@ class OlmoEarthBenchModel(BenchModel):
     With ``norm_from_pretrained="auto"``, S2 values are converted to S2 DN.
     SAR declared in dB or linear power goes through OlmoEarth's pretrained ``Normalizer``.
     SAR in an undeclared unit uses ``BandSpec`` stats unless ``sar_log_scale`` is set.
-    GeoBench's uint8 Landsat values use ``BandSpec`` stats instead of pretrained DN stats.
+    GeoBench's uint8 Landsat values use ``BandSpec`` stats instead of pretrained DN stats, unless
+    ``landsat_scale_factor`` rescales them.
     Pass ``True`` or ``False`` to force pretrained or dataset statistics for all groups.
 
     ``input_res`` is auto-detected from the primary sensor's GSD: 10 m
@@ -405,8 +406,8 @@ class OlmoEarthBenchModel(BenchModel):
             values *after* the standard uint8→DN conversion.  Use to
             compensate for mis-matched scales between GeoBench's uint8
             composites and OlmoEarth's pretraining DN range (~10 000).
-            Only applies on the pretrained-normalizer path
-            (``norm_from_pretrained=True``).
+            Applies on the pretrained-normalizer path, which ``"auto"``
+            selects for Landsat when this is set.
         norm_from_pretrained: ``"auto"`` (default), ``True`` or ``False``,
             selecting how each sensor group is normalized:
 
@@ -516,15 +517,10 @@ class OlmoEarthBenchModel(BenchModel):
         self._sensor_groups = sensor_groups
 
         if input_res is None:
-            sensors_present = {
-                self.bands[i].sensor for g in sensor_groups for i in g["src_indices"]
-            }
+            # The tiles' own sensors set the GSD, whatever sensor_remap routes them as.
+            sensors = [self.bands[g["src_indices"][0]].sensor for g in sensor_groups]
             # For mixed s2+sar, S2 10 m is the OlmoEarth pretraining grid.
-            primary = (
-                "s2"
-                if "s2" in sensors_present
-                else self.bands[sensor_groups[0]["src_indices"][0]].sensor
-            )
+            primary = "s2" if "s2" in sensors else sensors[0]
             input_res = _SENSOR_INPUT_RES.get(primary, 10)
 
         self.model_size = model_size
