@@ -294,44 +294,81 @@ future DOFA probe on those would have silently mapped to ~green.
 Now raises a ``ValueError`` listing the offending band names.  No
 behavioral change on existing data; future-proofing only.
 
-## Higher intrinsic dimension goes with higher linear-probe accuracy on RGB inputs (2026-12-08)
+## Higher intrinsic dimension tracks higher linear-probe accuracy on RGB inputs (2026-12-08)
 
-``experiments/analyze_intrinsic_dim.py`` pairs each embedding's intrinsic dimension on the training split (``results/intrinsic_dim``) with its probe scores (``results/models``) under the same band selector and computes Spearman's ρ across presets, per dataset and band set. lPCA is torchid's PCA-based estimate, a whole number of components. Each preset keeps one normalization per dataset and band set, preferring ``model_native``, then ``bandspec_zscore``, then ``identity``; ``bands=all`` counts as RGB on datasets that ship only RGB bands; presets that copy another's embedding count once; the 95% interval resamples presets 2,000 times, and its ends move by about 0.01 with another seed, so a count of intervals above zero can change where a bound lies that close to zero.
+Across all nine single-label classification datasets with stored intrinsic-dimension rows, frozen embeddings with a higher local PCA (lPCA) intrinsic dimension reach higher linear-probe accuracy on RGB inputs (Spearman's ρ = 0.26 to 0.69, with every 95% confidence interval above zero).
+When all spectral bands are pooled across presets, the correlation weakens or turns negative (ρ = −0.18 to 0.27 across the seven multispectral datasets) because native multispectral models and channel-tiled RGB models occupy separate regions of dimension-accuracy space.
 
-With RGB inputs, presets with a higher lPCA dimension tend to reach a higher linear-probe accuracy on all nine single-label datasets that have intrinsic-dimension rows. With all bands, the sign is mixed:
+![Rank correlation between intrinsic dimension and probe accuracy across datasets, band sets, and estimators.](_static/intrinsic_dim_correlations.svg)
+
+**Higher RGB intrinsic dimension predicts higher probe accuracy across all nine single-label datasets and three estimators.**
+*Left:* Spearman's ρ between training-split lPCA dimension and linear-probe accuracy for RGB inputs (coral circles) versus pooled all-band inputs (open blue squares), with horizontal bars showing 2,000-draw preset-bootstrap 95% confidence intervals across 75–101 presets per cell (`m-pv4ger` and `resisc45` contain only RGB bands, and † marks `m-eurosat` all-band intrinsic dimensions recorded before the November band-key fix).
+*Right:* Point estimates on RGB inputs remain positive on every dataset when replacing the linear probe with KNN-5 or replacing lPCA with maximum-likelihood (MLE) or TwoNN estimators.
+
+`experiments/analyze_intrinsic_dim.py` joins each preset's training-split measurements in `results/intrinsic_dim` with its test-split probe accuracy in `results/models` under the same band selector, where lPCA is `torchid`'s integer PCA component estimate.
+Each preset retains one normalization per dataset and band set in order of preference (`model_native`, `bandspec_zscore`, then `identity`).
+On datasets that contain only red, green, and blue channels, `bands=all` rows map to `rgb` after joining, and presets with identical measurements and scores within a cell count once.
+Bootstrap 95% intervals resample presets 2,000 times per cell, and interval endpoints shift by about 0.01 across random seeds when a bound sits near zero.
 
 | Dataset | RGB: ρ (95% CI) | All bands: ρ (95% CI) |
 |---|---|---|
-| ``eurosat-spatial`` | 0.69 (0.54, 0.79) | 0.27 (0.05, 0.45) |
-| ``m-pv4ger`` | 0.66 (0.54, 0.76) | — |
-| ``resisc45`` | 0.60 (0.44, 0.71) | — |
-| ``m-eurosat`` | 0.44 (0.22, 0.62) | −0.17 (−0.39, 0.07) † |
-| ``m-so2sat`` | 0.42 (0.21, 0.60) | −0.11 (−0.37, 0.14) |
-| ``so2sat`` | 0.42 (0.20, 0.60) | −0.18 (−0.43, 0.09) |
-| ``forestnet`` | 0.35 (0.15, 0.54) | 0.11 (−0.16, 0.36) |
-| ``m-forestnet`` | 0.32 (0.08, 0.54) | 0.11 (−0.13, 0.33) |
-| ``m-brick-kiln`` | 0.26 (0.03, 0.46) | −0.14 (−0.37, 0.11) |
+| `eurosat-spatial` | 0.69 (0.54, 0.79) | 0.27 (0.05, 0.45) |
+| `m-pv4ger` | 0.66 (0.54, 0.76) | — |
+| `resisc45` | 0.60 (0.44, 0.71) | — |
+| `m-eurosat` | 0.44 (0.22, 0.62) | −0.17 (−0.39, 0.07) † |
+| `m-so2sat` | 0.42 (0.21, 0.60) | −0.11 (−0.37, 0.14) |
+| `so2sat` | 0.42 (0.20, 0.60) | −0.18 (−0.43, 0.09) |
+| `forestnet` | 0.35 (0.15, 0.54) | 0.11 (−0.16, 0.36) |
+| `m-forestnet` | 0.32 (0.08, 0.54) | 0.11 (−0.13, 0.33) |
+| `m-brick-kiln` | 0.26 (0.03, 0.46) | −0.14 (−0.37, 0.11) |
 
-Each ρ uses 75–101 presets. † See the caveats below.
+**Rank correlation between training-split lPCA dimension and linear-probe accuracy.**
+Each cell aggregates 75–101 deduplicated model presets.
+Dashes indicate RGB-only datasets, and † marks `m-eurosat` all-band rows affected by the November band-key relabeling described below.
 
-The all-band column pools two groups of models and two untrained baselines (``imagestats``, ``rcf``). With either input, presets pretrained on RGB have a higher median lPCA than presets pretrained on multispectral input (OlmoEarth, Prithvi, TerraMind, Clay, CROMA, DOFA, Panopticon, and an all-band MoCo ResNet-50): 16–23 against 7–10 per dataset with all bands, 18–25 against 6–9 with RGB. The RGB-pretrained presets take the extra bands through tiled first-layer weights (see *Adapting RGB-pretrained models to multispectral is a regression* above), and with all bands the multispectral group has the higher median accuracy on all seven datasets; with RGB, on five of nine. Within each group, ρ is positive on all nine datasets with RGB (interval above zero on six of nine for the RGB-pretrained presets, seven for the multispectral ones); with all bands, it is 0.27–0.57 among the 54–63 RGB-pretrained presets per dataset (interval above zero on three of seven) and −0.37 to 0.54 among the 17–26 multispectral ones (positive on four, interval above zero on two).
+### Pretraining modality split
 
-* TwoNN and MLE are also positive with RGB on all nine datasets (median ρ 0.35 and 0.41, interval above zero on six and seven of nine). With all bands, both intervals lie below zero on ``so2sat`` and ``m-so2sat`` (TwoNN −0.42 and −0.38, MLE −0.38 and −0.33), TwoNN's also on ``m-brick-kiln`` (−0.27), and MLE's lies above zero on ``eurosat-spatial`` (0.24). On ``forestnet`` and ``m-forestnet``, TwoNN is non-finite for 36–70% of the presets.
-* Embedding width does not account for the lPCA correlation: a linear fit on the rank of ``feature_dim`` changes its ρ by at most 0.06.
-* With KNN-5 accuracy, lPCA's ρ is 0.25–0.74 with RGB (interval above zero on eight of nine) and −0.27 to 0.30 with all bands.
-* The five covariance-spectrum measures are stored mostly with all bands and for 46–55 presets per all-band cell, 85–96% of them pretrained on RGB. There, effective rank and participation ratio rank presets much as lPCA does (Spearman 0.85–0.98 with lPCA), and with linear-probe accuracy they are positive on all seven datasets (ρ 0.17–0.43), as lPCA is on the same presets (0.17–0.44); the variance shares of the leading components and the anisotropy are negative (−0.47 to −0.14).
-* Rao et al. (ICLR 2026, arXiv:2511.02101) see the same sign for frozen location-encoder embeddings with the FisherS estimator, which the stored rows do not include, and the opposite sign for the TwoNN dimension of trained heads' activations and for encoders trained end to end.
+The all-band cells pool RGB-pretrained backbones, native multispectral backbones (OlmoEarth, Prithvi, TerraMind, Clay, CROMA, DOFA, Panopticon, and `tgeo_resnet50_s2all_moco`), and two untrained baselines (`imagestats` and `rcf`).
+Under both band selections, RGB-pretrained presets spread variance across more principal components than multispectral-pretrained presets, with median lPCA of 16–23 versus 7–10 on all bands and 18–25 versus 6–9 on RGB.
+When evaluated on all bands, RGB-pretrained presets ingest non-RGB channels through cyclically tiled first-layer weights (see *Adapting RGB-pretrained models to multispectral is a regression* above), and the native multispectral group reaches higher median linear-probe accuracy on all seven multispectral datasets (as well as five of nine datasets on RGB).
+Pooling a compact, high-accuracy multispectral cluster with a higher-dimension, lower-accuracy tiled-RGB cluster creates a cross-group offset that masks the positive within-group trend.
+Within the 54–63 RGB-pretrained presets per dataset, all-band ρ stays positive on all seven datasets (ρ = 0.27 to 0.57, with 95% intervals above zero on three of seven), while among the 17–26 multispectral presets ρ ranges from −0.37 to 0.54 (positive on four of seven, interval above zero on two).
+On RGB inputs, where neither group uses channel tiling, ρ is positive on all nine datasets within both groups (interval above zero on six of nine for RGB-pretrained presets and seven of nine for multispectral presets).
 
-Caveats:
+![Pretraining modality separates compact multispectral encoders from higher-dimension tiled RGB encoders on all-band inputs.](_static/intrinsic_dim_modality_split.svg)
 
-* The intrinsic-dimension rows were last added on 2026-09-03, before the probe scores were refreshed in November, and some embeddings changed in between, e.g. when seven mean-pooled timm ViT and DeiT presets started keeping their pretrained final norm. On ``m-eurosat``, the bands stored under keys 08A–12 were relabeled in November and the all-band scores were rerun, but the intrinsic dimensions were not (†).
-* The intrinsic-dimension rows of OlmoEarth v1 and v1.1, and of v1.2 on ``so2sat`` and ``m-so2sat``, name an explicit band list instead of ``bands=all``, so they find no probe score, and those presets are missing from those all-band cells.
-* On ``m-pv4ger``, ``bands=all`` lists the bands in blue, green, red order. 13 of the 97 presets in its RGB cell enter with that embedding: eight have no ``rgb`` pair, and five have their ``model_native`` pair only under ``bands=all``.
-* Leaving out embeddings with lPCA ≤ 2 (mostly Satlas S2-RGB ResNets) and the two baselines, keeping only pairs whose KNN-5 score has moved by at most 0.005 since 2026-09-03, or preferring ``bandspec_zscore`` over ``model_native`` keeps RGB ρ positive on all nine datasets (0.10 at the lowest) and the all-band sign mixed; the KNN check turns the ``m-eurosat`` all-band ρ to 0.09.
-* A fix under review (PR #1128) would change duplicate filtering for every estimator (lPCA would see all rows), KNN distances, and multi-label micro-mAP, so the multi-label datasets are left out here and the single-label numbers may move once the results are regenerated with it.
-* The split by pretraining input goes by preset name and leaves out the two baselines, TerraMind's Sentinel-2 configs run on RGB input (four pairs), and OlmoEarth v1 nano ablations for Landsat, NAIP, or SAR input (three pairs). This split, the comparison of the spectrum measures with lPCA on the same presets, and the three checks above are not part of the script.
+**Pooling native multispectral models with channel-tiled RGB models masks positive within-group correlations on all-band inputs.**
+*Left:* On `so2sat` with all bands (n = 76), multispectral-pretrained encoders cluster at low dimension and high accuracy (median lPCA 7, median accuracy 0.668, coral cross), whereas RGB-pretrained encoders adapted via cyclic first-layer tiling sit at higher dimension and lower accuracy (median lPCA 18, median accuracy 0.534, dark blue cross), yielding a pooled ρ of −0.18 despite ρ = 0.28 within the tiled RGB group.
+*Right:* Separating presets by pretraining modality restores positive all-band ρ across all seven multispectral datasets for RGB-pretrained encoders (open blue circles) and on four of seven datasets for native multispectral encoders (coral circles), compared with the pooled estimates (brown squares).
 
-Rerun after regenerating ``results/intrinsic_dim``:
+### Estimators, probes, and spectrum diagnostics
+
+The RGB trend does not depend on lPCA, linear probing, or embedding width.
+Replacing lPCA with MLE or TwoNN yields positive linear-probe correlations on all nine RGB datasets (median ρ = 0.41 and 0.35, with 95% intervals above zero on seven and six of nine datasets, respectively).
+On all-band inputs, both MLE and TwoNN intervals fall below zero on `so2sat` (−0.38 and −0.42) and `m-so2sat` (−0.33 and −0.38), TwoNN also falls below zero on `m-brick-kiln` (−0.27), and MLE lies above zero on `eurosat-spatial` (0.24).
+On `forestnet` and `m-forestnet`, TwoNN returns non-finite estimates for 36–70% of presets.
+Controlling linearly for the rank of `feature_dim` shifts lPCA's ρ by at most 0.06 across all cells, so wider feature vectors do not explain the correlation.
+Replacing the linear probe with KNN-5 accuracy gives lPCA ρ of 0.25–0.74 on RGB (interval above zero on eight of nine datasets) and −0.27 to 0.30 on all bands.
+
+Five centered covariance-spectrum diagnostics are also stored, primarily on all-band cells covering 46–55 presets per dataset (85–96% of which are RGB-pretrained).
+On those subsets, effective rank and participation ratio order presets much like lPCA (Spearman 0.85–0.98 with lPCA) and correlate positively with linear-probe accuracy on all seven datasets (ρ = 0.17–0.43, versus 0.17–0.44 for lPCA on the same presets).
+By contrast, the variance shares of the top one and ten principal components and the spectral anisotropy correlate negatively with accuracy (ρ = −0.47 to −0.14).
+Rao et al. (ICLR 2026, arXiv:2511.02101) report the same positive direction for frozen location-encoder embeddings under the FisherS estimator (which `results/intrinsic_dim` does not store), and the opposite direction for the TwoNN dimension of trained head activations and end-to-end fine-tuned encoders.
+
+### Caveats
+
+* Stored `results/intrinsic_dim` rows were last generated on 2026-09-03, before the November probe refresh, and several embeddings changed in between (for example, seven mean-pooled `timm` ViT and DeiT presets subsequently kept their pretrained final norm).
+  On `m-eurosat`, bands 08A–12 were relabeled in November and all-band probe scores were rerun, whereas intrinsic-dimension rows were not (†).
+* Intrinsic-dimension rows for OlmoEarth v1 and v1.1, and for v1.2 on `so2sat` and `m-so2sat`, record an explicit band list rather than `bands=all`, so they do not join with `bands=all` probe rows and are absent from those all-band cells.
+* On `m-pv4ger`, `bands=all` orders channels as blue, green, red rather than red, green, blue.
+  Thirteen of the 97 presets in its RGB cell come from `bands=all` because eight lack an `rgb` pair and five store `model_native` only under `bands=all`.
+* Dropping collapsed embeddings with lPCA ≤ 2 (mostly Satlas S2-RGB ResNets) together with the two untrained baselines, restricting to pairs whose KNN-5 accuracy moved by at most 0.005 since 2026-09-03, or preferring `bandspec_zscore` over `model_native` keeps RGB ρ positive on all nine datasets (at least 0.10) and leaves pooled all-band ρ mixed.
+  Under the KNN-5 stability filter, `m-eurosat` all-band ρ shifts from −0.17 to 0.09.
+* Pending evaluation fixes in PR #1128 alter duplicate filtering across estimators (retaining duplicates for lPCA), KNN distances, and multi-label `micro_mAP`, so multi-label datasets are omitted here and single-label values may shift once `results/intrinsic_dim` is regenerated.
+* Pretraining-modality labels are assigned by preset name and exclude the two untrained baselines, four RGB-input pairs from TerraMind's Sentinel-2 presets, and three OlmoEarth v1 nano ablations for Landsat, NAIP, or SAR inputs.
+  This subgroup split, the subset spectrum comparison, and the three sensitivity filters above are ad-hoc checks outside `experiments/analyze_intrinsic_dim.py`.
+
+Rerun after regenerating `results/intrinsic_dim`:
 
 ```bash
 uv run python experiments/analyze_intrinsic_dim.py --output id_correlations.csv
