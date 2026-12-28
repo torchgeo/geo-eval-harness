@@ -5,8 +5,7 @@ rows to `results/models/<model name>.csv`.
 
 Docs:
 
-- [Evaluate your own model](https://torchgeo.org/geo-eval-harness/user/eval_own_model.html)
-- [Contribute a model](https://torchgeo.org/geo-eval-harness/user/contribute_model.html)
+- [Run your own model with the harness](https://torchgeo.org/geo-eval-harness/user/eval_own_model.html)
 - [Datasets](https://torchgeo.org/geo-eval-harness/user/datasets.html)
 - [Results format](https://torchgeo.org/geo-eval-harness/user/results-format.html)
 
@@ -20,49 +19,40 @@ Docs:
 | **Pretraining data** | <!-- e.g. Sentinel-2 global, fMoW, ImageNet, etc. --> |
 | **Sensor coverage** | <!-- e.g. Sentinel-2 RGB, Sentinel-2 multispectral, aerial RGB --> |
 | **Weights URL** | <!-- Hugging Face Hub repo, release asset, or equivalent public URL --> |
+| **Weights license** | <!-- License for the checkpoint --> |
+| **Checkpoint SHA-256** | <!-- File digest --> |
+| **Hugging Face revision** | <!-- Full commit hash, or N/A for other hosts --> |
 | **Paper / project page** | <!-- URL if available, otherwise N/A --> |
 | **Required extra** | <!-- e.g. `newmodel`, or N/A if no new extra is needed --> |
 
 ### 2. Add the model
 
-Follow the Stage 2 guide: [Contribute a model](https://torchgeo.org/geo-eval-harness/user/contribute_model.html).
+Follow [Add your model to the catalog](https://torchgeo.org/geo-eval-harness/user/eval_own_model.html#add-your-model-to-the-catalog).
 
 - [ ] Class inherits `BenchModel` and implements `_forward_patch_features(images) -> (B, K)`.
 - [ ] Class is exported from `src/geo_eval_harness/models/__init__.py` and listed in `__all__`.
 - [ ] Model preset exists at `src/geo_eval_harness/conf/model/<name>.yaml` with the correct `target`, result `name`, and constructor `kwargs`.
-- [ ] The wrapper honors the requested normalization and input BandSpecs.
+- [ ] The wrapper honors input BandSpecs and either supports selectable normalization or documents and reports its fixed preprocessing via `fixed_normalization`.
 - [ ] Model weights are publicly accessible without authentication.
 - [ ] Optional dependencies are declared under `[project.optional-dependencies]` in `pyproject.toml`, if needed.
 - [ ] Tests cover all added code in `tests/test_<model>.py`.
 - [ ] Fast tests use random tensors and no network I/O.
-- [ ] Weight-download tests are marked `@pytest.mark.slow`.
+- [ ] A `@pytest.mark.slow` test verifies the checkpoint and matches embeddings from the authors' implementation on a fixed input.
 
-### 3. Run the model on every dataset
+### 3. Run the model on every compatible dataset
 
-Set up the environment. If the model needs an optional extra, include it in the
-same sync command as `dev`.
-
-```bash
-uv sync --extra dev
-# uv sync --extra dev --extra <required_extra>
-```
-
-Download the benchmark data before running the model. These commands fetch
-the full V1 and V2 sets; use `--datasets m-eurosat` on the V1 command for a
-quick trial.
+Follow [Submit results](https://torchgeo.org/geo-eval-harness/user/eval_own_model.html#submit-results). List the datasets evaluated and paste the commands needed to download them. The example below covers only two datasets.
 
 ```bash
-uv run geo-eval-harness download geobench_v1
-uv run geo-eval-harness download geobench_v2
-uv run geo-eval-harness download eurosat
+uv run geo-eval-harness download eurosat-spatial resisc45
 ```
 
-Create a run YAML listing the applicable datasets and the exact bands, normalization, and device used. Use `--resume` so an interrupted run can continue without duplicating completed rows:
+Paste the exact commands used to produce the submitted rows. If you ran with `--config`, include the full YAML below or link to the file in this branch, selecting the packaged preset by name without `model.target`; if you used CLI flags only, delete the YAML block.
 
 ```yaml
 model:
   name: <model_config_name>
-datasets: [m-eurosat, m-pv4ger]  # Replace with every applicable dataset.
+datasets: [eurosat-spatial, resisc45]  # Replace with every applicable dataset (add segmentation datasets such as flair2 if supported).
 input:
   bands: rgb
   normalization: dataset
@@ -70,7 +60,7 @@ runtime:
   device: cuda:0
 ```
 
-Save this as `new_model_run.yaml`, including any additional settings needed for the model:
+Replace the example commands below with the CLI-flag or `--config` commands you ran, adding `--resume` if you continued an interrupted sweep:
 
 ```bash
 uv run geo-eval-harness run --config new_model_run.yaml --dry-run
@@ -92,19 +82,23 @@ benchmark rows together. Each model writes to its own
 results file and leave every other model's file untouched.
 
 - [ ] New rows are committed to `results/models/<model name>.csv`.
-- [ ] Added result rows are only for this model and the command above.
+- [ ] Added result rows are only for this model and the commands reported above.
 - [ ] No other model's results file was added, edited, or removed.
 - [ ] Result rows match the documented [CSV schema](https://torchgeo.org/geo-eval-harness/user/results-format.html).
 - [ ] Added row count: <!-- e.g. 42 rows -->
 
 ### 5. Reproduction details
 
-Maintainers should be able to check out this PR and rerun the exact benchmark.
+Paste the exact install command for this branch, including any required extra alongside `dev` (e.g. `uv sync --extra dev --extra newmodel`).
 
 ```bash
-git checkout <this-branch>
 uv sync --extra dev
-uv run geo-eval-harness run --config new_model_run.yaml --resume
+```
+
+After installing, run the download commands in section 3. Then rerun each submitted command with the same model, datasets, and evaluation flags, substituting `--output-dir outputs/reproduction` for any `--output` or `--output-dir` flags and `--no-resume` for `--resume` so the run neither skips completed evaluations nor appends to the submitted CSV. If the submission uses a YAML config, save it as `new_model_run.yaml` (or use its path in the checkout) and run the command below:
+
+```bash
+uv run geo-eval-harness run --config new_model_run.yaml --output-dir outputs/reproduction --no-resume
 ```
 
 Hardware and software used for submitted results:

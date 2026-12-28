@@ -1,6 +1,6 @@
 model:
   name: tessera_v2/medium
-datasets: [benv2, m-bigearthnet]
+datasets: [benv2, treesatai]
 classification:
   methods: [knn, linear]
 runtime:
