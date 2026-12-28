@@ -369,10 +369,11 @@ class OlmoEarthBenchModel(BenchModel):
     ``landsat_scale_factor`` rescales them.
     Pass ``True`` or ``False`` to force pretrained or dataset statistics for all groups.
 
-    ``input_res`` is auto-detected from the primary sensor's GSD: 10 m
-    for S2/SAR, 30 m for Landsat.  Pass ``input_res`` explicitly to
-    override.  The encoder receives ``input_res * gsd_scale``, the ground
-    size of the pixels a resizing run feeds it.
+    ``input_res`` is auto-detected from the primary sensor's GSD: the
+    bands' declared ``gsd``, else 10 m for S2/SAR and 30 m for Landsat.
+    Pass ``input_res`` explicitly to override.  The encoder receives
+    ``input_res * gsd_scale``, the ground size of the pixels a resizing run
+    feeds it.
 
     Args:
         bands: Ordered ``BandSpec`` list describing the input channels.
@@ -459,7 +460,7 @@ class OlmoEarthBenchModel(BenchModel):
         model_size: Literal["nano", "tiny", "small", "base", "large"] = "base",
         version: Literal["v1", "v1_1", "v1_2", "v1_3"] = "v1",
         patch_size: int = 4,
-        input_res: int | None = None,
+        input_res: float | None = None,
         time_steps: int = 1,
         std_multiplier: float = 2.0,
         normalize: bool = False,
@@ -516,11 +517,11 @@ class OlmoEarthBenchModel(BenchModel):
         self._sensor_groups = sensor_groups
 
         if input_res is None:
-            # The tiles' own sensors set the GSD, whatever sensor_remap routes them as.
-            sensors = [self.bands[g["src_indices"][0]].sensor for g in sensor_groups]
+            # The tiles' own bands set the GSD, whatever sensor_remap routes them as.
+            leads = [self.bands[g["src_indices"][0]] for g in sensor_groups]
             # For mixed s2+sar, S2 10 m is the OlmoEarth pretraining grid.
-            primary = "s2" if "s2" in sensors else sensors[0]
-            input_res = _SENSOR_INPUT_RES.get(primary, 10)
+            primary = next((b for b in leads if b.sensor == "s2"), leads[0])
+            input_res = primary.gsd or _SENSOR_INPUT_RES.get(primary.sensor, 10)
 
         self.model_size = model_size
         self.patch_size = patch_size

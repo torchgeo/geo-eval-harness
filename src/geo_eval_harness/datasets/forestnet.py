@@ -38,13 +38,13 @@ class Forestnet(_V2Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # Landsat 8 OLI band centers, as in landsatbench.
-        BandSpec("landsat", "blue", "B02", mean=15.39, std=16.34, min=0, max=255, wavelength_um=0.482),
-        BandSpec("landsat", "green", "B03", mean=29.28, std=15.29, min=0, max=255, wavelength_um=0.562),
-        BandSpec("landsat", "red", "B04", mean=21.16, std=17.14, min=0, max=255, wavelength_um=0.655),
-        BandSpec("landsat", "nir", "B8A", mean=82.50, std=20.47, min=0, max=250, wavelength_um=0.865),
-        BandSpec("landsat", "swir_1", "B11", mean=40.01, std=14.17, min=0, max=255, wavelength_um=1.609),
-        BandSpec("landsat", "swir_2", "B12", mean=18.08, std=9.67, min=0, max=255, wavelength_um=2.201),
+        # Landsat 8 OLI band centers, as in landsatbench. The chips are pan-sharpened to 15 m.
+        BandSpec("landsat", "blue", "B02", mean=15.39, std=16.34, min=0, max=255, wavelength_um=0.482, gsd=15.0),
+        BandSpec("landsat", "green", "B03", mean=29.28, std=15.29, min=0, max=255, wavelength_um=0.562, gsd=15.0),
+        BandSpec("landsat", "red", "B04", mean=21.16, std=17.14, min=0, max=255, wavelength_um=0.655, gsd=15.0),
+        BandSpec("landsat", "nir", "B8A", mean=82.50, std=20.47, min=0, max=250, wavelength_um=0.865, gsd=15.0),
+        BandSpec("landsat", "swir_1", "B11", mean=40.01, std=14.17, min=0, max=255, wavelength_um=1.609, gsd=15.0),
+        BandSpec("landsat", "swir_2", "B12", mean=18.08, std=9.67, min=0, max=255, wavelength_um=2.201, gsd=15.0),
     ]
     # fmt: on
 

@@ -471,6 +471,24 @@ def test_sensor_remap_preserves_native_sensor_input_res(tiny_olmoearth: dict[str
     assert build_model(preset, bands=bands, normalization="identity").input_res == 30
 
 
+@pytest.mark.parametrize(
+    ("name", "dataset"),
+    [
+        ("olmoearth_v1_2_base_landsat_as_s2", "forestnet"),
+        ("olmoearth_nano_landsat_x150", "m-forestnet"),
+    ],
+)
+def test_forestnet_bands_declare_their_15_m_pixels(
+    tiny_olmoearth: dict[str, Any], name: str, dataset: str
+) -> None:
+    from geo_eval_harness.config.presets import load_model_preset
+    from geo_eval_harness.config.schema import ModelConfig
+
+    bands = get_bench_dataset_class(dataset).resolve_band_specs("all")
+    preset = load_model_preset(ModelConfig(name=name))
+    assert build_model(preset, bands=bands, normalization="identity").input_res == 15
+
+
 class _WeightFreeEncoder(torch.nn.Module):
     collapse_and_combine_hwtc = None
 

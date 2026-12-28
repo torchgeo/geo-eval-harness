@@ -32,6 +32,8 @@ class BandSpec:
             ``None`` for non-optical bands (SAR, DEM, elevation).
         unit: Physical unit where a model's pretrained normalizer depends on
             it; for SAR ``"linear_power"`` or ``"db"``. ``None`` if undeclared.
+        gsd: Ground size of a pixel in meters, where it differs from the
+            sensor's nominal value. ``None`` if nominal.
     """
 
     sensor: str
@@ -46,3 +48,4 @@ class BandSpec:
     #: ``"linear_power"`` (backscatter σ⁰ as a power ratio) or ``"db"`` (10·log10 σ⁰).
     #: ``None`` means not declared.
     unit: str | None = None
+    gsd: float | None = None
