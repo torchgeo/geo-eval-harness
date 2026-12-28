@@ -1,6 +1,7 @@
 """Timm backbone wrapper for patch-level feature extraction."""
 
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -11,7 +12,7 @@ from timm.models import is_model_in_modules
 
 from geo_eval_harness.datasets.base import BandSpec
 
-from ._band_mapping import rgb_first_permutation as _rgb_first_permutation
+from ._band_mapping import rgb_first_permutation
 from ._image_size import resize_to_square
 from ._normalization import InputUnit, NormalizationStrategy, bandspec_min_max
 from .interface import BenchModel
@@ -34,6 +35,11 @@ def _model_size_kwargs(
     if dynamic_img_pad:
         options["dynamic_img_pad"] = True
     return options
+
+
+def _in_band_order(rgb_values: Sequence[float], perm: list[int]) -> list[float]:
+    """Reorder ``[R, G, B]`` statistics to the input channels, located at ``perm``."""
+    return [value for _, value in sorted(zip(perm, rgb_values, strict=True))]
 
 
 def _create_backbone(model_name: str, global_pool: str | None, **options: Any) -> torch.nn.Module:
@@ -134,9 +140,10 @@ class TimmPatchBenchModel(BenchModel):
             (rescales via ``BandSpec.{min, max}`` then applies ImageNet RGB
             stats; requires ``len(bands) == 3``), ``"timm_default"`` (same
             using ``backbone.default_cfg`` ``mean``/``std``; requires
-            ``len(bands) == 3``), or ``"none"`` (no rescaling) bypasses the
-            shared ``input.normalization`` transform while result rows still
-            record the requested ``normalization`` strategy.
+            ``len(bands) == 3``), or ``"none"`` (no rescaling) replaces the
+            shared transform, so result rows record that mode (``"identity"``
+            for ``"none"``). An override requires ``normalization`` to be
+            ``bandspec_zscore`` (``"none"`` also accepts ``identity``).
         normalization: Shared ``BenchModel`` input-normalization strategy
             (used when ``input_normalization="bands_zscore"``).
     """
@@ -205,10 +212,8 @@ class TimmPatchBenchModel(BenchModel):
 
         # Pretrained RGB convs expect [R, G, B] first (and adapt_input_conv tiles [R, G, B]
         # for extra channels); native S2 and BGR aerial datasets order blue before red.
-        perm = _rgb_first_permutation(self.bands) if self.pretrained else None
-        self._channel_perm: list[int] | None = (
-            perm if perm != list(range(self.num_channels)) else None
-        )
+        perm = rgb_first_permutation(self.bands) if self.pretrained else None
+        self._channel_perm = None if perm == list(range(self.num_channels)) else perm
 
         default_cfg = getattr(self.backbone, "default_cfg", {}) or {}
         cfg_input_size = default_cfg.get("input_size", None)
@@ -256,16 +261,10 @@ class TimmPatchBenchModel(BenchModel):
             if cfg.mean is not None and cfg.std is not None:
                 self.expected_input_unit = InputUnit.REFLECTANCE_0_1
                 mean, std = list(cfg.mean), list(cfg.std)
-                perm = _rgb_first_permutation(bands) if pretrained else None
+                perm = rgb_first_permutation(bands) if pretrained else None
                 if perm is not None:
-                    aligned_mean = [0.0] * 3
-                    aligned_std = [1.0] * 3
-                    for rgb_pos, ds_idx in enumerate(perm):
-                        aligned_mean[ds_idx] = mean[rgb_pos]
-                        aligned_std[ds_idx] = std[rgb_pos]
-                    mean, std = aligned_mean, aligned_std
-                self.pretrain_mean = mean
-                self.pretrain_std = std
+                    mean, std = _in_band_order(mean, perm), _in_band_order(std, perm)
+                self.pretrain_mean, self.pretrain_std = mean, std
 
     def register_rgb_normalization(self, default_cfg: dict[str, Any]) -> None:
         """Register fixed RGB statistics and dataset ranges as buffers."""
@@ -290,12 +289,8 @@ class TimmPatchBenchModel(BenchModel):
                     )
 
             if self._channel_perm is not None:
-                aligned_mean = [0.0] * 3
-                aligned_std = [1.0] * 3
-                for rgb_pos, ds_idx in enumerate(self._channel_perm):
-                    aligned_mean[ds_idx] = cfg_mean[rgb_pos]
-                    aligned_std[ds_idx] = cfg_std[rgb_pos]
-                cfg_mean, cfg_std = aligned_mean, aligned_std
+                cfg_mean = _in_band_order(cfg_mean, self._channel_perm)
+                cfg_std = _in_band_order(cfg_std, self._channel_perm)
 
             mean = torch.tensor(cfg_mean, dtype=torch.float32).view(1, 3, 1, 1)
             std = torch.tensor(cfg_std, dtype=torch.float32).view(1, 3, 1, 1)
@@ -312,29 +307,31 @@ class TimmPatchBenchModel(BenchModel):
                 f"input_normalization must be one of {_VALID_INPUT_NORMALIZATIONS}, "
                 f"got {self.input_normalization!r}."
             )
-        if (
-            self.input_normalization != "bands_zscore"
-            and self.normalization is not NormalizationStrategy.BANDSPEC_ZSCORE
-            and not (
-                self.input_normalization == "none"
-                and self.normalization is NormalizationStrategy.IDENTITY
-            )
-        ):
+        compatible = [NormalizationStrategy.BANDSPEC_ZSCORE]
+        if self.input_normalization == "none":
+            compatible.append(NormalizationStrategy.IDENTITY)
+        if self.input_normalization != "bands_zscore" and self.normalization not in compatible:
             raise ValueError(
                 f"input_normalization={self.input_normalization!r} conflicts with "
                 f"normalization={self.normalization.value!r}; leave input_normalization at "
                 "'bands_zscore' to use BenchModel normalization strategies."
             )
 
+    @staticmethod
+    def normalization_label(requested: str, kwargs: Mapping[str, Any]) -> str:
+        """Return what result rows record when ``kwargs`` may override ``requested``."""
+        mode = kwargs.get("input_normalization", "bands_zscore")
+        if mode == "bands_zscore":
+            return requested
+        return NormalizationStrategy.IDENTITY.value if mode == "none" else mode
+
     @property
     @override
     def effective_normalization(self) -> str:
-        """Return the normalization policy actually applied to inputs."""
-        if self.input_normalization == "bands_zscore":
-            return super().effective_normalization
-        if self.input_normalization == "none":
-            return NormalizationStrategy.IDENTITY.value
-        return self.input_normalization
+        """Return the normalization policy applied to inputs."""
+        return self.normalization_label(
+            super().effective_normalization, {"input_normalization": self.input_normalization}
+        )
 
     @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:

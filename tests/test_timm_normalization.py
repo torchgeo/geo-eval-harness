@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 import torch
 
+from geo_eval_harness.config.presets import ModelPreset, recorded_normalization
 from geo_eval_harness.datasets.base import BandSpec
 
 
@@ -151,7 +152,6 @@ def test_none_normalization_is_identity() -> None:
     raw = torch.tensor([[[[1234.0]], [[5678.0]], [[9012.0]]]])
     out = model.normalize_inputs(raw)
     assert torch.equal(out, raw)
-    assert model.effective_normalization == "identity"
 
 
 @pytest.mark.parametrize(
@@ -159,6 +159,7 @@ def test_none_normalization_is_identity() -> None:
     [
         ("bands_zscore", "bandspec_zscore"),
         ("imagenet", "imagenet"),
+        ("none", "identity"),
     ],
 )
 def test_effective_normalization_reflects_input_normalization(
@@ -173,6 +174,13 @@ def test_effective_normalization_reflects_input_normalization(
         input_normalization=input_norm,
     )
     assert model.effective_normalization == expected
+    # Resume looks rows up by the label computed before the model is built.
+    preset = ModelPreset(
+        name="timm",
+        target="geo_eval_harness.models.TimmPatchBenchModel",
+        kwargs={"input_normalization": input_norm},
+    )
+    assert recorded_normalization(preset, "bandspec_zscore") == expected
 
 
 def test_conflicting_input_normalization_and_normalization_raises() -> None:
@@ -222,39 +230,39 @@ def _band(name: str, wavelength_um: float | None) -> BandSpec:
 
 def test_rgb_first_permutation_reorders_bgr_native_bands() -> None:
     """Match wavelengths to pretrained R/G/B weights, regardless of band names or order."""
-    from geo_eval_harness.models.timm import _rgb_first_permutation
+    from geo_eval_harness.models._band_mapping import rgb_first_permutation
 
     # Native S2 order: b02=blue, b03=green, b04=red, b08=nir
     bands = [_band("b02", 0.49), _band("b03", 0.56), _band("b04", 0.665), _band("b08", 0.842)]
-    perm = _rgb_first_permutation(bands)
+    perm = rgb_first_permutation(bands)
     assert perm == [2, 1, 0, 3]
 
 
 def test_rgb_first_permutation_none_without_full_triplet() -> None:
     """Do not reorder SAR bands or incomplete RGB triplets."""
-    from geo_eval_harness.models.timm import _rgb_first_permutation
+    from geo_eval_harness.models._band_mapping import rgb_first_permutation
 
     bands = [_band("vv", None), _band("vh", None)]
-    assert _rgb_first_permutation(bands) is None
+    assert rgb_first_permutation(bands) is None
 
     bands = [_band("b02", 0.49), _band("b03", 0.56), _band("nir", 0.842)]
-    assert _rgb_first_permutation(bands) is None
+    assert rgb_first_permutation(bands) is None
 
     # Yellow shares the red window within one sensor, so neither band is red.
     bands = [_band("blue", 0.482), _band("green", 0.547), _band("yellow", 0.604)]
-    assert _rgb_first_permutation([*bands, _band("red", 0.66)]) is None
+    assert rgb_first_permutation([*bands, _band("red", 0.66)]) is None
 
 
 def test_rgb_first_permutation_takes_first_sensor_triplet() -> None:
     """DynamicEarthNet carries Planet and Sentinel-2 RGB; the first sensor's triplet wins."""
-    from geo_eval_harness.models.timm import _rgb_first_permutation
+    from geo_eval_harness.models._band_mapping import rgb_first_permutation
 
     planet = [
         BandSpec("planet", n, n, 0.0, 1.0, 0.0, 1.0, wavelength_um=w)
         for n, w in [("b", 0.49), ("g", 0.56), ("r", 0.665), ("nir", 0.865)]
     ]
     s2 = [_band("b02", 0.49), _band("b03", 0.56), _band("b04", 0.665)]
-    assert _rgb_first_permutation(planet + s2) == [2, 1, 0, 3, 4, 5, 6]
+    assert rgb_first_permutation(planet + s2) == [2, 1, 0, 3, 4, 5, 6]
 
 
 def test_multichannel_pretrained_permutes_channels_before_backbone() -> None:

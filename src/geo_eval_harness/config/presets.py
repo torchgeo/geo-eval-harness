@@ -136,8 +136,12 @@ def model_constructor(preset: ModelPreset) -> Any:
 
 def recorded_normalization(preset: ModelPreset, requested: str) -> str:
     """Return the normalization a model's result rows record, without building the model."""
-    fixed = getattr(model_constructor(preset), "fixed_normalization", None)
-    return requested if fixed is None else str(fixed)
+    constructor = model_constructor(preset)
+    fixed = getattr(constructor, "fixed_normalization", None)
+    if fixed is not None:
+        return str(fixed)
+    label = getattr(constructor, "normalization_label", None)
+    return requested if label is None else label(requested, preset.kwargs)
 
 
 def _gsd_scale(preset: ModelPreset, resized_from: tuple[int, int] | None) -> float:
