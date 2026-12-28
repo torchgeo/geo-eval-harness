@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* Standalone ``profile`` JSON reports the fixed normalization policy that wrappers such as ImageStats and OlmoEarth apply.
+
 * ``forestnet`` uses the clean rebuild of the Landsat-8 imagery and split-specific sample counts after deduplication. Re-download with ``geo-eval-harness download forestnet``. ``m-forestnet`` is unchanged.
 
 * Segmentation datasets mark ignored pixels with ``255``. Remove ``segmentation.ignore_index`` from run YAML and omit ``ignore_index`` when constructing either segmentation solver. Pass ``backbone_lr`` and ``early_stopping_patience`` by keyword. Existing runs that used ``255`` keep the same resume hash.
