@@ -12,6 +12,7 @@ import pandas as pd
 from geo_eval_harness.config.presets import ModelPreset
 from geo_eval_harness.config.run import FeatureProfileConfig, RunConfig
 from geo_eval_harness.config.schema import Adaptation, ClassificationConfig, SegmentationConfig
+from geo_eval_harness.datasets.base import IGNORE_INDEX
 from geo_eval_harness.intrinsic_dim import FEATURE_SPECTRUM_METRICS
 
 if TYPE_CHECKING:
@@ -66,7 +67,9 @@ _OPTIONAL_SEGMENTATION_FIELDS = (
 )
 
 
-def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
+def resume_config_hash(
+    config: RunConfig, model_cfg: ModelPreset, *, task: str, data_revision: str | None = None
+) -> str:
     """Fingerprint result-affecting settings for one resolved image run.
 
     Excludes the model and KNN devices and worker count, which only control execution, and the
@@ -79,10 +82,10 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     ``gradient_checkpointing`` and the probe sweep count only when set, ``amp`` only when not
     ``fp16``, ``runtime.matmul_precision`` only when not ``highest``, and ``neck_norm`` only when
     a neck uses it, so a run that leaves them unset matches rows stored without them.
-    ``task`` comes from the resolved dataset class. Only segmentation hashes cover the
-    ``segmentation`` section and the best-validation model-selection protocol, so segmentation
-    settings such as a preset's ``segmentation.layers`` never change the hash of classification,
-    profile, or intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
+    ``task`` and any ``data_revision`` come from the resolved dataset class. Only segmentation
+    hashes cover the ``segmentation`` section and the best-validation model-selection protocol.
+    Segmentation settings therefore never change the hash of classification, profile, or
+    intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
     """
     classification_exclude = {"methods", "few_shot"}
     if not config.classification.feature_standardize:
@@ -105,16 +108,20 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     }
     # Stored hashes include a null KNN device, so the key stays in the payload.
     payload["classification"]["knn_device"] = None
+    if data_revision is not None:
+        payload["data_revision"] = data_revision
     if task == "segmentation":
         segmentation = config.segmentation
         payload["segmentation"] = segmentation.model_dump(
             mode="json", exclude=_unset_segmentation_fields(segmentation)
-        ) | {"selection_protocol": "best-validation-miou"}
+        ) | {"ignore_index": IGNORE_INDEX, "selection_protocol": "best-validation-miou"}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
 
-def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
+def few_shot_config_hash(
+    config: RunConfig, model_cfg: ModelPreset, *, task: str, data_revision: str | None = None
+) -> str:
     """Fingerprint few-shot rows like :func:`resume_config_hash`, minus settings they never use.
 
     ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and
@@ -132,7 +139,10 @@ def few_shot_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str
         }
     )
     base = resume_config_hash(
-        config.model_copy(update={"classification": as_run}), model_cfg, task=task
+        config.model_copy(update={"classification": as_run}),
+        model_cfg,
+        task=task,
+        data_revision=data_revision,
     )
     if classification.few_shot.c == defaults.few_shot.c:
         return base

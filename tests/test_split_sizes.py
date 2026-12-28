@@ -28,7 +28,7 @@ EXPECTED_SIZES: dict[str, dict[str, int]] = {
     "benv2": {"train": 20000, "val": 4000, "test": 4000},
     "treesatai": {"train": 4000, "val": 1000, "test": 2000},
     "so2sat": {"train": 19992, "val": 986, "test": 986},
-    "forestnet": {"train": 6464, "val": 989, "test": 993},
+    "forestnet": {"train": 4201, "val": 746, "test": 807},
     "caffe": {"train": 4000, "val": 1000, "test": 2000},
     "burn_scars": {"train": 524, "val": 160, "test": 120},
     "cloudsen12": {"train": 4000, "val": 535, "test": 975},

@@ -242,7 +242,7 @@ def test_download_every_family_then_load_real_splits(
             split_images.append(sample["image"].numpy().tobytes())
             if name == "caffe":
                 assert sample["mask"].shape == (16, 16)
-                assert set(sample["mask"].unique().tolist()) == {0, 1, 2, 3, 255}
+                assert set(sample["mask"].unique().tolist()) == {0, 1, 2, 255}
             else:
                 assert sample["label"].ndim == 0
         assert len(set(split_images)) == 3
