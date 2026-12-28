@@ -1,23 +1,26 @@
 """Selectable input-normalization strategies for benchmark models.
 
-Input scales include raw S2 DN (m-eurosat), reflectance (m-so2sat), and uint8 (m-pv4ger).
-Normalization is therefore a configurable benchmark parameter.
+Input scales include Sentinel-2 digital counts (eurosat-spatial), Landsat C2 L2 counts,
+reflectance, and 8-bit aerial imagery (flair2).
 
 Strategies:
 
-* ``bandspec_zscore`` — per-channel ``(x - mean) / std`` from the dataset's
-  :class:`BandSpec` stats.  Yields ~N(0, 1) regardless of source unit;
-  good cross-dataset uniformity, ignores the model's training pipeline.
-* ``model_native`` — bring inputs into the model's
-  ``expected_input_unit`` (e.g. ``s2_dn`` -> ``/10000``), then apply any
-  ``pretrain_mean`` / ``pretrain_std`` declared on the wrapper.  Faithful
-  to the model's training pipeline; less robust to unit mismatches.
-* ``minmax`` — scale each channel to ``[0, 1]`` using
-  :attr:`BandSpec.min`/:attr:`BandSpec.max`.
-* ``minmax_zscore`` — minmax to ``[0, 1]`` then per-channel z-score
-  (against the post-minmax dataset stats).
-* ``identity`` — no rescaling.  For models that handle raw inputs
-  internally (e.g. OlmoEarth's ``Normalizer``).
+* ``bandspec_zscore``: per-channel ``(x - mean) / std`` using the dataset's train-split
+  :class:`BandSpec` statistics (with a ``1e-8`` floor on ``std``). Held-out splits and individual
+  images are not guaranteed to have zero mean, unit variance, or a Gaussian distribution.
+* ``model_native``: wrapper-defined pretraining normalization policy. The shared builder converts
+  inputs for ``expected_input_unit`` destinations ``S2_DN``, ``REFLECTANCE_0_1``, and ``UINT8``
+  (for ``UINT8``, byte inputs are divided by 255 and DN inputs are rescaled via ``to_reflectance``
+  and can remain above 1) and then applies ``pretrain_mean`` and
+  ``pretrain_std``; wrappers needing other target scales, SAR conversions, or custom pipelines
+  implement their own normalizer.
+* ``minmax``: rescales each channel using train-split :attr:`BandSpec.min` and
+  :attr:`BandSpec.max`, mapping the training endpoints to ``0`` and ``1`` with no clipping.
+* ``minmax_zscore``: applies ``minmax`` scaling and then standardizes with the correspondingly
+  scaled train-split statistics. Ordinarily matches ``bandspec_zscore`` apart from floating-point
+  rounding and ``1e-8`` denominator floors.
+* ``identity``: disables shared ``BenchModel`` preprocessing. Does not disable wrapper-owned
+  normalization and is not required for models that set ``handles_own_normalization = True``.
 """
 
 from collections.abc import Callable

@@ -258,7 +258,9 @@ class _TerraTorchBench(BenchModel):
             p.requires_grad_(True)
 
     def _encode(
-        self, x: torch.Tensor
+        self,
+        x: torch.Tensor,
+        input_size: tuple[int, ...],  # noqa: ARG002 - (H, W) before the resize to target_size
     ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]:
         return self.backbone(x)
 
@@ -270,7 +272,7 @@ class _TerraTorchBench(BenchModel):
                 f"{len(self.bands)} bands."
             )
         x = resize_to_square(images[:, self._band_indices], self.target_size)
-        return _reduce_to_vec(self._encode(x), pool=self.pool)
+        return _reduce_to_vec(self._encode(x, images.shape[-2:]), pool=self.pool)
 
 
 class TerraTorchPrithviBench(_TerraTorchBench):
@@ -337,7 +339,7 @@ class TerraTorchClayBench(_TerraTorchBench):
     ``nir08`` band. A dataset without optical bands feeds Clay v1.5 its Sentinel-1 VV/VH in dB
     (pseudo-wavelengths 3.5 and 4.0 um). ``gsd`` defaults to Clay's nominal GSD for the
     dataset's sensor, multiplied by ``gsd_scale`` when the pipeline resized the tiles; pass
-    ``gsd`` for another native resolution. The
+    ``gsd`` for another native resolution. The resize to ``target_size`` scales it too. The
     encoder's positional grid follows ``target_size`` with its pretrained 8-pixel stride.
 
     Args:
@@ -484,8 +486,15 @@ class TerraTorchClayBench(_TerraTorchBench):
         )
 
     @override
-    def _encode(self, x: torch.Tensor) -> torch.Tensor:
-        return self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd)
+    def _encode(self, x: torch.Tensor, input_size: tuple[int, ...]) -> torch.Tensor:
+        height, width = input_size
+        if input_size != x.shape[-2:] and height != width:
+            raise ValueError(
+                f"TerraTorchClayBench cannot give {height}x{width} inputs resized to "
+                f"{self.target_size} px one ground resolution."
+            )
+        gsd = self.gsd * (height / x.shape[-2])
+        return self.backbone(x, waves=self._clay_waves.to(x.device), gsd=gsd)
 
 
 class TerraTorchTerraMindBench(_TerraTorchBench):
@@ -587,6 +596,8 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
 
     @override
     def _encode(
-        self, x: torch.Tensor
+        self,
+        x: torch.Tensor,
+        input_size: tuple[int, ...],
     ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]:
         return self.backbone({self.modality: x})

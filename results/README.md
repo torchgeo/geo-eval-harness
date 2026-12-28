@@ -6,7 +6,9 @@ For full `EvaluationResult` column schemas, normalization strategy names, method
 
 ## Canonical Benchmark Results
 
-These files are the up-to-date benchmark data read by `scripts/regen_leaderboard.py`, `scripts/regen_results_explorer.py`, and CI checks.
+Model rankings are published on the [SatML leaderboard](https://research.taylorgeospatial.org/satml-leaderboard/).
+
+V2 `forestnet` KNN-5 and linear probe accuracy use the clean rebuild. SAM 3 has no clean ForestNet accuracy rows because its gated checkpoint was unavailable for the rerun. The few-shot and intrinsic-dimension rows use the original GEO-Bench V2 archive. V1 `m-forestnet` is a separate dataset.
 
 | Path | Description |
 | --- | --- |

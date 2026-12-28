@@ -15,7 +15,7 @@ from torchgeo.datasets import LoveDA as TGLoveDA
 from torchgeo.datasets.utils import Sample
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset, aerial_rgb_bands
+from .base import IGNORE_INDEX, BandSpec, BenchDataset, aerial_rgb_bands
 
 
 def carve_official_train(
@@ -35,7 +35,7 @@ def _remap_labels(sample: Sample) -> Sample:
     mask = sample["mask"]
     if mask.max() > 7:
         raise ValueError(f"LoveDA: native labels outside 0..7 (max {int(mask.max())})")
-    sample["mask"] = torch.where(mask == 0, 255, mask - 1)
+    sample["mask"] = torch.where(mask == 0, IGNORE_INDEX, mask - 1)
     return sample
 
 
