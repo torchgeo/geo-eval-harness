@@ -78,6 +78,7 @@ _DEO_S2_BANDS = [
 # Normalize objects with the same 7 multispectral values: normalize_hr (aerial RGB in
 # reflectance, ~0.4; torchgeo's DEO_SWIN.transforms) for the RGB patch embedding, and
 # normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles. Both hold fMoW statistics.
+# RGB mode therefore feeds display-scaled imagery (see ``to_rgb_display_scale``).
 _DEO_RGB_MEAN, _DEO_RGB_STD = FMOW_RGB_MEAN, FMOW_RGB_STD
 _DEO_S2_MEAN = tuple(FMOW_S2_DN_STATS[band][0] for band in _DEO_S2_BANDS)
 _DEO_S2_STD = tuple(FMOW_S2_DN_STATS[band][1] for band in _DEO_S2_BANDS)
@@ -247,7 +248,7 @@ class _TorchGeoBackboneBench(BenchModel):
         weights = _resolve_torchgeo_weights(weights_class, weights_member)
         order = checkpoint_band_order(weights.meta) if self.input_conv_path is not None else ()
         native = kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE
-        self.handles_own_normalization = self.handles_own_normalization or (bool(order) and native)
+        self.handles_own_normalization |= bool(order) and native
         if self.expected_input_unit is None and self.weights_input_unit is not None:
             self.expected_input_unit = _UNIT_EXPECTED_SOURCE.get(self.weights_input_unit)
         if (
@@ -965,8 +966,9 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
             self.weights_input_unit = None
         self.modality = modality
         self.std_multiplier = std_multiplier
-        if _kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE:
-            self.handles_own_normalization = True
+        self.handles_own_normalization = (
+            _kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE
+        )
         super().__init__(
             bands=bands,
             factory=factory,

@@ -25,7 +25,6 @@ _LANDSAT_C2_L2_SCALE = 0.0000275
 _LANDSAT_C2_L2_OFFSET = -0.2
 
 _NON_OPTICAL_SENSORS = SAR_ORBIT_SENSORS | ELEVATION_SENSORS
-_NON_OPTICAL_UNITS = frozenset({"db", "linear_power"})
 
 
 class InputUnit(StrEnum):
@@ -48,7 +47,9 @@ def detect_input_unit(bands: list[BandSpec]) -> InputUnit:
     * else any band with ``max > 10`` -> :attr:`UINT8`
     * otherwise -> :attr:`REFLECTANCE_0_1`
 
-    Raises ``ValueError`` when sensor groups disagree on the inferred unit.
+    Raises ``ValueError`` when sensor groups disagree on the inferred unit, and
+    :class:`UnsupportedNormalizationError` for SAR or elevation bands, whose scale ``max`` does
+    not identify.
     """
     by_sensor: dict[str, list[BandSpec]] = {}
     for band in bands:
@@ -71,13 +72,12 @@ def detect_input_unit(bands: list[BandSpec]) -> InputUnit:
     return units.pop()
 
 
-def is_non_optical_band(band: BandSpec) -> bool:
-    """Whether ``band`` represents non-optical data (SAR or elevation)."""
-    return band.sensor.lower() in _NON_OPTICAL_SENSORS or band.unit in _NON_OPTICAL_UNITS
-
-
 def _detect_band_group_unit(bands: list[BandSpec]) -> InputUnit:
-    non_optical = [(b.sensor, b.name, b.unit) for b in bands if is_non_optical_band(b)]
+    non_optical = [
+        (b.sensor, b.name, b.unit)
+        for b in bands
+        if b.sensor.lower() in _NON_OPTICAL_SENSORS or b.unit in ("db", "linear_power")
+    ]
     if non_optical:
         raise UnsupportedNormalizationError(
             "Cannot infer one input unit for non-optical bands "

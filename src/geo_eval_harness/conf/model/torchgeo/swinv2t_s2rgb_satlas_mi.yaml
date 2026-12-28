@@ -11,7 +11,7 @@ input:
   # Satlas trains on Sentinel-2 TCI / 255 without mean/std; `model` reproduces that (see _input_units.to_s2_tci).
   normalization: model
 dataset_overrides:
-  # No TCI scale: SAR datasets have no optical TCI scale; `all` mixes sensor units (rest).
+  # No TCI scale: the first six datasets are SAR; `all` on the others mixes sensor units.
   sen1floods11-s1: {input: {normalization: dataset}}
   kuro_siwo: {input: {normalization: dataset}}
   eurosat-sar: {input: {normalization: dataset}}

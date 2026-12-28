@@ -29,7 +29,7 @@ class FeatureMap:
     sensor: str
     sources: tuple[int, ...]
     roles: tuple[str, ...]
-    source_unit: InputUnit | None = None
+    landsat_dn: bool = False
 
     def extract(self, images: torch.Tensor) -> torch.Tensor:
         """Extract this map without resampling or synthesizing source channels.
@@ -44,7 +44,8 @@ class FeatureMap:
         if len(self.sources) == 1:
             return first
         second = images[:, self.sources[1]]
-        if self.source_unit is InputUnit.LANDSAT_C2_L2_DN:
+        # The C2 L2 additive offset does not cancel in a ratio, unlike a pure scale factor.
+        if self.landsat_dn:
             first = to_reflectance(first, InputUnit.LANDSAT_C2_L2_DN)
             second = to_reflectance(second, InputUnit.LANDSAT_C2_L2_DN)
         return normalized_difference(first, second)
@@ -136,14 +137,9 @@ def _sensor_maps(
                 }
             )
         else:
-            src_channels = tuple(sources[role] for role in roles)
-            source_unit = (
-                InputUnit.LANDSAT_C2_L2_DN
-                if raw_inputs
-                and all(bands[c].unit == InputUnit.LANDSAT_C2_L2_DN.value for c in src_channels)
-                else None
-            )
-            maps.append(FeatureMap(name, sensor, src_channels, roles, source_unit=source_unit))
+            picked = tuple(sources[role] for role in roles)
+            landsat_dn = raw_inputs and all(bands[c].unit == "landsat_c2_l2_dn" for c in picked)
+            maps.append(FeatureMap(name, sensor, picked, roles, landsat_dn))
     return maps, skipped
 
 

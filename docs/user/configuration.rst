@@ -131,7 +131,7 @@ Datasets return raw ``float32`` pixel values. The built-in default for ``input.n
      - Standardizes each channel using the dataset's train-split ``BandSpec`` ``mean`` and ``std`` (with a ``1e-8`` floor on ``std``). Held-out splits and individual images are not guaranteed to have zero mean, unit variance, or a Gaussian distribution.
    * - ``model``
      - ``model_native``
-     - Selects the wrapper's pretraining normalization policy. The shared converter supports ``S2_DN``, ``REFLECTANCE_0_1``, and ``UINT8``. For ``UINT8``, it divides byte inputs by 255 before applying the pretraining statistics; values converted from sensor counts can exceed 1. Other target scales and SAR conversions need a wrapper that handles them.
+     - Selects the wrapper's pretraining normalization policy. The shared converter supports ``S2_DN``, ``REFLECTANCE_0_1``, and ``UINT8``. It infers source units for optical bands only and rejects SAR and elevation bands. For ``UINT8``, it divides byte inputs by 255 before applying the pretraining statistics; values converted from sensor counts can exceed 1. Other target scales and SAR conversions need a wrapper that handles them.
    * - ``minmax``
      - ``minmax``
      - Maps each channel's train-split ``BandSpec.min`` and ``BandSpec.max`` to ``0`` and ``1`` with no clipping, so held-out values outside the training range fall outside ``[0, 1]``.

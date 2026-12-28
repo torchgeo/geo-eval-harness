@@ -223,26 +223,16 @@ class _TerraTorchBench(BenchModel):
         pool: str = "mean",
         **kwargs: Any,
     ) -> None:
-        normalization = NormalizationStrategy(
-            kwargs.get("normalization", NormalizationStrategy.BANDSPEC_ZSCORE)
-        )
-        if (
-            not self.handles_own_normalization
-            and normalization is NormalizationStrategy.MODEL_NATIVE
-        ):
-            self.handles_own_normalization = True
-            super().__init__(bands=bands, **kwargs)
-            self._normalizer = build_model_native_normalizer(
-                [bands[i] for i in band_indices],
-                self.expected_input_unit,
-                self.pretrain_mean,
-                self.pretrain_std,
-            )
-        else:
-            super().__init__(bands=bands, **kwargs)
+        # BenchModel's model_native normalizer would require one input unit across all bands,
+        # including the ones the backbone never reads.
+        native = kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE
+        self.handles_own_normalization = native
+        super().__init__(bands=bands, **kwargs)
         if pool not in VALID_MODES:
             raise ValueError(f"pool={pool!r} not in {VALID_MODES}")
         self._band_indices = band_indices
+        if native:
+            self._normalizer = self._native_normalizer()
         self.target_size = target_size
         self.pool = pool
         self.backbone = _build_backbone(self.backbone_name, **(backbone_kwargs or {}))
@@ -251,6 +241,15 @@ class _TerraTorchBench(BenchModel):
         self._trainable_before_freeze = [p for p in self.backbone.parameters() if p.requires_grad]
         for p in self.backbone.parameters():
             p.requires_grad_(False)
+
+    def _native_normalizer(self) -> Callable[[torch.Tensor], torch.Tensor]:
+        """Build the ``model_native`` normalizer from the units of the selected bands."""
+        return build_model_native_normalizer(
+            [self.bands[i] for i in self._band_indices],
+            self.expected_input_unit,
+            self.pretrain_mean,
+            self.pretrain_std,
+        )
 
     def enable_full_finetune(self) -> None:
         """Make the backbone trainable again; weights the backbone itself freezes stay frozen."""
@@ -432,8 +431,7 @@ class TerraTorchClayBench(_TerraTorchBench):
                     f"Clay Sentinel-1 input needs VV/VH bands that all declare unit 'db' or "
                     f"'linear_power', or all no unit; got {sorted(map(str, units))}."
                 ) from None
-            if model_native:
-                self.handles_own_normalization = True
+        self._sar = sar
         self.backbone_name = backbone_name
         # model_native normalizes dataset channels before band selection.
         # Unused channels keep mean 0 / std 1 until selection drops them.
@@ -456,19 +454,6 @@ class TerraTorchClayBench(_TerraTorchBench):
             backbone_kwargs=backbone_kwargs,
             **kwargs,
         )
-        self._sar = sar
-        if sar and self.normalization is NormalizationStrategy.MODEL_NATIVE:
-            # Convert linear power to dB, then standardize with Clay's Sentinel-1 statistics.
-            to_db = sar_db_converter(self.bands, indices)
-            n = len(self.bands)
-            mean_t = torch.tensor(self.pretrain_mean).view(1, n, 1, 1)
-            std_t = torch.tensor(self.pretrain_std).view(1, n, 1, 1)
-
-            def _clay_s1_normalize(x: torch.Tensor) -> torch.Tensor:
-                x = to_db(x)
-                return (x - mean_t.to(x.device, x.dtype)) / std_t.to(x.device, x.dtype)
-
-            self._normalizer = _clay_s1_normalize
         if gsd is None:
             sensor = bands[indices[0]].sensor
             if sensor not in _CLAY_SENSOR_GSD_M:
@@ -484,6 +469,22 @@ class TerraTorchClayBench(_TerraTorchBench):
                 dtype=torch.float32,
             ),
         )
+
+    @override
+    def _native_normalizer(self) -> Callable[[torch.Tensor], torch.Tensor]:
+        if not self._sar:
+            return super()._native_normalizer()
+        # Convert linear power to dB, then standardize with Clay's Sentinel-1 statistics.
+        to_db = sar_db_converter(self.bands, self._band_indices)
+        n = len(self.bands)
+        mean_t = torch.tensor(self.pretrain_mean).view(1, n, 1, 1)
+        std_t = torch.tensor(self.pretrain_std).view(1, n, 1, 1)
+
+        def _f(x: torch.Tensor) -> torch.Tensor:
+            x = to_db(x)
+            return (x - mean_t.to(x.device, x.dtype)) / std_t.to(x.device, x.dtype)
+
+        return _f
 
     @override
     def _encode(self, x: torch.Tensor, input_size: tuple[int, ...]) -> torch.Tensor:
@@ -543,13 +544,8 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
         if len(selected) < len(modality_bands):
             backbone_kwargs["bands"] = {modality: [modality_bands[name] for name in selected]}
         self.backbone_name = backbone_name
-        if (
-            NormalizationStrategy(
-                kwargs.get("normalization", NormalizationStrategy.BANDSPEC_ZSCORE)
-            )
-            is NormalizationStrategy.MODEL_NATIVE
-        ):
-            self.handles_own_normalization = True
+        self.modality = modality
+        self.model_bands = selected
         super().__init__(
             bands=bands,
             band_indices=indices,
@@ -557,12 +553,9 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
             backbone_kwargs=backbone_kwargs,
             **kwargs,
         )
-        self.modality = modality
-        self.model_bands = selected
-        if self.normalization is NormalizationStrategy.MODEL_NATIVE:
-            self._normalizer = self._pretrain_normalizer()
 
-    def _pretrain_normalizer(self) -> Callable[[torch.Tensor], torch.Tensor]:
+    @override
+    def _native_normalizer(self) -> Callable[[torch.Tensor], torch.Tensor]:
         """z-score with TerraMind's per-modality pretraining statistics."""
         from terratorch.models.backbones.terramind.model.terramind_register import (
             v1_pretraining_mean,
