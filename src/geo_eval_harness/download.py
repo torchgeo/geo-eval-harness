@@ -3,7 +3,7 @@
 Targets:
 
 - ``geobench_v1``: JSON-metadata shards under ``<output>/classification_v1.0_wds/``.
-- ``geobench_v2``: datasets from ``aialliance/<name>`` under ``<output>/geobenchv2/``.
+- ``geobench_v2``: pinned Hugging Face datasets under ``<output>/geobenchv2/``.
 - ``eurosat`` — torchgeo's EuroSAT downloader, into ``<output>/eurosat``.
 - ``eurosat-sar`` — Sentinel-1 imagery and the EuroSAT split lists, into ``<output>/eurosat-sar``.
 - ``resisc45`` — torchgeo's NWPU-RESISC45 downloader, into ``<output>/resisc45``.
@@ -55,7 +55,12 @@ from torchgeo.datasets.utils import download_url
 from geo_eval_harness.datasets import loading, open_cities
 from geo_eval_harness.datasets._v1_webdataset import download_sharded_root
 from geo_eval_harness.datasets.bright_post_sar import BRIGHTPostSAR
-from geo_eval_harness.datasets.geobench_v2 import V2_REVISIONS, list_v2_datasets, v2_checksums
+from geo_eval_harness.datasets.geobench_v2 import (
+    V2_REVISIONS,
+    list_v2_datasets,
+    v2_checksums,
+    v2_repo_id,
+)
 from geo_eval_harness.datasets.hotosm_buildings import FILE_ROWS as HOTOSM_FILE_ROWS
 from geo_eval_harness.datasets.hotosm_buildings import UPSTREAM_SPLITS, convert_hotosm_split
 from geo_eval_harness.datasets.infrabench_cls import SPLIT_FILE
@@ -68,8 +73,6 @@ from geo_eval_harness.datasets.sen1floods11 import Sen1Floods11S1
 from geo_eval_harness.hub import fetch_pinned, load_checksums, sha256_file, verify_checksums
 
 logger = logging.getLogger(__name__)
-
-GEOBENCH_V2_REPO_PREFIX = "aialliance"
 
 AID_REPO = "isaaccorley/aid"
 AID_REVISION = "e6767964e40f567a18eac6e6ca5fce397e4ce411"
@@ -155,10 +158,17 @@ def download_geobench_v2_dataset(name: str, v2_root: Path) -> None:
         raise ValueError(f"Unknown GeoBench V2 dataset: {name}")
     target = v2_root / name
     target.mkdir(parents=True, exist_ok=True)
-    repo_id = f"{GEOBENCH_V2_REPO_PREFIX}/{name}"
-    logger.info("Downloading %s@%s -> %s", repo_id, V2_REVISIONS[name], target)
+    repo_id = v2_repo_id(name)
+    revision = V2_REVISIONS[name]
+    checksums = v2_checksums(name)
+    logger.info("Downloading %s@%s -> %s", repo_id, revision, target)
     fetch_pinned(
-        repo_id, V2_REVISIONS[name], target, v2_checksums(name), complete_glob="*.tortilla"
+        repo_id,
+        revision,
+        target,
+        checksums,
+        complete_glob="*.tortilla",
+        allow_patterns=list(checksums) if name == "forestnet" else None,
     )
 
 

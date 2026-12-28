@@ -72,10 +72,14 @@ def test_false_and_null_values_are_preserved() -> None:
     assert parsed.input.image_size is None
 
 
-def test_unknown_nested_field_is_rejected() -> None:
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [("runtime", "batc_size", 4), ("segmentation", "ignore_index", 255)],
+)
+def test_unknown_nested_field_is_rejected(section: str, key: str, value: int) -> None:
     config = valid_config()
-    config["runtime"] = {"batch_size": 8, "batc_size": 4}
-    with pytest.raises(ValidationError, match="batc_size"):
+    config[section] = {"batch_size": 8, key: value}
+    with pytest.raises(ValidationError, match=key):
         validate_run_config(config)
 
 

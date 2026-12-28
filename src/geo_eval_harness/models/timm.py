@@ -163,15 +163,22 @@ class TimmPatchBenchModel(BenchModel):
         dynamic_img_size: Use the backend's dynamic transformer grid handling. Swin pads
             attention windows; other supported transformers interpolate position embeddings.
         dynamic_img_pad: Pad partial patches for supported ViTs; use with ``dynamic_img_size``.
-        input_normalization: One of ``"bands_zscore"`` (default; per-channel
-            z-score using :class:`BandSpec` statistics — correct for raw
-            remote-sensing data of any channel count), ``"imagenet"``
-            (per-channel rescale to ``[0, 1]`` using ``BandSpec.{min, max}``,
-            then ``(x - mean) / std`` with ImageNet RGB stats; refuses to
-            instantiate when ``len(bands) != 3``), ``"timm_default"`` (same
-            shape as ``"imagenet"`` but reads ``backbone.default_cfg``'s
-            ``mean``/``std``; also requires ``len(bands) == 3``), or
-            ``"none"`` (identity).
+        input_normalization: Controls whether ``BenchModel``'s shared
+            ``normalization`` strategy runs or is bypassed by a legacy
+            timm-specific mode. ``"bands_zscore"`` (default, recommended for
+            comparable runs) delegates to ``BenchModel.normalize_inputs`` so
+            the shared ``input.normalization`` / ``--normalization`` setting
+            controls preprocessing (shared ``model_native`` RGB stats are set
+            only when ``len(bands) == 3`` and ``timm``'s pretrained config
+            provides ``mean`` and ``std``). Explicitly passing ``"imagenet"``
+            (rescales via ``BandSpec.{min, max}`` then applies ImageNet RGB
+            stats; requires ``len(bands) == 3``), ``"timm_default"`` (same
+            using ``backbone.default_cfg`` ``mean``/``std``; requires
+            ``len(bands) == 3``), or ``"none"`` (no rescaling) bypasses the
+            shared ``input.normalization`` transform while result rows still
+            record the requested ``normalization`` strategy.
+        normalization: Shared ``BenchModel`` input-normalization strategy
+            (used when ``input_normalization="bands_zscore"``).
     """
 
     _rgb_mean: torch.Tensor

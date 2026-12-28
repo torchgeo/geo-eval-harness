@@ -32,7 +32,10 @@ def _cfg(**sections) -> RunConfig:
 
 def _hash(config: RunConfig, dataset: str = "m-eurosat") -> str:
     resolved, preset = resolve_run_config(config, dataset)
-    return resume_config_hash(resolved, preset, task=get_bench_dataset_class(dataset).task)
+    ds_cls = get_bench_dataset_class(dataset)
+    return resume_config_hash(
+        resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
 
 
 def _seg_hash(config: RunConfig) -> str:
@@ -74,7 +77,8 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
                 "sweep_learning_rates",
                 "sweep_weight_decays",
             },
-        ),
+        )
+        | {"ignore_index": 255},
         "runtime": config.runtime.model_dump(mode="json", include={"seed", "batch_size"}),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
@@ -84,8 +88,8 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"profile": {"enabled": True, "cpu_throughput": {"enabled": True}}},
-        {"intrinsic_dim": {"enabled": True}},
+        {"profile": {"enabled": True, "n_measure": 7, "cpu_throughput": {"enabled": True}}},
+        {"intrinsic_dim": {"enabled": True, "max_samples": None}},
         {"datasets": ["m-forestnet"]},
         {"output": {"resume": True}},
         {"output": {"epoch_metrics": "curves.jsonl"}},
@@ -250,7 +254,23 @@ def test_config_hash_includes_resolved_model_target_and_kwargs() -> None:
 
 def test_config_hash_reflects_dataset_resolved_preset_overrides() -> None:
     config = _cfg(model={"name": "torchgeo/scalemae_large_fmow"})
-    assert _hash(config, "m-eurosat") != _hash(config, "forestnet")
+    assert _hash(config, "m-eurosat") != _hash(config, "m-forestnet")
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_forestnet_resume_requires_matching_data_revision(tmp_path: Path, *, clean: bool) -> None:
+    config, preset = resolve_run_config(
+        _cfg(datasets=["forestnet"], output={"resume": True}), "forestnet"
+    )
+    ds_cls = get_bench_dataset_class("forestnet")
+    metadata = _resume_row(config, method="knn5", metric_name="accuracy")
+    stored_hash = resume_config_hash(
+        config, preset, task=ds_cls.task, data_revision=ds_cls.data_revision if clean else None
+    )
+    path = tmp_path / "results.csv"
+    pd.DataFrame([{**metadata, "config_hash": stored_hash}]).to_csv(path, index=False)
+    completed = ResumeState(*load_completed(str(path)))
+    assert plan_dataset_run(config, ds_cls, metadata, completed).skip_knn is clean
 
 
 @pytest.mark.parametrize(
@@ -382,7 +402,7 @@ def test_profile_resume_requires_every_enabled_metric(tmp_path: Path, *, cpu_ena
     if cpu_enabled:
         expected |= {"throughput_samples_per_sec_cpu", "latency_ms_per_batch_p50_cpu"}
     path = tmp_path / "profile.csv"
-    metadata = _resume_row(config, method="profile", metric_name="params_m")
+    metadata = _resume_row(config, method="knn5", metric_name="accuracy")
     rows = [_resume_row(config, method="profile", metric_name=name) for name in sorted(expected)]
     pd.DataFrame(rows).to_csv(path, index=False)
     completed = ResumeState(*load_completed(str(path)))
