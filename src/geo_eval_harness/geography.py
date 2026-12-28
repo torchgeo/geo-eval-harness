@@ -23,7 +23,7 @@ Coordinate sources:
 * **HOTOSM buildings**: read the ``lon``/``lat``/``country`` columns that
   ``geo-eval-harness download hotosm_buildings`` writes into its split files.
 * **GeoTIFF**: reproject image header origins to EPSG:4326.
-* **Packaged index**: Open Cities chip centers from the committed index; no download needed.
+* **Packaged index**: Open Cities chip centers from the committed index; no imagery needed.
 * **PLANTEUR**: read the patch centers and islands in the ``metadata.csv`` that
   ``geo-eval-harness download planteur`` writes.
 
@@ -108,7 +108,7 @@ class GeoRecord:
     """Geographic footprint of one benchmark dataset.
 
     Attributes:
-        name: Dataset identifier, as registered (e.g. ``"m-eurosat"``).
+        name: Dataset identifier, as registered (e.g. ``"eurosat-spatial"``).
         status: ``"extracted"``, ``"no_geo"``, or ``"not_downloaded"``.
         version: Coordinate source, such as ``"v1"``, ``"v2"``, ``"torchgeo"``, ``"hotosm"``,
             ``"planteur"``, or ``"geotiff"``/``"index"``/``"geojson"``. ``None`` when nothing was
@@ -592,6 +592,10 @@ def _extract_files(name: str, workers: int) -> dict[str, Any] | GeoRecord:
 
 def extract_geography(name: str, *, workers: int | None = None) -> GeoRecord:
     """Extract the geographic footprint of one registered dataset.
+
+    To count samples by continent, records with coordinates use Natural Earth country
+    boundaries. Extraction downloads the archive if it is missing from the user cache.
+    Reading packaged records does not require it.
 
     Args:
         name: Registered dataset identifier.

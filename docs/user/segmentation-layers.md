@@ -1,23 +1,25 @@
 # Segmentation backbone layer reference
 
-This page records how the values for `segmentation.layers` (see
-[Configuration](configuration.rst)) were determined for each model
-family, and serves as a reference when adding new models. It complements
-the [`SegmentationProbe`](../api/eval.rst) and the segmentation-head
-classes (`LinearHead`, `FPNHead`, `DPTHead`, …).
+Use this reference to choose `segmentation.layers` for a new model or check the [layers by family](#layer-names-by-family). See [Configuration](configuration.rst) for the segmentation settings.
 
 ## Background
 
-`SegmentationProbe` hooks into named PyTorch modules via `backbone.named_modules()`. The layer names in each model config must exactly match these module names. Layers should be listed **deepest first** (coarsest feature map first) for the FPN head.
+{py:class}`~geo_eval_harness.segmentation_probe.SegmentationProbe` matches `segmentation.layers` against the names returned by `named_modules()` on the model passed to the probe. It removes one leading `backbone.` from each module name before matching. For example, if the wrapper exposes `backbone.layer4`, write `layer4` in YAML. Keep any other path components, so `backbone.stages.3` becomes `stages.3`.
+
+For every head, list each layer once in **coarse-to-fine order** (lowest resolution first). For blocks on the same grid, list the deepest block first. The probe rejects duplicate or missing names.
+
+## Feature layouts
+
+The probe converts each hooked output to `(B, C, H, W)` before passing it to the neck or head. Here `B` is the batch size, `C` the channel count, and `H` and `W` the spatial dimensions.
+
+- **Spatial maps:** Set `feature_layout = "nchw"` on the wrapper for `(B, C, H, W)` or `"nhwc"` for `(B, H, W, C)`. The probe moves channels to the second axis for `"nhwc"`. If the layout is unspecified, it infers it from the shape. This can misread a channels-last map such as `(B, 56, 56, 8)` as having 56 channels.
+- **Token sequences:** For `(B, L, C)` with `L` tokens, declare `num_prefix_tokens` on the wrapper or a nested module. The probe tries removing that many leading tokens before trying zero or one. The remaining tokens must form a square grid. For example, removing one class token and four register tokens from 261 tokens leaves a 16×16 grid.
+- **Custom token layouts:** If the tokens represent a rectangular grid or several modalities, implement `tokens_to_grid(tokens)` on the wrapper and return `(B, C, H, W)`. The probe calls this method on the original sequence instead of removing prefix tokens or inferring a grid.
+- **Pooled vectors:** The probe reshapes `(B, C)` to `(B, C, 1, 1)`. Hook an earlier spatial layer if the decoder needs to distinguish locations.
 
 ## Inspecting layer names
 
-To check a backbone's layer names and output shapes:
-1. Instantiating each timm model with `pretrained=False, num_classes=0`
-2. Running a dummy 224×224 input through the model with forward hooks on candidate layers
-3. Recording the output spatial size of each layer
-
-Discovery script:
+This example inspects an unwrapped timm ResNet-50 with random weights and prints each candidate layer's output shape for a 224×224 input:
 
 ```python
 import timm, torch
@@ -166,7 +168,9 @@ Note: MobileNetV3-Small only has 6 blocks (0–5), unlike the Large variant whic
 
 Config: `layers: ["s4", "s3", "s2", "s1"]`
 
-## Adding a New Model
+## Adding segmentation layers for a timm backbone
+
+For other wrappers, see [Run your own model with the harness](eval_own_model.rst). For timm backbones, use the discovery script above to choose layers for the preset:
 
 1. Instantiate the model with `timm.create_model(name, pretrained=False, num_classes=0)`
 2. Print top-level modules: `[name for name, _ in model.named_children()]`

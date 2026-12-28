@@ -78,14 +78,19 @@ def _synthetic_embeddings() -> list[tuple[np.ndarray, np.ndarray]]:
 def _hash_for(cfg: RunConfig, ds_name: str | None = None) -> str:
     dataset = ds_name or cfg.datasets[0]
     resolved, preset = resolve_run_config(cfg, dataset)
-    return resume_config_hash(resolved, preset, task=get_bench_dataset_class(dataset).task)
+    ds_cls = get_bench_dataset_class(dataset)
+    return resume_config_hash(
+        resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
 
 
 def _resume_row(cfg: RunConfig, *, method: str, metric_name: str) -> dict[str, object]:
     ds_name = cfg.datasets[0]
     resolved, preset = resolve_run_config(cfg, ds_name)
     ds_cls = get_bench_dataset_class(ds_name)
-    base = resume_config_hash(resolved, preset, task=ds_cls.task)
+    base = resume_config_hash(
+        resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
     return {
         **dataset_metadata(
             resolved,

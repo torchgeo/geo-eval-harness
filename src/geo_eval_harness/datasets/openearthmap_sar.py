@@ -14,7 +14,7 @@ from torchgeo.datasets.utils import Sample
 
 from ._tile_pairs import UInt8TilePairs
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import IGNORE_INDEX, BandSpec, BenchDataset
 
 
 class OpenEarthMapSAR(BenchDataset):
@@ -93,7 +93,7 @@ class OpenEarthMapSAR(BenchDataset):
         """Map native labels 1..8 to 0..7 and native zero to the ignore index 255."""
         if np.any(mask > 8):
             raise ValueError(f"OpenEarthMap-SAR: native labels outside 0..8 in {path}")
-        return np.where(mask == 0, 255, mask - 1)
+        return np.where(mask == 0, IGNORE_INDEX, mask - 1)
 
     @override
     def get_dataset(
