@@ -110,7 +110,7 @@ Key details
 * The runner uses the requested ``knn_k`` without tuning it.
 * No validation use — the validation split is extracted but ignored.
 * Neighbors come from exact brute-force L2 search in PyTorch, which runs on CPU or GPU.
-* Feature vectors are cast to ``float32``.
+* Distances are computed in ``float64``, so MPS runs search on CPU.
 * Embeddings are used as-is unless ``classification.feature_standardize`` is set (method name ``knn<k>-std``).
 
 Linear probe (logistic regression)

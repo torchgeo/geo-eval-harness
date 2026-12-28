@@ -81,21 +81,23 @@ def test_knn_votes_follow_euclidean_neighbors(*, multi_label: bool) -> None:
 
 
 def test_chunked_search_matches_exact_neighbors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Chunk boundaries and a TF32-friendly matmul setting must not change the neighbors."""
     rng = np.random.default_rng(1)
     train = rng.standard_normal((500, 64)).astype(np.float32)
     queries = rng.standard_normal((53, 64)).astype(np.float32)
     monkeypatch.setattr(knn, "_MAX_SCORE_ENTRIES", 500 * 8)  # 8 queries per chunk
-    previous = torch.get_float32_matmul_precision()
-    torch.set_float32_matmul_precision("medium")
-    try:
-        found = (
-            KNNClassifier(n_neighbors=5).fit(train, np.zeros(500, dtype=np.int64))._search(queries)
-        )
-        assert torch.get_float32_matmul_precision() == "medium"
-    finally:
-        torch.set_float32_matmul_precision(previous)
+    found = KNNClassifier(n_neighbors=5).fit(train, np.zeros(500, dtype=np.int64))._search(queries)
     expected = NearestNeighbors(n_neighbors=5, algorithm="brute").fit(train).kneighbors(queries)[1]
+    np.testing.assert_array_equal(np.sort(found, axis=1), np.sort(expected, axis=1))
+
+
+@pytest.mark.parametrize("centers", [(1e4, 1e4), (1e4, -1e4)], ids=["offset", "bimodal"])
+def test_knn_neighbors_survive_large_feature_norms(centers: tuple[float, float]) -> None:
+    rng = np.random.default_rng(0)
+    train = (np.repeat(centers, 100)[:, None] + rng.standard_normal((200, 16))).astype(np.float32)
+    queries = (np.repeat(centers, 5)[:, None] + rng.standard_normal((10, 16))).astype(np.float32)
+    found = KNNClassifier(n_neighbors=5).fit(train, np.zeros(200, dtype=np.int64))._search(queries)
+    distances = ((queries[:, None].astype(np.float64) - train[None]) ** 2).sum(axis=2)
+    expected = np.argsort(distances, axis=1)[:, :5]
     np.testing.assert_array_equal(np.sort(found, axis=1), np.sort(expected, axis=1))
 
 

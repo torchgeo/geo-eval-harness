@@ -2,9 +2,9 @@
 
 Exact single-label and multi-label k-nearest neighbors in plain PyTorch.
 
-Neighbors come from brute-force Euclidean search: a chunked float64 matrix product between centered
-queries and training features, followed by ``topk``. Runs on CPU and CUDA, and falls back to CPU
-for float64 when MPS is requested.
+Neighbors come from brute-force Euclidean search: a chunked matrix product between queries and
+the training features, followed by ``topk``. The search runs in float64, because float32 cancels
+on large-norm features, so MPS requests run on CPU.
 """
 
 from typing import Self
@@ -38,7 +38,6 @@ class KNNClassifier:
 
         self._effective_n_neighbors: int | None = None
         self._device: torch.device | None = None
-        self._mean: torch.Tensor | None = None
         self._train: torch.Tensor | None = None
         self._train_sq: torch.Tensor | None = None
         self._y: np.ndarray | None = None
@@ -46,7 +45,7 @@ class KNNClassifier:
         self._multi_label: bool = False
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> Self:
-        """Store centered training features on the device and keep labels on the host.
+        """Store training features on the device and keep labels on the host.
 
         Args:
             X: ``(n_samples, n_features)`` feature matrix.
@@ -62,10 +61,7 @@ class KNNClassifier:
         self._effective_n_neighbors = min(self.n_neighbors, len(X))
 
         self._device = float64_device(resolve_device(self.device))
-        train = torch.from_numpy(X).to(self._device)
-        # Centering by the training mean is a Euclidean isometry that avoids cancellation.
-        self._mean = train.mean(dim=0)
-        self._train = train - self._mean
+        self._train = torch.from_numpy(X).to(self._device)
         self._train_sq = (self._train * self._train).sum(dim=1)
 
         if self._multi_label:
@@ -78,7 +74,6 @@ class KNNClassifier:
 
     def _search(self, X: np.ndarray) -> np.ndarray:
         """Return the ``(n_test, k)`` indices of the nearest training rows."""
-        assert self._mean is not None
         assert self._train is not None
         assert self._train_sq is not None
         assert self._effective_n_neighbors is not None
@@ -88,7 +83,6 @@ class KNNClassifier:
         with torch.inference_mode():
             for start in range(0, len(queries), chunk):
                 batch = torch.from_numpy(queries[start : start + chunk]).to(self._device)
-                batch = batch - self._mean
                 # argmax of 2 q.t - |t|^2 equals argmin of |q - t|^2; |q|^2 is constant per row.
                 scores = 2.0 * (batch @ self._train.T) - self._train_sq
                 top = scores.topk(self._effective_n_neighbors, dim=1).indices
