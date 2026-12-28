@@ -597,7 +597,6 @@ def test_clay_gsd_accounts_for_the_pipelines_resize(mock_registry: dict[str, Any
 
 
 def test_clay_gsd_accounts_for_internal_target_size_resize(mock_registry: dict[str, Any]) -> None:
-    """Internal resize to target_size scales the GSD passed to the Clay backbone."""
     bands = _bands(["b02", "b03", "b04"])
     model = TerraTorchClayBench(
         bands=bands, normalization="identity", target_size=256, gsd_scale=64 / 224

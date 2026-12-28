@@ -362,6 +362,9 @@ Only ``kwargs`` are constructor options. ``name``, ``target``,
 are preset metadata. ``seed_from_run: true`` explicitly injects the run seed
 for constructors that support it, without interpolation.
 
+A packaged preset may set ``dataset_overrides_from: <preset name>`` to share
+that preset's ``dataset_overrides``; its own entries are merged on top.
+
 For a one-off custom model, a run file can instead contain:
 
 .. code-block:: yaml
