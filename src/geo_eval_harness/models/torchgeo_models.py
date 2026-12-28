@@ -291,7 +291,7 @@ class _TorchGeoBackboneBench(BenchModel):
             if native and self._weights_target_unit is not None and not order
             else None
         )
-        self._channel_perm: list[int] | None = None
+        self._channel_perm: list[int] | slice = slice(None)
         if self.input_conv_path is not None and not order:
             if weights.meta.get("dataset") == "SatlasPretrain" and weights.meta["in_chans"] != 3:
                 raise ValueError(
@@ -299,14 +299,9 @@ class _TorchGeoBackboneBench(BenchModel):
                     "Satlas checkpoints are supported."
                 )
             _adapt_first_conv(self.backbone, self.input_conv_path, len(bands))
-            perm = rgb_first_permutation(self.bands)
-            if perm is not None and perm != list(range(len(self.bands))):
-                self._channel_perm = perm
-
-    def _permute_channels(self, images: torch.Tensor) -> torch.Tensor:
-        if self._channel_perm is None:
-            return images
-        return images[:, self._channel_perm, :, :]
+            # RGB checkpoints read red first; other checkpoint layouts keep the dataset order.
+            if weights.meta.get("in_chans") == 3:
+                self._channel_perm = rgb_first_permutation(self.bands) or slice(None)
 
     def _resize(self, images: torch.Tensor) -> torch.Tensor:
         """Bilinearly resize to ``target_size`` when ``auto_resize`` is enabled."""
@@ -329,14 +324,14 @@ class _TorchGeoBackboneBench(BenchModel):
                 super().normalize_inputs(images), self._weights_normalize
             )
         if self.normalization is not NormalizationStrategy.MODEL_NATIVE:
-            return self._permute_channels(super().normalize_inputs(images))
+            return super().normalize_inputs(images)[:, self._channel_perm]
         if self._weights_target_unit is not None:
             images = convert_unit(
                 images, cast(InputUnit, self._dataset_input_unit), self._weights_target_unit
             )
         if self._weights_normalize is None:
-            return self._permute_channels(super().normalize_inputs(images))
-        return self._weights_normalize(self._permute_channels(images))
+            return super().normalize_inputs(images)[:, self._channel_perm]
+        return self._weights_normalize(images[:, self._channel_perm])
 
 
 class TorchGeoResNetBench(_TorchGeoBackboneBench):
