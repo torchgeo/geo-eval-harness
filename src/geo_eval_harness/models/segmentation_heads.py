@@ -24,6 +24,16 @@ def _resize_bilinear(x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
     return F.interpolate(x, size=size, mode="bilinear", align_corners=False)
 
 
+def crop_or_pad(x: torch.Tensor, height: int, width: int) -> torch.Tensor:
+    """Crop or edge-pad the bottom and right of ``(..., C, H, W)`` maps to ``(height, width)``."""
+    x = x[..., :height, :width]
+    pad = (0, width - x.shape[-1], 0, height - x.shape[-2])
+    if not any(pad):
+        return x
+    # Replicate padding takes (N, C, H, W), so sweep logits fold their head axis into the batch.
+    return F.pad(x.flatten(0, -4), pad, mode="replicate").unflatten(0, x.shape[:-3])
+
+
 class LinearHead(nn.Module):
     """Per-layer BN + 1x1 conv heads with learned scale-weighted fusion.
 
