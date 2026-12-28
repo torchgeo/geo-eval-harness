@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from _seg_sweep_common import (
+    INPUT_PROTOCOL_ARGS,
     BaseGpuRunner,
     Model,
     RunnerConfig,
@@ -246,12 +247,7 @@ class StudyRunner(BaseGpuRunner):
             job.dataset.bands,
             "--image-size",
             "224",
-            "--normalization",
-            "dataset",
-            "--interpolation",
-            "bilinear",
-            "--partition",
-            "default",
+            *INPUT_PROTOCOL_ARGS,
             "--batch-size",
             str(loader_batch),
             "--workers",
