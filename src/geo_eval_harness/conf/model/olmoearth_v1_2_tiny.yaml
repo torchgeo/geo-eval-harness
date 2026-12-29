@@ -18,3 +18,4 @@ segmentation:
     - encoder_model.encoder.blocks.8
     - encoder_model.encoder.blocks.5
     - encoder_model.encoder.blocks.2
+dataset_overrides_from: olmoearth_base

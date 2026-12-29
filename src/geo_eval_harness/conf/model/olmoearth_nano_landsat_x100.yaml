@@ -10,3 +10,4 @@ kwargs:
   landsat_scale_factor: 2.55
 input:
   image_size: null
+dataset_overrides_from: olmoearth_base

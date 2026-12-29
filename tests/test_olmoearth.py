@@ -478,14 +478,14 @@ def test_sensor_remap_preserves_native_sensor_input_res(tiny_olmoearth: dict[str
         ("olmoearth_nano_landsat_x150", "m-forestnet"),
     ],
 )
-def test_forestnet_bands_declare_their_15_m_pixels(
+def test_forestnet_presets_use_15_m_pixels(
     tiny_olmoearth: dict[str, Any], name: str, dataset: str
 ) -> None:
     from geo_eval_harness.config.presets import load_model_preset
     from geo_eval_harness.config.schema import ModelConfig
 
     bands = get_bench_dataset_class(dataset).resolve_band_specs("all")
-    preset = load_model_preset(ModelConfig(name=name))
+    preset = load_model_preset(ModelConfig(name=name)).for_dataset(dataset)
     assert build_model(preset, bands=bands, normalization="identity").input_res == 15
 
 
