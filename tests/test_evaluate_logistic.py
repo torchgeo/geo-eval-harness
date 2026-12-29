@@ -7,6 +7,7 @@ import pytest
 from sklearn.metrics import average_precision_score
 
 from geo_eval_harness.config.run import RunConfig
+from geo_eval_harness.linear import LogisticRegression
 from geo_eval_harness.main import LinearProbeDivergedError, evaluate_logistic
 from geo_eval_harness.utils import FeatureSplit, FeatureSplits
 
@@ -59,6 +60,9 @@ class _StubModel:
             return np.full((n, self._n_classes), np.nan, dtype=np.float32)
         rng = np.random.default_rng(int(self._c * 1000) % 2**31)
         return rng.uniform(size=(n, self._n_classes)).astype(np.float32)
+
+    def decision_function(self, x):
+        return self.predict_proba(x)
 
     def predict(self, x):
         probs = self.predict_proba(x)
@@ -154,3 +158,21 @@ def test_refit_divergence_rejects_test_scores(
         pytest.raises(LinearProbeDivergedError, match="refitted"),
     ):
         evaluate_logistic(feature_splits, c_values=[0.1], cfg=probe_config)
+
+
+class _SaturatedModel(LogisticRegression):
+    """Shift every logit so float32 sigmoid rounds to 1 without changing the ranking."""
+
+    def _logits(self, x):
+        return super()._logits(x) + 30
+
+
+def test_multilabel_map_ranks_saturated_probabilities_by_logit(
+    feature_splits: FeatureSplits[np.ndarray], probe_config: RunConfig
+) -> None:
+    def run() -> tuple[float, ...]:
+        return evaluate_logistic(feature_splits, c_values=[0.01, 1.0], cfg=probe_config)[:4]
+
+    expected = run()
+    with mock.patch("geo_eval_harness.main.LogisticRegression", _SaturatedModel):
+        assert run() == pytest.approx(expected)

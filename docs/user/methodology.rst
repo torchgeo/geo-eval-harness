@@ -110,7 +110,7 @@ Key details
 * The runner does not tune ``knn_k``. It uses ``min(knn_k, n_train)`` neighbors, where ``n_train`` is the number of training examples. With three training examples and ``knn_k: 5``, all three vote, but the CSV method remains ``knn5``.
 * No validation use — the validation split is extracted but ignored.
 * Neighbors come from exact brute-force L2 search in PyTorch, which runs on CPU or GPU.
-* Feature vectors are cast to ``float32``.
+* Distances are computed in ``float64``, so MPS runs search on CPU.
 * Embeddings are used as-is unless ``classification.feature_standardize`` is set (method name ``knn<k>-std``).
 
 Linear probe (logistic regression)
