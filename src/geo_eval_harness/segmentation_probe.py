@@ -4,13 +4,13 @@ import logging
 import math
 import re
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, Self, cast, override
 
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
 
-from geo_eval_harness.config.schema import NECK_HEADS
+from geo_eval_harness.config.schema import NECK_HEADS, Adaptation, SegmentationConfig
 from geo_eval_harness.devices import float64_device
 from geo_eval_harness.models import anyup
 from geo_eval_harness.models.interface import forward_model_batch
@@ -329,6 +329,27 @@ class SegmentationProbe(nn.Module):
                 raise ValueError("feature_standardize requires a frozen backbone.")
             self.standardizer = FeatureStandardizer(self.channels_list).to(self._backbone_device())
             self.head = StandardizedHead(self.standardizer, self.head)
+
+    @classmethod
+    def from_config(
+        cls, backbone: nn.Module, num_classes: int, config: SegmentationConfig, *, amp: bool
+    ) -> Self:
+        """Build the probe ``config`` describes; LoRA adapters must already be applied."""
+        return cls(
+            backbone=backbone,
+            layer_names=list(config.layers),
+            num_classes=num_classes,
+            head_type=config.head,
+            neck=config.neck,
+            neck_norm=config.neck_norm,
+            upsampler=config.upsampler,
+            head_dropout=config.head_dropout,
+            freeze_backbone=config.adaptation is Adaptation.FROZEN,
+            temporal_pool=config.temporal_pool,
+            sweep_heads=len(config.sweep_grid),
+            feature_standardize=config.feature_standardize,
+            amp=amp,
+        )
 
     @property
     def sweep_head(self) -> SweepPatchLinearHead | None:

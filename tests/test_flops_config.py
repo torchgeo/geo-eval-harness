@@ -113,6 +113,10 @@ def test_sar_band_defaults_and_explicit_overrides() -> None:
     assert explicit.input.band_source == "cloudsen12"
     assert explicit.input.band_configs == ["rgb"]
     assert explicit.segmentation.band_configs == []
+    with pytest.raises(ValueError, match=r"segmentation\.band_configs"):
+        FlopsConfig.model_validate(
+            {"model": model, "segmentation": {"band_configs": ["rgb"]}}
+        ).resolve()
 
 
 def test_explicit_null_target_and_empty_kwargs_preserve_selection() -> None:
@@ -153,3 +157,12 @@ def test_custom_constructor_is_not_imported() -> None:
     )
     _, preset = config.resolve()
     assert preset.kwargs == config.model.kwargs
+
+
+def test_explicit_image_size_leaves_preset_resize_settings_alone() -> None:
+    # Evaluation runs pass the preset kwargs unchanged, so FLOPs profiles must too.
+    name = "timm/vit/vit_large_patch16_dinov3"
+    _, preset = FlopsConfig.model_validate(
+        {"model": {"name": name}, "input": {"image_size": 512}}
+    ).resolve()
+    assert preset.kwargs == load_model_preset(ModelConfig(name=name), seed=0).kwargs

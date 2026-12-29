@@ -9,6 +9,7 @@ from geo_eval_harness.config.schema import NECK_HEADS, SegmentationConfig
 from geo_eval_harness.model_profile import _count_gflops
 from geo_eval_harness.models import anyup
 from geo_eval_harness.models.segmentation_heads import crop_or_pad
+from geo_eval_harness.segmentation_lora import apply_configured_lora, has_lora_adapters
 from geo_eval_harness.segmentation_probe import SegmentationProbe
 
 
@@ -20,10 +21,9 @@ def resolve_pyramid_neck(model: nn.Module, settings: SegmentationConfig) -> Segm
     """
     if settings.neck != "none" or settings.head not in NECK_HEADS:
         return settings
-    inspect = settings.model_copy(
-        update={"head": "linear", "neck": "none", "head_dropout": 0.0, "upsampler": "none"}
+    probe = SegmentationProbe(
+        model, list(settings.layers), 1, temporal_pool=settings.temporal_pool, amp=False
     )
-    probe = _build_seg_probe(model, 1, inspect)
     try:
         shapes, channels = probe.feature_hw_list, probe.channels_list
         same_channels = len(set(channels)) == 1
@@ -47,19 +47,10 @@ def _build_seg_probe(
     model: nn.Module, num_classes: int, settings: SegmentationConfig
 ) -> SegmentationProbe:
     """Build the benchmark architecture with explicit float32 profiling precision."""
-    return SegmentationProbe(
-        backbone=model,
-        layer_names=list(settings.layers),
-        num_classes=num_classes,
-        head_type=settings.head,
-        neck=settings.neck,
-        neck_norm=settings.neck_norm,
-        head_dropout=settings.head_dropout,
-        upsampler=settings.upsampler,
-        freeze_backbone=True,
-        temporal_pool=settings.temporal_pool,
-        amp=False,
-    )
+    # Each band config and dataset profiles the same model object, so adapt it once.
+    if not has_lora_adapters(model):
+        apply_configured_lora(model, settings)
+    return SegmentationProbe.from_config(model, num_classes, settings, amp=False)
 
 
 def _seg_head_gflops(

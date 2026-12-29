@@ -14,6 +14,8 @@ from timm.models.swin_transformer_v2 import WindowAttention as TimmSwinV2WindowA
 from torch.nn.utils import parametrize
 from torchvision.models.swin_transformer import ShiftedWindowAttention, ShiftedWindowAttentionV2
 
+from geo_eval_harness.config.schema import Adaptation, SegmentationConfig
+
 logger = logging.getLogger(__name__)
 
 
@@ -150,6 +152,21 @@ def apply_lora(
         param.requires_grad_("lora_" in name)
     logger.info("LoRA rank %d adapts %d modules: %s", rank, len(linear), sorted(linear))
     return sorted(linear)
+
+
+def apply_configured_lora(model: nn.Module, config: SegmentationConfig) -> None:
+    """Apply the LoRA adapters ``config`` asks for, if any."""
+    if config.adaptation is not Adaptation.LORA:
+        return
+    assert config.lora_rank is not None
+    assert config.lora_target_modules is not None
+    apply_lora(
+        model,
+        config.lora_target_modules,
+        config.lora_rank,
+        config.lora_alpha,
+        last_blocks=config.lora_last_blocks,
+    )
 
 
 def _is_lora_module(name: str, module: nn.Module) -> bool:

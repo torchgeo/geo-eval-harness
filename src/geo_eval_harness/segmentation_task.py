@@ -24,7 +24,12 @@ from .config.schema import Adaptation, SegmentationConfig
 from .datasets.base import IGNORE_INDEX
 from .results import per_class_iou
 from .segmentation_checkpointing import enable_gradient_checkpointing
-from .segmentation_lora import apply_lora, has_lora_adapters, merged_lora, set_lora_train_mode
+from .segmentation_lora import (
+    apply_configured_lora,
+    has_lora_adapters,
+    merged_lora,
+    set_lora_train_mode,
+)
 from .segmentation_probe import (
     FLOAT32_HINT,
     MAX_NONFINITE_FRACTION,
@@ -1044,16 +1049,7 @@ def build_seg_probe_and_solver(
             "spatial backbone layers. Refusing to probe the global backbone output."
         )
     adaptation = config.adaptation
-    if adaptation is Adaptation.LORA:
-        assert config.lora_rank is not None
-        assert config.lora_target_modules is not None
-        apply_lora(
-            model,
-            config.lora_target_modules,
-            config.lora_rank,
-            config.lora_alpha,
-            last_blocks=config.lora_last_blocks,
-        )
+    apply_configured_lora(model, config)
     if adaptation is Adaptation.FULL:
         # Some wrappers freeze their backbone at construction; full fine-tuning has to undo that.
         enable = getattr(model, "enable_full_finetune", None)
@@ -1069,21 +1065,7 @@ def build_seg_probe_and_solver(
             logger.info("gradient_checkpointing has no effect on a frozen backbone; skipped.")
         else:
             enable_gradient_checkpointing(model)
-    probe = SegmentationProbe(
-        backbone=model,
-        layer_names=layer_names,
-        num_classes=num_classes,
-        head_type=config.head,
-        neck=config.neck,
-        neck_norm=config.neck_norm,
-        upsampler=config.upsampler,
-        head_dropout=config.head_dropout,
-        freeze_backbone=adaptation is Adaptation.FROZEN,
-        temporal_pool=config.temporal_pool,
-        sweep_heads=len(config.sweep_grid),
-        feature_standardize=config.feature_standardize,
-        amp=config.amp == "fp16",
-    )
+    probe = SegmentationProbe.from_config(model, num_classes, config, amp=config.amp == "fp16")
     if config.sweep_grid:
         sweep_solver = SweepSegmentationSolver(
             model=probe,
