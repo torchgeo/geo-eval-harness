@@ -123,6 +123,20 @@ def test_preset_layers_do_not_override_an_explicit_empty_selection() -> None:
     assert explicit.model_dump_yaml()["input"] == {"image_size": None}
 
 
+@pytest.mark.parametrize("name", sorted(n for n in list_model_configs() if "_s2rgb_satlas_" in n))
+def test_satlas_rgb_presets_use_dataset_statistics_on_sar(name: str) -> None:
+    for dataset in (
+        "sen1floods11-s1",
+        "kuro_siwo",
+        "eurosat-sar",
+        "eurosat-sar-spatial",
+        "bright-post-sar",
+        "openearthmap-sar",
+    ):
+        config = RunConfig(model=ModelConfig(name=name), datasets=[dataset])
+        assert resolve_run_config(config, dataset)[0].input.normalization == "dataset"
+
+
 def test_custom_model_keeps_constructor_options_separate() -> None:
     selection = ModelConfig(
         name="custom",

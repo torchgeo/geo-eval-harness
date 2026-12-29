@@ -1,6 +1,7 @@
 """Unit tests for TerraTorch model wrappers with mocked registry backbones."""
 
 import sys
+import types
 from importlib.util import find_spec
 from typing import Any
 
@@ -309,6 +310,39 @@ def test_terramind_duplicate_canonical_names_prefer_s2(mock_registry: dict[str, 
     assert torch.equal(payload, x[:, [4, 5, 6, 7]])
 
 
+def _fake_terramind_stats(
+    monkeypatch: pytest.MonkeyPatch, key: str, mean: list[float], std: list[float]
+) -> None:
+    """Provide TerraMind's pretraining statistics module without installing TerraTorch."""
+    name = "terratorch.models.backbones.terramind.model.terramind_register"
+    register: Any = types.ModuleType(name)
+    register.v1_pretraining_mean = {key: mean}
+    register.v1_pretraining_std = {key: std}
+    parts = name.split(".")
+    for end in range(1, len(parts)):
+        package = ".".join(parts[:end])
+        monkeypatch.setitem(sys.modules, package, types.ModuleType(package))
+    monkeypatch.setitem(sys.modules, name, register)
+
+
+def test_terratorch_model_native_ignores_unselected_sensor_units(
+    mock_registry: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s2 = [
+        BandSpec("s2", n, n.upper(), mean=1000.0, std=500.0, min=0.0, max=10000.0)
+        for n in ("blue", "green", "red", "nir", "nir_narrow", "swir1", "swir2")
+    ]
+    sar = [
+        BandSpec("s1", n, n.upper(), mean=-12.0, std=5.0, min=-50.0, max=10.0, unit="db")
+        for n in ("vv", "vh")
+    ]
+    _fake_terramind_stats(monkeypatch, "untok_sen2l2a@224", [1000.0] * 12, [500.0] * 12)
+    x = torch.full((1, len(s2 + sar), 4, 4), 1000.0)
+    for cls in (TerraTorchPrithviBench, TerraTorchClayBench, TerraTorchTerraMindBench):
+        out = cls(bands=s2 + sar, normalization="model_native").normalize_inputs(x)
+        assert torch.isfinite(out).all()
+
+
 @requires_terratorch
 def test_terramind_model_native_rgb_applies_pretraining_stats(
     mock_registry: dict[str, Any],
@@ -323,6 +357,22 @@ def test_terramind_model_native_rgb_applies_pretraining_stats(
     # TerraMind v1 RGB pretraining stats: RED (87.271, 58.767), BLUE (66.667, 42.631)
     assert torch.allclose(out[:, 0], torch.full((1, 4, 4), (100.0 - 87.271) / 58.767), atol=1e-4)
     assert torch.allclose(out[:, 2], torch.full((1, 4, 4), (100.0 - 66.667) / 42.631), atol=1e-4)
+
+
+def test_terramind_model_native_rgb_stretches_s2_dn_to_tci(
+    mock_registry: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mean, std = [87.271, 80.931, 66.667], [58.767, 47.663, 42.631]
+    _fake_terramind_stats(monkeypatch, "untok_sen2rgb@224", mean, std)
+    bands = [
+        BandSpec(sensor="s2", name=n, source_name=n, mean=1200.0, std=500.0, min=0.0, max=10000.0)
+        for n in ["red", "green", "blue"]
+    ]
+    model = TerraTorchTerraMindBench(bands=bands, normalization="model_native", modality="RGB")
+    # 1779 DN is half of ESA's 3558 TCI saturation -> 127.5 in TCI [0, 255] space.
+    out = model.normalize_inputs(torch.full((1, 3, 4, 4), 1779.0))
+    assert torch.allclose(out[:, 0], torch.full((1, 4, 4), (127.5 - 87.271) / 58.767), atol=1e-4)
+    assert torch.allclose(out[:, 2], torch.full((1, 4, 4), (127.5 - 66.667) / 42.631), atol=1e-4)
 
 
 @requires_terratorch

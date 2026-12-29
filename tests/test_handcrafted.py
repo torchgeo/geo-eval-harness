@@ -2,6 +2,7 @@
 
 import json
 import math
+from dataclasses import replace
 
 import pytest
 import torch
@@ -198,6 +199,15 @@ def test_narrow_nir_and_landsat_without_wavelength_metadata():
     broad = HandcraftedBench([_band("B8A"), _band("B08"), _band("B04")])
     record = next(item for item in broad.feature_metadata if item["name"] == "s2.index.ndvi")
     assert record["sources"][0]["channel"] == 1
+
+
+def test_landsat_dn_indices_are_computed_in_reflectance():
+    bands = [replace(_band(n, "landsat"), unit="landsat_c2_l2_dn") for n in ("nir", "red")]
+    model = HandcraftedBench(bands, level=1)
+    dn = (torch.tensor([0.3, 0.1]) + 0.2) / 0.0000275
+    features = model(dn.view(1, 2, 1, 1).expand(1, 2, 4, 4))
+    ndvi = _column(model, features, "landsat.index.ndvi.mean")
+    torch.testing.assert_close(ndvi, torch.full_like(ndvi, 0.5))
 
 
 @pytest.mark.parametrize("device", DEVICES)
