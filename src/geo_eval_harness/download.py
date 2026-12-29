@@ -112,7 +112,7 @@ PLANTEUR_FILES = [
     "metadata.geojson",
 ]
 KELP_REPO = "2imi9/kelpcheck-benchmark"
-KELP_REVISION = "6ae333ca3d6aca81c07c55c821c602c9a08d5a7f"
+KELP_REVISION = "0284aac0c847c9a6914ef619b3b78a2c9fc146a7"
 
 DEFAULT_V2_DATASETS: tuple[str, ...] = tuple(list_v2_datasets())
 

@@ -525,12 +525,12 @@ CLI name                 train val  test  Test split
 ======================== ===== ==== ===== =====================================================
 ``kelp-same-coast``      304   44   54    Held-out blocks of the training coast, Kelpwatch labels
 ``kelp-new-coasts``      304   44   318   Two other coasts in 2020, 2022, and 2024, Kelpwatch labels
-``kelp-new-coasts-naip`` 304   44   159   The same two coasts, hand labels on NAIP aerial photos
+``kelp-new-coasts-naip`` 304   44   150   The same two coasts, hand labels on NAIP aerial photos
 ======================== ===== ==== ===== =====================================================
 
 Each window is 128x128 px at 10 m with three 30-day Sentinel-2 L2A mosaics (12 bands) starting 1 April, and is labeled inside its own 990 m block where kelp habitat is known. Train and val labels are `Kelpwatch <https://doi.org/10.6073/pasta/199e039caf48cfd56b4504a67de83b86>`__ April to June canopy in 30 m cells: kelp at 20% cover or more, none at 0%. Cover in between and every other pixel are 255 and ignored. Splits are by place: train, val, and the same-coast test are separate blocks of one stretch of coast from 2016 to 2024.
 
-``kelp-new-coasts-naip`` replaces the test labels with a plain random sample of 500 cell-years labeled by hand on 0.6 m NAIP photos, of which 389 are clearly kelp or none. Its test split is the 159 windows that hold a clear cell. A model that leads on ``kelp-new-coasts`` but not here agrees with Kelpwatch more than with the photos.
+``kelp-new-coasts-naip`` replaces the test labels with a plain random sample of 500 cell-years labeled by hand on 0.6 m NAIP photos, of which 341 are clearly kelp or none. A cell is kelp if the labeler marked kelp on 20% of it or more and near infrared shows floating kelp on 20% or more, and none if under 1% was marked. One person made the labels without seeing Kelpwatch or model output, and no second person has checked them. Its test split is the 150 windows that hold a clear cell. A model that leads on ``kelp-new-coasts`` but not here agrees with Kelpwatch more than with the photos.
 
 The labels describe the whole quarter, so set ``time_steps: 3``. A value of 0 in every band is no data.
 

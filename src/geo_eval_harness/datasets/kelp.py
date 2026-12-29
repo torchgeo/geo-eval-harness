@@ -17,10 +17,9 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .base import BandSpec, BenchDataset
+from .base import IGNORE_INDEX, BandSpec, BenchDataset
 
 NUM_PERIODS = 3
-IGNORE = 255
 
 
 class KelpSameCoast(BenchDataset, Dataset[dict[str, torch.Tensor]]):
@@ -173,13 +172,14 @@ class KelpNewCoasts(KelpSameCoast):
 class KelpNewCoastsNAIP(KelpSameCoast):
     """:class:`KelpNewCoasts` scored against hand labels on 0.6 m NAIP aerial photos.
 
-    The labels are a plain random sample of 500 cell-years of 30 m, of which 389 are clearly kelp
-    or none; the rest, and every pixel outside the sample, are 255. The test split is the windows
-    that hold a clear cell. Train and val labels stay Kelpwatch's.
+    The labels are a plain random sample of 500 cell-years of 30 m, of which 341 are clearly kelp
+    or none; the rest, and every pixel outside the sample, are 255. A cell is kelp if the labeler
+    marked kelp on 20% of it or more and near infrared shows floating kelp on 20% or more. The test
+    split is the windows that hold a clear cell. Train and val labels stay Kelpwatch's.
     """
 
     name = "kelp-new-coasts-naip"
-    split_sizes: ClassVar[dict[str, int]] = {"train": 304, "val": 44, "test": 159}
+    split_sizes: ClassVar[dict[str, int]] = {"train": 304, "val": 44, "test": 150}
     test_split: ClassVar[str] = "test_new_coasts"
     test_mask: ClassVar[str] = "test_new_coasts_naip_mask"
 
@@ -191,4 +191,4 @@ class KelpNewCoastsNAIP(KelpSameCoast):
         if split != "test":
             return rows
         labels = np.load(masks, mmap_mode="r")
-        return [row for row in rows if (labels[row] != IGNORE).any()]
+        return [row for row in rows if (labels[row] != IGNORE_INDEX).any()]
