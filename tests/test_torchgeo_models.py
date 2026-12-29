@@ -424,6 +424,12 @@ def test_torchgeo_croma_sar_reads_vv_vh_into_the_radar_encoder(
     model(channel_index.expand(1, -1, 8, 8))
 
     assert [(specs[i].sensor, specs[i].name) for i in sources] == [("s1", "vv"), ("s1", "vh")]
+    for modality in ("optical", "sar"):
+        native = TorchGeoCromaBench(
+            bands=specs, normalization="model_native", auto_resize=False, modality=modality
+        )
+        out = native.normalize_inputs(torch.zeros(1, len(specs), 4, 4))
+        assert out.shape == (1, len(specs), 4, 4)
     with pytest.raises(UnsupportedNormalizationError, match="dB"):
         TorchGeoCromaBench(
             bands=KuroSiwo.resolve_band_specs("all"), normalization="model_native", modality="sar"
@@ -668,6 +674,37 @@ def test_resnet_can_convert_to_reflectance_before_skipping_weight_scale(
     normalized = model.normalize_inputs(torch.full((1, 3, 2, 2), 10000.0))
     expected = torch.tensor([(1.0 - 0.485) / 0.229, (1.0 - 0.456) / 0.224, (1.0 - 0.406) / 0.225])
     assert torch.allclose(normalized[0, :, 0, 0], expected)
+
+
+@pytest.mark.parametrize(("in_chans", "expected"), [(3, [3.0, 2.0, 1.0]), (7, [1.0, 2.0, 3.0])])
+def test_only_rgb_checkpoints_read_red_first(
+    monkeypatch: pytest.MonkeyPatch, in_chans: int, expected: list[float]
+) -> None:
+    import geo_eval_harness.models.torchgeo_models as tg_models
+
+    class _TinyResNet(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.conv1 = nn.Conv2d(in_chans, 4, 1)
+            self.fc = nn.Identity()
+
+    monkeypatch.setattr(
+        tg_models, "_resolve_torchgeo_factory", lambda _name: lambda weights: _TinyResNet()
+    )
+    monkeypatch.setattr(
+        tg_models,
+        "_resolve_torchgeo_weights",
+        lambda *_: SimpleNamespace(transforms=None, meta={"in_chans": in_chans}),
+    )
+    bgr = [
+        replace(band, wavelength_um=wavelength)
+        for band, wavelength in zip(_rgb_bands()[::-1], (0.49, 0.56, 0.665), strict=True)
+    ]
+    model = TorchGeoResNetBench(bands=bgr, normalization="identity")
+
+    out = model.normalize_inputs(torch.tensor([1.0, 2.0, 3.0]).view(1, 3, 1, 1))
+
+    assert out.flatten().tolist() == expected
 
 
 @pytest.mark.parametrize(

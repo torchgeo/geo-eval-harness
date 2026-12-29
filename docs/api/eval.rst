@@ -28,6 +28,9 @@ Bootstrap helpers
 
 .. autofunction:: geo_eval_harness.results.bootstrap_accuracy
 .. autofunction:: geo_eval_harness.results.bootstrap_map
+.. autofunction:: geo_eval_harness.results.classification_scores
+.. autoclass:: geo_eval_harness.results.ClassificationScores
+   :members:
 
 KNN-5 evaluation
 ----------------

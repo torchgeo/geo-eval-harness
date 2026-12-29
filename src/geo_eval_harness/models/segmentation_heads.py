@@ -24,6 +24,16 @@ def _resize_bilinear(x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
     return F.interpolate(x, size=size, mode="bilinear", align_corners=False)
 
 
+def crop_or_pad(x: torch.Tensor, height: int, width: int) -> torch.Tensor:
+    """Crop or edge-pad the bottom and right of ``(..., C, H, W)`` maps to ``(height, width)``."""
+    x = x[..., :height, :width]
+    pad = (0, width - x.shape[-1], 0, height - x.shape[-2])
+    if not any(pad):
+        return x
+    # Replicate padding takes (N, C, H, W), so sweep logits fold their head axis into the batch.
+    return F.pad(x.flatten(0, -4), pad, mode="replicate").unflatten(0, x.shape[:-3])
+
+
 class LinearHead(nn.Module):
     """Per-layer BN + 1x1 conv heads with learned scale-weighted fusion.
 
@@ -748,6 +758,8 @@ class ViTNeck(nn.Module):
             ]
         )
         self.fpn = BeitFPNNeck(BeitConfig(hidden_size=channels_list[0]))
+        # ceil_mode pools the last row and column of odd grids too.
+        self.fpn.add_module("fpn4", nn.MaxPool2d(2, ceil_mode=True))
         self.native_finest = native_finest
         self.finest_proj: nn.Module = nn.Identity()
         if native_finest:

@@ -4,10 +4,15 @@ Changelog
 Unreleased
 ----------
 
+* KNN, linear, and few-shot rows report macro ``precision``, ``recall`` (balanced accuracy on single-label data), and ``f1``. Multilabel rows add ``micro_f1`` and ``macro_map``. ``evaluate_knn``, ``evaluate_logistic``, and ``evaluate_few_shot_episode`` return these scores as an extra last element.
+
+* The ViT neck's max-pool level covers the last row and column of odd token grids such as CROMA's 15×15, ``lora_last_blocks`` counts a Clay or CROMA attention and feed-forward pair as one block, ``cache_dtype: float32`` features stay float32 under ``amp: fp16``, and segmentation training skips batches without labeled pixels. Resume hashes are unchanged, so delete the affected result rows to recompute them.
+
+* Standalone ``profile`` JSON reports the fixed normalization policy that wrappers such as ImageStats and OlmoEarth apply.
+
 * ``forestnet`` uses the clean rebuild of the Landsat-8 imagery and split-specific sample counts after deduplication. Re-download with ``geo-eval-harness download forestnet``. ``m-forestnet`` is unchanged.
 
 * Segmentation datasets mark ignored pixels with ``255``. Remove ``segmentation.ignore_index`` from run YAML and omit ``ignore_index`` when constructing either segmentation solver. Pass ``backbone_lr`` and ``early_stopping_patience`` by keyword. Existing runs that used ``255`` keep the same resume hash.
-
 * ``kuro_siwo`` has 3 classes, no water, permanent water and flood, and its no-data pixels are ignored in the loss and metrics.
 
 * ``pastis`` has 19 classes, background and 18 crop types, and its void pixels (label 19) are ignored in the loss and metrics.
@@ -19,6 +24,8 @@ Unreleased
 * Runs with only few-shot episodes pending embed just the episodes' training samples and the test split on datasets that list their labels without reading images: the single-label GeoBench V1 sets, So2Sat and ForestNet from GeoBench V2, EuroSAT, EuroSAT-SAR, EuroSAT-L, RESISC45, UC Merced, AID, and Infra-Bench CLS.
 
 * Classification runs read the training split in dataset order instead of shuffling it, so intrinsic-dimension subsamples of the training split and the batch timed by ``profile`` change.
+
+* ``run --resume`` checks profile timing settings and ``intrinsic_dim.max_samples`` before reusing measurements. Since older profile, intrinsic-dimension, and feature-spectrum rows lack these settings in their hashes, the runner recomputes them once when requested, even with default settings. Matching classification scores remain reusable.
 
 * ``dynamic_earthnet``, ``m-forestnet``, ``spacenet2``, and ``spacenet7`` declare ``wavelength_um`` for every optical band, so wavelength-aware models such as DOFA, Panopticon, and RAMEN use the sensor's band centers instead of Sentinel-2 fallbacks or rejecting the band.
 

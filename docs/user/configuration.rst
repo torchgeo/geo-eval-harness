@@ -131,7 +131,7 @@ Datasets return raw ``float32`` pixel values. The built-in default for ``input.n
      - Standardizes each channel using the dataset's train-split ``BandSpec`` ``mean`` and ``std`` (with a ``1e-8`` floor on ``std``). Held-out splits and individual images are not guaranteed to have zero mean, unit variance, or a Gaussian distribution.
    * - ``model``
      - ``model_native``
-     - Selects the wrapper's pretraining normalization policy. The shared converter supports ``S2_DN``, ``REFLECTANCE_0_1``, and ``UINT8``. For ``UINT8``, it divides byte inputs by 255 before applying the pretraining statistics; values converted from sensor counts can exceed 1. Other target scales and SAR conversions need a wrapper that handles them.
+     - Selects the wrapper's pretraining normalization policy. The shared converter supports ``S2_DN``, ``REFLECTANCE_0_1``, and ``UINT8``. It infers source units for optical bands only and rejects SAR and elevation bands. For ``UINT8``, it divides byte inputs by 255 before applying the pretraining statistics; values converted from sensor counts can exceed 1. Other target scales and SAR conversions need a wrapper that handles them.
    * - ``minmax``
      - ``minmax``
      - Maps each channel's train-split ``BandSpec.min`` and ``BandSpec.max`` to ``0`` and ``1`` with no clipping, so held-out values outside the training range fall outside ``[0, 1]``.
@@ -185,7 +185,7 @@ The linear probe selects regularization on validation data from ``c_count`` log-
 
 ``few_shot`` trains the linear probe on balanced subsets of the training split (single-label datasets only). For each ``k`` in ``few_shot.shots`` and each episode seed below ``few_shot.episodes``, it draws ``k`` examples of every class and scores the test split. Episodes never use the validation split. With ``k >= 2``, C is chosen from the linear probe's grid by stratified ``min(k, 5)``-fold cross-validation inside the episode, with accuracy ties going to the smallest C; one-shot episodes use ``few_shot.c``.
 
-Features are divided by the episode's root mean squared distance from its mean so C has the same meaning for every model, and ``feature_standardize`` uses each episode's own statistics. Classification runs read the training split in dataset order, so every model draws the same episodes, and for one seed a smaller ``k`` selects a subset of a larger one. A ``k`` above the smallest training class size is skipped with a warning and stays pending, so ``--resume`` reloads the dataset until it is removed from ``few_shot.shots``.
+Features are divided by their root mean squared distance from their mean so C has the same meaning for every model. That scale, and the ``feature_standardize`` statistics, are fit on the training rows of each probe, including each cross-validation fold. Classification runs read the training split in dataset order, so every model draws the same episodes, and for one seed a smaller ``k`` selects a subset of a larger one. A ``k`` above the smallest training class size is skipped with a warning and stays pending, so ``--resume`` reloads the dataset until it is removed from ``few_shot.shots``.
 
 When few-shot episodes are the only pending work and the dataset lists its training labels without reading images (``BenchDataset.split_labels``), the run embeds only the training samples the episodes draw and the test split. Rows go to ``results/few_shot/<model name>.csv`` as ``linear-fewshot`` (``linear-fewshot-std`` with ``feature_standardize``) with ``shots`` and ``episode_seed`` columns. Their ``config_hash`` ignores ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and ``calibration.temp_scale``.
 
@@ -255,7 +255,7 @@ See :ref:`segmentation-model-selection` for the validation requirements, model-s
 
 Set ``lora_rank`` and ``backbone_learning_rate`` to fine-tune with LoRA adapters; this requires the ``lora`` extra. ``lora_target_modules`` is a regular expression that fully matches the adapted ``nn.Linear`` module names in the same namespace as ``layers``. Presets that support LoRA define the targets. Adapter updates are scaled by ``lora_alpha / lora_rank``.
 
-``lora_last_blocks: k`` restricts adapters to the last ``k`` blocks. A block is the module path through its last numeric index, such as ``blocks.11`` or ``stages.3.blocks.26``. Earlier blocks stay frozen and skip the backward pass.
+``lora_last_blocks: k`` restricts adapters to the last ``k`` blocks. A block is the module path through its last numeric index, such as ``blocks.11`` or ``stages.3.blocks.26``; the attention and feed-forward halves of a Clay or CROMA ``transformer.layers.<k>`` pair count as one block. Earlier blocks stay frozen and skip the backward pass.
 
 ``full_finetune: true`` trains every backbone weight at ``backbone_learning_rate``. Both fine-tuning modes keep pretrained dropout and normalization statistics in eval mode. Result rows record ``adaptation: lora`` or ``adaptation: full``. Without LoRA, keep ``lora_alpha`` at its default and leave ``lora_last_blocks`` unset; set ``backbone_learning_rate`` only for a trainable backbone.
 
@@ -274,7 +274,7 @@ Fine-tuning reads images each epoch, so ``cache_features`` does not apply and ``
 
 ``feature_standardize: true`` z-scores every hooked feature channel with a mean and standard deviation fit on the training split, ``(x - mean) / sqrt(var + 1e-6)``, before the head (method suffix ``-std``). The statistics use every training position, from the feature cache or, with ``cache_features: false``, from one extra backbone pass over the training split. It requires a frozen backbone.
 
-``sweep_learning_rates`` (with ``head: patch_linear``, no neck, frozen backbone) trains one LayerNorm + linear ``patch_linear`` probe per (learning rate, weight decay) cell of ``sweep_learning_rates`` x ``sweep_weight_decays`` in one vectorized pass, each with its own AdamW group and a cosine decay to zero. Every head keeps its best validation epoch; the head with the highest best-epoch validation mIoU is restored and alone scored on test. ``learning_rate`` and ``weight_decay`` are ignored; the selected values are written to ``best_lr`` and the ``selected`` epoch-metrics event. The method gains ``-sweep<n>`` with ``n`` cells. Together they reproduce UniverSat's ``LP_eval.py`` segmentation probe:
+``sweep_learning_rates`` (with ``head: patch_linear``, no neck, frozen backbone) trains one LayerNorm + linear ``patch_linear`` probe per (learning rate, weight decay) cell of ``sweep_learning_rates`` x ``sweep_weight_decays`` in one vectorized pass, each with its own AdamW optimizer, gradient scaler, and cosine decay to zero. Every head keeps its best validation epoch; the head with the highest best-epoch validation mIoU is restored and alone scored on test. ``learning_rate`` and ``weight_decay`` are ignored; the selected values are written to ``best_lr`` and the ``selected`` epoch-metrics event. The method gains ``-sweep<n>`` with ``n`` cells. Together they reproduce UniverSat's ``LP_eval.py`` segmentation probe:
 
 .. code-block:: yaml
 
@@ -377,6 +377,9 @@ Only ``kwargs`` are constructor options. ``name``, ``target``,
 are preset metadata. ``seed_from_run: true`` explicitly injects the run seed
 for constructors that support it, without interpolation.
 
+A packaged preset may set ``dataset_overrides_from: <preset name>`` to share
+that preset's ``dataset_overrides``; its own entries are merged on top.
+
 For a one-off custom model, a run file can instead contain:
 
 .. code-block:: yaml
@@ -439,6 +442,10 @@ operation support depends on the model and device.
 The JSON includes effective preprocessing, device, precision, timing, and
 memory metadata. Local dataset samples must already be available.
 Use ``--device mps`` to profile on an Apple GPU. CUDA and MPS timings include synchronization after warmup and after each measured forward pass. Peak allocated and reserved memory are available on CUDA and on MPS with PyTorch 2.13 or later. Other devices and older MPS builds report null for these fields.
+
+In the JSON record, ``normalization`` reports the wrapper's normalization policy, while ``model_config.input.normalization`` retains the requested setting used to compute ``model_config_hash``. For example, requesting ``dataset`` gives ``identity`` for ImageStats and ``model_native`` for OlmoEarth.
+
+The top-level ``input_normalization`` matches ``normalization`` unless the preset or your configuration sets ``model.kwargs.input_normalization``. For timm models, check this field for ``imagenet``, ``timm_default``, or ``none`` because these options override the shared preprocessing.
 
 Synthetic compute measurements
 -------------------------------

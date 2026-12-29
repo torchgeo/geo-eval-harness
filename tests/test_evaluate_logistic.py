@@ -7,7 +7,9 @@ import pytest
 from sklearn.metrics import average_precision_score
 
 from geo_eval_harness.config.run import RunConfig
+from geo_eval_harness.linear import LogisticRegression
 from geo_eval_harness.main import LinearProbeDivergedError, evaluate_logistic
+from geo_eval_harness.results import classification_scores
 from geo_eval_harness.utils import FeatureSplit, FeatureSplits
 
 
@@ -60,6 +62,9 @@ class _StubModel:
         rng = np.random.default_rng(int(self._c * 1000) % 2**31)
         return rng.uniform(size=(n, self._n_classes)).astype(np.float32)
 
+    def decision_function(self, x):
+        return self.predict_proba(x) - 0.5
+
     def predict(self, x):
         probs = self.predict_proba(x)
         if self._multi_label:
@@ -71,7 +76,7 @@ def test_nan_candidate_c_does_not_crash_sweep(
     feature_splits: FeatureSplits[np.ndarray], probe_config: RunConfig
 ) -> None:
     with mock.patch("geo_eval_harness.main.LogisticRegression", _StubModel):
-        metric, lo, hi, best_c, calibration, calibration_ts = evaluate_logistic(
+        metric, lo, hi, best_c, calibration, calibration_ts, secondary = evaluate_logistic(
             feature_splits,
             c_values=[0.1, 1.0, 10.0],
             cfg=probe_config,
@@ -92,6 +97,12 @@ def test_nan_candidate_c_does_not_crash_sweep(
             _StubModel(expected_c).predict_proba(feature_splits.test.features),
             average="micro",
         )
+    )
+    model = _StubModel(expected_c)
+    model.fit(None, feature_splits.train.labels)
+    x_test = feature_splits.test.features
+    assert secondary == classification_scores(
+        feature_splits.test.labels, model.predict(x_test), model.decision_function(x_test)
     )
     assert 0 <= lo <= hi <= 1
     assert set(calibration) == {"ece", "rms_ce", "mce"}
@@ -154,3 +165,21 @@ def test_refit_divergence_rejects_test_scores(
         pytest.raises(LinearProbeDivergedError, match="refitted"),
     ):
         evaluate_logistic(feature_splits, c_values=[0.1], cfg=probe_config)
+
+
+class _SaturatedModel(LogisticRegression):
+    """Shift every logit so float32 sigmoid rounds to 1 without changing the ranking."""
+
+    def _logits(self, x):
+        return super()._logits(x) + 30
+
+
+def test_multilabel_map_ranks_saturated_probabilities_by_logit(
+    feature_splits: FeatureSplits[np.ndarray], probe_config: RunConfig
+) -> None:
+    def run() -> tuple[float, ...]:
+        return evaluate_logistic(feature_splits, c_values=[0.01, 1.0], cfg=probe_config)[:4]
+
+    expected = run()
+    with mock.patch("geo_eval_harness.main.LogisticRegression", _SaturatedModel):
+        assert run() == pytest.approx(expected)

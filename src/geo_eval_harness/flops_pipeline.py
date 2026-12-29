@@ -39,7 +39,9 @@ from geo_eval_harness.model_profile import (
     _count_params,
     measure_profile,
 )
+from geo_eval_harness.models._band_mapping import NON_OPTICAL_SENSORS, is_ordered_rgb
 from geo_eval_harness.models.interface import BenchModel
+from geo_eval_harness.models.terratorch_models import TERRAMIND_SAR_MODALITIES
 from geo_eval_harness.results import append_rows_atomic
 
 warnings.filterwarnings("ignore", message="Dataset has no geotransform", category=UserWarning)
@@ -117,6 +119,17 @@ def _is_terramind(preset: ModelPreset) -> bool:
     return "TerraMind" in preset.target
 
 
+def _expected_terramind_modality(
+    band_config: str, band_specs: list[BandSpec], declared: str
+) -> str:
+    """Return the TerraMind modality compatible with ``band_config`` and ``band_specs``."""
+    if band_config in _MODALITY_FOR_BAND_CONFIG:
+        return _MODALITY_FOR_BAND_CONFIG[band_config]
+    if all(spec.sensor in NON_OPTICAL_SENSORS for spec in band_specs):
+        return declared if declared in TERRAMIND_SAR_MODALITIES else "S1GRD"
+    return "RGB" if is_ordered_rgb(band_specs) else "S2L2A"
+
+
 def _build_model(
     preset: ModelPreset,
     band_specs: list[BandSpec],
@@ -127,7 +140,7 @@ def _build_model(
     if _is_terramind(preset):
         # A modality/channel mismatch can silently select the wrong band table.
         declared = str(preset.kwargs.get("modality", "S2L2A"))
-        expected = _MODALITY_FOR_BAND_CONFIG.get(band_config, declared)
+        expected = _expected_terramind_modality(band_config, band_specs, declared)
         if declared != expected:
             raise ValueError(
                 f"TerraMind modality {declared!r} does not match band config "
@@ -216,11 +229,14 @@ def _n_tokens(model: nn.Module, image_size: int) -> int | None:
     """Count patch tokens across spectral groups, including padded edge patches when enabled."""
     if getattr(model, "patch_size_unit", "pixels") != "pixels":
         return None
+    # Wrappers with a target_size resize to it unless auto_resize is off.
+    target = getattr(model, "target_size", None) if getattr(model, "auto_resize", True) else None
+    side = target or image_size
     groups = getattr(model, "num_patch_groups", 1)
     patch: tuple[int, int] | None = None
     for module in model.modules():
         if isinstance(module, PatchEmbed):
-            height, width = module.dynamic_feat_size((image_size, image_size))
+            height, width = module.dynamic_feat_size((side, side))
             return groups * height * width
         p = getattr(module, "patch_size", None)
         if isinstance(p, (tuple, list)) and len(p) == 2:
@@ -232,8 +248,8 @@ def _n_tokens(model: nn.Module, image_size: int) -> int | None:
 
     if patch is None or patch[0] <= 0 or patch[1] <= 0:
         return None
-    # Use measured image_size, not grid_size: non-native resolutions change the attention cost.
-    return groups * (image_size // patch[0]) * (image_size // patch[1])
+    # Use measured encoder size, not grid_size: non-native resolutions change the attention cost.
+    return groups * (side // patch[0]) * (side // patch[1])
 
 
 def _flops_row(
@@ -449,12 +465,12 @@ def main(config: FlopsConfig) -> None:
     resumed = False
 
     for band_config in cfg.input.band_configs:
+        band_specs = band_specs_for[band_config]
         if _is_terramind(preset):
             declared = str(preset.kwargs.get("modality", "S2L2A"))
-            if declared != _MODALITY_FOR_BAND_CONFIG.get(band_config, declared):
+            if declared != _expected_terramind_modality(band_config, band_specs, declared):
                 continue
 
-        band_specs = band_specs_for[band_config]
         n_channels = len(band_specs)
 
         model = _build_model(preset, band_specs, normalization, band_config)

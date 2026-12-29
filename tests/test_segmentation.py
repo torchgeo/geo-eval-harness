@@ -1041,6 +1041,26 @@ def test_upernet_rejects_an_epoch_without_a_usable_training_batch(*, cached: boo
     assert not solver.optimizer.state
 
 
+@pytest.mark.parametrize("cached", [False, True])
+def test_solver_skips_all_ignore_training_batches(mock_backbone, *, cached: bool) -> None:
+    """An unlabeled batch must not reach the loss or step AdamW."""
+    masks = torch.randint(0, NUM_CLASSES, (2, 16, 16))
+    masks[0] = 255
+    loader = DataLoader(TensorDataset(torch.randn(2, 3, 16, 16), masks), batch_size=1)
+    probe = make_probe(mock_backbone, ["layer1"], head_type="linear")
+    solver = SegmentationSolver(probe, NUM_CLASSES, device="cpu")
+
+    if cached:
+        cache = probe.extract_segmentation_features(loader, cache_dtype=torch.float32)
+        solver.fit_cached(cache, batch_size=1, epochs=1, verbose=False)
+    else:
+        solver.fit(loader, epochs=1, verbose=False)
+
+    record = solver.epoch_history[0]
+    assert math.isfinite(record.train_loss)
+    assert (record.train_steps, record.skipped_batches) == (1, 1)
+
+
 def test_upernet_head_decodes_same_scale_vit_features():
     from geo_eval_harness.models.segmentation_heads import UPerNetHead
 
@@ -1199,6 +1219,63 @@ def test_probe_patch_linear_head_vit() -> None:
     assert not torch.equal(probe.head.conv.weight, initial_weight)
 
 
+@pytest.mark.parametrize(("head_type", "sweep_heads"), [("linear", 0), ("patch_linear", 2)])
+def test_probe_aligns_cropped_backbone_logits_without_stretching(
+    head_type: str, sweep_heads: int
+) -> None:
+
+    class CroppedViT12(nn.Module):
+        probe_input_size = 48
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.conv = nn.Conv2d(3, 8, kernel_size=12, stride=12)
+
+        def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+            return ((input_h // 12) * 12, (input_w // 12) * 12)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return self.conv(x)
+
+    backbone = CroppedViT12()
+    probe = SegmentationProbe(
+        backbone, ["conv"], NUM_CLASSES, head_type=head_type, sweep_heads=sweep_heads
+    ).eval()
+    images = torch.randn(2, 3, 64, 64)
+    with torch.no_grad():
+        logits = probe(images)
+        feats = [backbone(images)]
+        encoded_logits = probe.head(feats, 60, 60)
+
+    assert logits.shape[-2:] == (64, 64)
+    torch.testing.assert_close(logits[..., :60, :60], encoded_logits)
+    torch.testing.assert_close(
+        logits[..., 60:, :60], encoded_logits[..., 59:60, :].expand_as(logits[..., 60:, :60])
+    )
+    torch.testing.assert_close(
+        logits[..., :60, 60:], encoded_logits[..., :, 59:60].expand_as(logits[..., :60, 60:])
+    )
+
+
+def test_timm_dynamic_img_pad_backbone_decodes_non_multiple_size_with_patch_linear() -> None:
+    from geo_eval_harness.models.timm import TimmPatchBenchModel
+    from tests.support.models import bands
+
+    model = TimmPatchBenchModel(
+        bands(3),
+        model_name="vit_tiny_patch16_224",
+        pretrained=False,
+        auto_resize=False,
+        dynamic_img_size=True,
+        dynamic_img_pad=True,
+    )
+    assert model.encoded_input_hw(250, 250) == (256, 256)
+    probe = SegmentationProbe(model, ["blocks.11"], NUM_CLASSES, head_type="patch_linear").eval()
+    with torch.no_grad():
+        logits = probe(torch.randn(1, 3, 250, 250))
+    assert logits.shape == (1, NUM_CLASSES, 250, 250)
+
+
 def test_probe_patch_linear_cached_features():
     images = torch.randn(2, 3, 64, 64)
     masks = torch.randint(0, NUM_CLASSES, (2, 64, 64))
@@ -1282,11 +1359,11 @@ def test_extract_segmentation_features_restores_backbone_mode(
     assert probe.backbone.training
 
 
-def _make_cpu_cache(mock_backbone, dummy_data):
+def _make_cpu_cache(mock_backbone, dummy_data, cache_dtype=torch.float16):
     images, masks = dummy_data["image"], dummy_data["mask"]
     loader = make_loader(images, masks)
     probe = make_probe(mock_backbone, ["layer1", "layer2"])
-    return probe.extract_segmentation_features(loader, cache_dtype=torch.float16)
+    return probe.extract_segmentation_features(loader, cache_dtype=cache_dtype)
 
 
 def test_gpu_tensor_cache_from_cached_cpu(mock_backbone, dummy_data, monkeypatch):
@@ -1304,17 +1381,18 @@ def test_gpu_tensor_cache_from_cached_cpu(mock_backbone, dummy_data, monkeypatch
     assert gpu_cache.masks.shape == (len(cache), 64, 64)
 
 
+@pytest.mark.parametrize("cache_dtype", [torch.float16, torch.float32])
 @pytest.mark.parametrize("amp", [True, False])
 def test_host_feature_cache_trains_and_evaluates_without_cuda(
-    mock_backbone, dummy_data, monkeypatch: pytest.MonkeyPatch, *, amp: bool
+    mock_backbone, dummy_data, monkeypatch: pytest.MonkeyPatch, *, amp: bool, cache_dtype
 ) -> None:
-    cache = _make_cpu_cache(mock_backbone, dummy_data)
+    cache = _make_cpu_cache(mock_backbone, dummy_data, cache_dtype)
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (0, 8 * 2**30))
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
 
     staged = GPUTensorCache.from_cached(cache, "cuda:0", amp=amp)
-    dtype = torch.float16 if amp else torch.float32
+    dtype = cache_dtype if amp else torch.float32
     assert staged.device == torch.device("cpu")
     for actual, expected in zip(staged.layer_tensors, cache.layer_tensors, strict=True):
         torch.testing.assert_close(actual, expected.to(dtype=dtype))
@@ -1496,7 +1574,7 @@ def test_backbone_batch_size_runs_a_frozen_backbone_in_sub_batches() -> None:
         torch.testing.assert_close(a, b)
 
 
-@pytest.mark.parametrize("grid", [14, 16, 28])
+@pytest.mark.parametrize("grid", [14, 15, 28])
 def test_vit_neck_rescales_one_grid_into_a_stride_pyramid(grid: int) -> None:
     from geo_eval_harness.models.segmentation_heads import ViTNeck
 
@@ -1505,7 +1583,7 @@ def test_vit_neck_rescales_one_grid_into_a_stride_pyramid(grid: int) -> None:
     shapes = [tuple(f.shape) for f in neck(features)]
 
     assert shapes == [
-        (2, 8, grid // 2, grid // 2),
+        (2, 8, (grid + 1) // 2, (grid + 1) // 2),
         (2, 8, grid, grid),
         (2, 8, 2 * grid, 2 * grid),
         (2, 8, 4 * grid, 4 * grid),

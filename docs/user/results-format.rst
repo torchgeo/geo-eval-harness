@@ -40,7 +40,7 @@ These illustrative rows show selected columns; they are not benchmark measuremen
    eurosat-spatial,linear,accuracy,0.857,0.835,0.878,512,0.1,16200,5400,5400,0,geo_eval_harness.models.RCFBench,rcf,bandspec_zscore,224,bilinear,default,rgb,10
    flair2,seg-upernet,mIoU,0.623,0.611,0.635,3840,,4049,1022,3022,0,geo_eval_harness.models.TimmPatchBenchModel,resnet50,bandspec_zscore,224,bilinear,default,rgb,13
 
-Datasets return raw tensors, and each model wrapper handles normalization before or inside its forward pass according to ``input.normalization`` or its own fixed preprocessing. The CSV ``normalization`` column records the internal strategy name from :ref:`input-normalization` (``bandspec_zscore``, ``model_native``, ``minmax``, ``minmax_zscore``, or ``identity``), or the wrapper's ``fixed_normalization`` label when one is declared. One exception to note is :class:`~geo_eval_harness.models.TimmPatchBenchModel`: setting ``model.kwargs.input_normalization`` to ``imagenet``, ``timm_default``, or ``none`` overrides the transform that runs without changing this recorded column.
+Datasets return raw tensors, and each model wrapper handles normalization before or inside its forward pass according to ``input.normalization`` or its own fixed preprocessing. The CSV ``normalization`` column records the internal strategy name from :ref:`input-normalization` (``bandspec_zscore``, ``model_native``, ``minmax``, ``minmax_zscore``, or ``identity``), or the wrapper's ``fixed_normalization`` label when one is declared. For :class:`~geo_eval_harness.models.TimmPatchBenchModel`, setting ``model.kwargs.input_normalization`` to ``imagenet``, ``timm_default``, or ``none`` records ``imagenet``, ``timm_default``, or ``identity``.
 
 Method values
 -------------
@@ -90,7 +90,7 @@ Column                 Description
 ``seed``               RNG seed used for the run.
 ``model``              Fully-qualified class from the resolved preset's ``target``.
 ``name``               Human-readable model name from the resolved preset.
-``normalization``      Recorded normalization strategy (internal name from :ref:`input-normalization`, or ``fixed_normalization`` when a wrapper declares one). For :class:`~geo_eval_harness.models.TimmPatchBenchModel`, setting ``model.kwargs.input_normalization`` to ``imagenet``, ``timm_default``, or ``none`` bypasses shared preprocessing without changing this column.
+``normalization``      Recorded normalization strategy (internal name from :ref:`input-normalization`, or ``fixed_normalization`` when a wrapper declares one). For :class:`~geo_eval_harness.models.TimmPatchBenchModel`, a ``model.kwargs.input_normalization`` override is recorded as ``imagenet``, ``timm_default``, or ``identity``.
 ``image_size``         Input resize size (``None`` if no resizing).
 ``interpolation``      Resize interpolation mode.
 ``partition``          Dataset training partition, such as ``default`` or ``full``.
@@ -109,9 +109,9 @@ Column                 Description
 ``pool``               Token pooling mode when recorded by the model (for example
                        ``mean``, ``cls``, or ``both``); empty otherwise.
 ``fw_iou``             Frequency-weighted IoU (segmentation only).
-``precision``          Macro precision (segmentation only).
-``recall``             Macro recall (segmentation only).
-``f1``                 Macro F1 (segmentation only).
+``precision``          Macro precision (segmentation and classification).
+``recall``             Macro recall (segmentation and classification); balanced accuracy on single-label rows.
+``f1``                 Macro F1 (segmentation and classification).
 ``ece``                Expected calibration error (classification only).
 ``rms_ce``             Root-mean-square calibration error (classification only).
 ``mce``                Maximum calibration error (classification only).
@@ -120,7 +120,11 @@ Column                 Description
 ``mce_ts``             Post-temperature-scaling MCE (linear probe with ``temp_scale``).
 ``temperature``        Fitted temperature-scaling scalar (linear probe with ``temp_scale``).
 ``calibration_n_bins`` Number of histogram bins used for calibration metrics.
+``micro_f1``           Micro F1 (multilabel classification only).
+``macro_map``          Macro-averaged average precision (multilabel classification only).
 ====================== ============================================================
+
+Classification macro scores average over the classes with at least one test example. Multilabel predictions are the labels with probability above 0.5. These scores have no confidence interval. ``--resume`` skips older rows that lack them; ``--no-resume`` appends new rows that include them.
 
 Few-shot rows add ``shots`` (examples per class) and ``episode_seed``, both part of their resume key.
 
@@ -170,7 +174,7 @@ The setup columns join the de-duplication key of ``geo_eval_harness.results.load
 Per-class segmentation IoU
 --------------------------
 
-Set ``output.per_class_iou`` to add one row per class next to each segmentation ``mIoU`` row, with ``metric_name`` ``IoU_class_<index>``. The values use the same test predictions as ``mIoU`` and exclude pixels labeled ``255``. A class absent from the test labels and never predicted gets NaN and is left out of ``mIoU``, so the non-NaN values average to ``mIoU``; a class absent from the labels but predicted gets 0. The option is output only, so it does not change ``config_hash``; enabling it later does not add per-class rows to runs that ``--resume`` skips.
+Set ``output.per_class_iou`` to add one row per class next to each segmentation ``mIoU`` row, with ``metric_name`` ``IoU_class_<index>``. The values use the same test predictions as ``mIoU`` and exclude pixels labeled ``255``. A class absent from the test labels and never predicted gets NaN and is left out of ``mIoU``, so the non-NaN values average to ``mIoU``; a class absent from the labels but predicted gets 0. The option is output only, so it does not change ``config_hash``. With it set, ``--resume`` reruns any segmentation run that lacks a per-class row.
 
 .. _segmentation-epoch-metrics:
 
@@ -193,7 +197,8 @@ Epoch field            Description
 ``head_lr``            Head learning rate used during the epoch.
 ``backbone_lr``        Trainable backbone learning rate; ``null`` for a frozen backbone.
 ``train_steps``        Optimizer steps taken.
-``skipped_batches``    Training batches smaller than the head minimum.
+``skipped_batches``    Training batches smaller than the head minimum or without labeled
+                       pixels.
 ``nonfinite_batches``  Training batches skipped before the head because the backbone
                        features were not finite (for example a float16 overflow).
 ``epoch_seconds``      Wall time for training and validation.
@@ -224,9 +229,10 @@ all four files -- ``results/models/<name>.csv``,
    (dataset, method, model, name, normalization, image_size, interpolation,
     partition, bands, num_classes, res, pool, config_hash)
 
-Resume checks each method separately, so ``--methods linear`` never requires a KNN row. For ``profile`` and ``intrinsic_dim``, resume also checks which metrics are present. For example, adding a split requests its missing estimates without repeating estimates for completed splits.
+Resume checks each method separately, so ``--methods linear`` never requires a KNN row. Optional measurements leave the classification scores' ``config_hash`` unchanged. Their own hashes include the following settings in addition to the classification hash:
 
-The hash excludes both optional measurement sections. Changing ``profile.n_measure`` or ``intrinsic_dim.max_samples`` leaves the metric names and hash unchanged, so ``--resume`` can reuse measurements made with the old settings. Use a fresh ``--output-dir`` to keep the measurements separate, or ``--no-resume`` to repeat all requested work and append the results.
+* Device profiles include ``profile.n_warmup`` and ``profile.n_measure``. The optional CPU throughput and latency rows use ``n_warmup``, ``n_measure``, ``batch_size``, and ``time_budget_s`` from ``profile.cpu_throughput`` instead, so enabling CPU measurements reuses a completed device profile.
+* Intrinsic-dimension and feature-spectrum rows include ``intrinsic_dim.max_samples`` (``null`` for no limit). Resume checks each metric by name, so adding estimators or splits only computes the missing metrics.
 
 Resume requires an exact ``config_hash`` match. The hash covers the resolved model, preprocessing, and evaluation settings plus ``runtime.seed`` and ``runtime.batch_size``, since batch size can change floating-point results, and ``runtime.matmul_precision`` when it is not ``highest``. It excludes ``runtime.device``, ``classification.knn_device``, and ``runtime.workers``, so completed results and profile measurements are reused on another device or worker count; use ``--no-resume`` or a separate output file to remeasure performance.
 

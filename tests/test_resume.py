@@ -88,8 +88,8 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"profile": {"enabled": True, "cpu_throughput": {"enabled": True}}},
-        {"intrinsic_dim": {"enabled": True}},
+        {"profile": {"enabled": True, "n_measure": 7, "cpu_throughput": {"enabled": True}}},
+        {"intrinsic_dim": {"enabled": True, "max_samples": None}},
         {"datasets": ["m-forestnet"]},
         {"output": {"resume": True}},
         {"output": {"epoch_metrics": "curves.jsonl"}},
@@ -376,6 +376,23 @@ def test_segmentation_resume_requires_best_validation_protocol(
     assert plan.skip_dataset is can_resume
 
 
+def test_per_class_iou_resume_requires_every_class_row(tmp_path: Path) -> None:
+    dataset = "burn_scars"
+    config, _ = resolve_run_config(
+        _cfg(datasets=[dataset], output={"resume": True, "per_class_iou": True}), dataset
+    )
+    ds_cls = get_bench_dataset_class(dataset)
+    names = ["mIoU", *(f"IoU_class_{index}" for index in range(ds_cls.num_classes))]
+    method = f"seg-{config.segmentation.head}"
+    rows = [_resume_row(config, method=method, metric_name=name) for name in names]
+    path = tmp_path / "results.csv"
+
+    for stored, can_resume in ((rows[:1], False), (rows, True)):
+        pd.DataFrame(stored).to_csv(path, index=False)
+        completed = ResumeState(*load_completed(str(path)))
+        assert plan_dataset_run(config, ds_cls, rows[0], completed).skip_dataset is can_resume
+
+
 def test_resume_keys_require_the_requested_metric(tmp_path: Path) -> None:
     path = tmp_path / "results.csv"
     pd.DataFrame(
@@ -402,7 +419,7 @@ def test_profile_resume_requires_every_enabled_metric(tmp_path: Path, *, cpu_ena
     if cpu_enabled:
         expected |= {"throughput_samples_per_sec_cpu", "latency_ms_per_batch_p50_cpu"}
     path = tmp_path / "profile.csv"
-    metadata = _resume_row(config, method="profile", metric_name="params_m")
+    metadata = _resume_row(config, method="knn5", metric_name="accuracy")
     rows = [_resume_row(config, method="profile", metric_name=name) for name in sorted(expected)]
     pd.DataFrame(rows).to_csv(path, index=False)
     completed = ResumeState(*load_completed(str(path)))

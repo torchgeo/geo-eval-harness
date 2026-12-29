@@ -14,7 +14,7 @@ from geo_eval_harness.config.presets import merge_settings, resolve_run_config
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.main import dataset_metadata
-from geo_eval_harness.resume import resume_config_hash
+from geo_eval_harness.resume import measurement_config_hash, resume_config_hash
 
 
 class _DictTensorDataset(Dataset):
@@ -88,15 +88,16 @@ def _resume_row(cfg: RunConfig, *, method: str, metric_name: str) -> dict[str, o
     ds_name = cfg.datasets[0]
     resolved, preset = resolve_run_config(cfg, ds_name)
     ds_cls = get_bench_dataset_class(ds_name)
+    base = resume_config_hash(
+        resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
     return {
         **dataset_metadata(
             resolved,
             ds_name,
             ds_cls,
             preset,
-            resume_config_hash(
-                resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
-            ),
+            measurement_config_hash(resolved, base, method, metric_name),
         ),
         "method": method,
         "metric_name": metric_name,
@@ -143,7 +144,14 @@ def runner() -> Iterator[RunnerMocks]:
         mock.patch("geo_eval_harness.main.embed_split", side_effect=_embed_split) as embed,
         mock.patch(
             "geo_eval_harness.main.evaluate_knn",
-            return_value=(0.5, 0.45, 0.55, {"ece": 0.05, "rms_ce": 0.07, "mce": 0.1}, 6),
+            return_value=(
+                0.5,
+                0.45,
+                0.55,
+                {"ece": 0.05, "rms_ce": 0.07, "mce": 0.1},
+                6,
+                {"precision": 0.4, "recall": 0.45, "f1": 0.42},
+            ),
         ) as knn,
     ):
         yield RunnerMocks(data, build, embed, knn)
