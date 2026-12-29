@@ -170,7 +170,7 @@ The setup columns join the de-duplication key of ``geo_eval_harness.results.load
 Per-class segmentation IoU
 --------------------------
 
-Set ``output.per_class_iou`` to add one row per class next to each segmentation ``mIoU`` row, with ``metric_name`` ``IoU_class_<index>``. The values use the same test predictions as ``mIoU`` and exclude pixels labeled ``255``. A class absent from the test labels and never predicted gets NaN and is left out of ``mIoU``, so the non-NaN values average to ``mIoU``; a class absent from the labels but predicted gets 0. The option is output only, so it does not change ``config_hash``; enabling it later does not add per-class rows to runs that ``--resume`` skips.
+Set ``output.per_class_iou`` to add one row per class next to each segmentation ``mIoU`` row, with ``metric_name`` ``IoU_class_<index>``. The values use the same test predictions as ``mIoU`` and exclude pixels labeled ``255``. A class absent from the test labels and never predicted gets NaN and is left out of ``mIoU``, so the non-NaN values average to ``mIoU``; a class absent from the labels but predicted gets 0. The option is output only, so it does not change ``config_hash``. With it set, ``--resume`` reruns any segmentation run that lacks a per-class row.
 
 .. _segmentation-epoch-metrics:
 
@@ -193,7 +193,8 @@ Epoch field            Description
 ``head_lr``            Head learning rate used during the epoch.
 ``backbone_lr``        Trainable backbone learning rate; ``null`` for a frozen backbone.
 ``train_steps``        Optimizer steps taken.
-``skipped_batches``    Training batches smaller than the head minimum.
+``skipped_batches``    Training batches smaller than the head minimum or without labeled
+                       pixels.
 ``nonfinite_batches``  Training batches skipped before the head because the backbone
                        features were not finite (for example a float16 overflow).
 ``epoch_seconds``      Wall time for training and validation.

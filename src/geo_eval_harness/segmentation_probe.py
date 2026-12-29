@@ -27,6 +27,7 @@ from geo_eval_harness.models.segmentation_heads import (
     UNetHead,
     UPerNetHead,
     ViTNeck,
+    crop_or_pad,
     feature_moments,
 )
 
@@ -160,17 +161,17 @@ class GPUTensorCache:
         Args:
             cache: CPU-resident cached features.
             device: Target device.
-            amp: Store float16 features on CUDA for mixed precision; ``False`` keeps float32.
+            amp: Keep each layer's cached dtype on CUDA; ``False`` converts to float32.
 
         Returns:
             A cache on the selected storage device, with dtype determined by ``device`` and ``amp``.
         """
         target_device = torch.device(device)
-        dtype = torch.float16 if amp and target_device.type == "cuda" else torch.float32
+        dtype = None if amp and target_device.type == "cuda" else torch.float32
         if target_device.type == "cuda":
-            needed = (
-                sum(t.numel() for t in cache.layer_tensors)
-                * torch.empty((), dtype=dtype).element_size()
+            needed = sum(
+                t.numel() * torch.empty((), dtype=dtype or t.dtype).element_size()
+                for t in cache.layer_tensors
             )
             needed += cache.masks.numel() * torch.empty((), dtype=torch.long).element_size()
             free, _ = torch.cuda.mem_get_info(target_device)
@@ -310,7 +311,7 @@ class SegmentationProbe(nn.Module):
                 )
             ]
             with torch.no_grad():
-                _ = self.head(dry_run_features, *self.dry_run_input_hw)
+                _ = self.head(dry_run_features, *self.encoded_input_hw(*self.dry_run_input_hw))
         else:
             raise ValueError(
                 "Unknown head_type: "
@@ -704,6 +705,18 @@ class SegmentationProbe(nn.Module):
         logger.info("Cached features for %s samples.", masks_tensor.shape[0])
         return CachedFeaturesDataset(layer_tensors, masks_tensor)
 
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the backbone's encoded canvas; plain modules cover the input."""
+        encoded = getattr(self.backbone, "encoded_input_hw", None)
+        return (input_h, input_w) if encoded is None else encoded(input_h, input_w)
+
+    def decode_features(
+        self, features: list[torch.Tensor], input_h: int, input_w: int
+    ) -> torch.Tensor:
+        """Decode on the encoded canvas, then crop or pad the logits to ``(input_h, input_w)``."""
+        logits = self.head(features, *self.encoded_input_hw(input_h, input_w))
+        return crop_or_pad(logits, input_h, input_w)
+
     @override
     def forward(self, x: torch.Tensor, *, doy: torch.Tensor | None = None) -> torch.Tensor:
         """Compute segmentation logits from input images.
@@ -737,12 +750,13 @@ class SegmentationProbe(nn.Module):
         if self._anyup is not None:
             if steps:
                 raise ValueError("upsampler 'anyup' does not support time series inputs.")
-            self._anyup.guidance = anyup.anyup_guidance(x, self._anyup_rgb)
+            guidance = anyup.anyup_guidance(x, self._anyup_rgb)
+            self._anyup.guidance = crop_or_pad(guidance, *self.encoded_input_hw(input_h, input_w))
             try:
-                return self.head(features, input_h, input_w)
+                return self.decode_features(features, input_h, input_w)
             finally:
                 self._anyup.guidance = None
-        return self.head(features, input_h, input_w)
+        return self.decode_features(features, input_h, input_w)
 
     def _pool_time(self, feat: torch.Tensor, steps: int) -> torch.Tensor:
         """Reduce ``(B*T, C, H, W)`` back to ``(B, C, H, W)`` over time."""

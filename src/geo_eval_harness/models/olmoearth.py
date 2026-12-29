@@ -9,6 +9,7 @@ Reference implementations (canonical first):
 """
 
 import logging
+import math
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Literal, cast, override
@@ -567,6 +568,14 @@ class OlmoEarthBenchModel(BenchModel):
             return collapse(x)
 
         encoder.collapse_and_combine_hwtc = collapse_and_record
+
+    @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the ``patch_size``-padded canvas; upsampled small tiles cover their own extent."""
+        if min(input_h, input_w) < (self.min_image_size or 0):
+            return input_h, input_w
+        p = self.patch_size
+        return math.ceil(input_h / p) * p, math.ceil(input_w / p) * p
 
     def tokens_to_grid(self, tokens: torch.Tensor) -> torch.Tensor:
         """Average block tokens over modality, time and band set into a ``(B, D, h, w)`` grid."""

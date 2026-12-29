@@ -251,11 +251,18 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
             "key": key,
             "train_only": train_only_linear_rows(df),
             "has_hash": has_hash,
+            "config_hash": df["config_hash"].to_numpy(),
             "pos": range(len(df)),
         }
     )
     groups = order.sort_values(["has_hash", "pos"]).groupby(["key", "train_only"], sort=False)
     keep = groups.tail(1)["pos"]
+    collapsed = int((groups["config_hash"].nunique() > 1).sum())
+    if collapsed:
+        logger.warning(
+            "Deduplication kept one config_hash in each of %d measurement group(s) that had several",
+            collapsed,
+        )
     return df.loc[sorted(keep)].reset_index(drop=True)
 
 

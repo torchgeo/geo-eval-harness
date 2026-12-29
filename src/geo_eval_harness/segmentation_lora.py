@@ -52,6 +52,9 @@ def lora_block_of(name: str) -> str | None:
     ``blocks.11.attn.qkv`` -> ``blocks.11``; ``stages.3.blocks.26.mlp.fc1`` ->
     ``stages.3.blocks.26``; ``features.7.1.mlp.0`` (Swin) -> ``features.7.1``.
     """
+    # Clay and CROMA store one block as an [attn, ff] pair: transformer.layers.<k>.<0 or 1>.
+    if pair := re.match(r"(.*\.)?transformer\.layers\.\d+(?=\.[01]\.)", name):
+        return pair[0]
     parts = name.split(".")
     ends = [i for i in range(len(parts) - 1) if parts[i].isdigit() and not parts[i + 1].isdigit()]
     return ".".join(parts[: ends[-1] + 1]) if ends else None

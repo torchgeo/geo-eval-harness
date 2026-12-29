@@ -185,7 +185,7 @@ The linear probe selects regularization on validation data from ``c_count`` log-
 
 ``few_shot`` trains the linear probe on balanced subsets of the training split (single-label datasets only). For each ``k`` in ``few_shot.shots`` and each episode seed below ``few_shot.episodes``, it draws ``k`` examples of every class and scores the test split. Episodes never use the validation split. With ``k >= 2``, C is chosen from the linear probe's grid by stratified ``min(k, 5)``-fold cross-validation inside the episode, with accuracy ties going to the smallest C; one-shot episodes use ``few_shot.c``.
 
-Features are divided by the episode's root mean squared distance from its mean so C has the same meaning for every model, and ``feature_standardize`` uses each episode's own statistics. Classification runs read the training split in dataset order, so every model draws the same episodes, and for one seed a smaller ``k`` selects a subset of a larger one. A ``k`` above the smallest training class size is skipped with a warning and stays pending, so ``--resume`` reloads the dataset until it is removed from ``few_shot.shots``.
+Features are divided by their root mean squared distance from their mean so C has the same meaning for every model. That scale, and the ``feature_standardize`` statistics, are fit on the training rows of each probe, including each cross-validation fold. Classification runs read the training split in dataset order, so every model draws the same episodes, and for one seed a smaller ``k`` selects a subset of a larger one. A ``k`` above the smallest training class size is skipped with a warning and stays pending, so ``--resume`` reloads the dataset until it is removed from ``few_shot.shots``.
 
 When few-shot episodes are the only pending work and the dataset lists its training labels without reading images (``BenchDataset.split_labels``), the run embeds only the training samples the episodes draw and the test split. Rows go to ``results/few_shot/<model name>.csv`` as ``linear-fewshot`` (``linear-fewshot-std`` with ``feature_standardize``) with ``shots`` and ``episode_seed`` columns. Their ``config_hash`` ignores ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and ``calibration.temp_scale``.
 
@@ -254,7 +254,7 @@ See :ref:`segmentation-model-selection` for the validation requirements, model-s
 
 Set ``lora_rank`` and ``backbone_learning_rate`` to fine-tune with LoRA adapters; this requires the ``lora`` extra. ``lora_target_modules`` is a regular expression that fully matches the adapted ``nn.Linear`` module names in the same namespace as ``layers``. Presets that support LoRA define the targets. Adapter updates are scaled by ``lora_alpha / lora_rank``.
 
-``lora_last_blocks: k`` restricts adapters to the last ``k`` blocks. A block is the module path through its last numeric index, such as ``blocks.11`` or ``stages.3.blocks.26``. Earlier blocks stay frozen and skip the backward pass.
+``lora_last_blocks: k`` restricts adapters to the last ``k`` blocks. A block is the module path through its last numeric index, such as ``blocks.11`` or ``stages.3.blocks.26``; the attention and feed-forward halves of a Clay or CROMA ``transformer.layers.<k>`` pair count as one block. Earlier blocks stay frozen and skip the backward pass.
 
 ``full_finetune: true`` trains every backbone weight at ``backbone_learning_rate``. Both fine-tuning modes keep pretrained dropout and normalization statistics in eval mode. Result rows record ``adaptation: lora`` or ``adaptation: full``. Without LoRA, keep ``lora_alpha`` at its default and leave ``lora_last_blocks`` unset; set ``backbone_learning_rate`` only for a trainable backbone.
 
@@ -373,6 +373,9 @@ Only ``kwargs`` are constructor options. ``name``, ``target``,
 ``seed_from_run``, preprocessing/evaluation defaults, and dataset overrides
 are preset metadata. ``seed_from_run: true`` explicitly injects the run seed
 for constructors that support it, without interpolation.
+
+A packaged preset may set ``dataset_overrides_from: <preset name>`` to share
+that preset's ``dataset_overrides``; its own entries are merged on top.
 
 For a one-off custom model, a run file can instead contain:
 
