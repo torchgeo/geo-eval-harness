@@ -736,6 +736,15 @@ RAMEN has no patch embedding. It projects every pixel to a token from its channe
 
 Classification embeddings average each modality's final normed tokens and concatenate modalities (width ``768 * M``). Segmentation hooks ``norm`` and intermediate ``blocks.<i>`` (``norm``, ``blocks.7``, ``blocks.5``, ``blocks.3`` by default, matching upstream's ``output_layers``) reshaped to ``[B, M * 768, h, w]`` via ``tokens_to_grid``. Model normalization is not offered, since RAMEN standardizes inputs with per-dataset statistics in pretraining and evaluation.
 
+OpenAerial-SAR-L
+----------------
+
+The ``openaerial_sar_l`` image preset requires VV and VH backscatter in dB, in that order.
+It combines a frozen SoftCon ViT-B/14 with a distilled ConvNeXt-Femto. Each branch normalizes
+its own input. The output concatenates a unit-length 768-vector and a 576-vector scaled to
+norm 0.5. The same scalar was selected on validation for both EuroSAT-SAR splits. The
+`model card <https://huggingface.co/Yehuda-Rubin/OpenAerial-SAR-L>`_ documents selection.
+
 Adding a new model
 ------------------
 
