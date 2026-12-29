@@ -7,7 +7,7 @@ bands its specialist was trained on.
 
 The wrapper follows upstream's ``SmartBandAdapter`` (``eosfm/encoder.py`` at d61a5ef), which gives
 every specialist one input built from its training bands, in order.  Each training band takes the
-first input band that (1) has the same name, else (2) the same centre wavelength, else (3) the
+first input band that (1) has the same name, else (2) the same center wavelength, else (3) the
 nearest wavelength of the same modality (optical or SAR).  Otherwise (4) it takes the next band of
 a fallback pool: SAR bands for a SAR band, optical bands for an optical one, all bands if that pool
 is empty; the pool position advances on every fallback of the same specialist.  Expressions such
@@ -31,7 +31,7 @@ checkpoint and are omitted, as in upstream's raw frozen-feature setting.
 import logging
 import re
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import NamedTuple, cast, override
 
 import timm
 import torch
@@ -42,7 +42,12 @@ from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import verify_checksums
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import (
+    ELEVATION_SENSORS,
+    SAR_ORBIT_SENSORS,
+    canonical_band_name,
+    sar_polarization,
+)
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
 
@@ -53,7 +58,7 @@ EOSFM_WEIGHTS_FILE = "eosfm.pth"
 EOSFM_WEIGHTS_REVISION = "b2639412ae875d20f87db802ac568aa9cf8cb162"
 EOSFM_WEIGHTS_SHA256 = "51d15c6ac0a39914780d78df3f9f953b4482f189c27c57398ae4cb75c0d850b0"
 
-#: Centre wavelengths (nm) of upstream's band table; SAR bands have none.
+#: Center wavelengths (nm) of upstream's band table; SAR bands have none.
 WAVELENGTH_NM: dict[str, float] = {
     "B1": 443, "B2": 490, "B3": 560, "B4": 665, "B5": 705, "B6": 740, "B7": 783, "B8": 842,
     "B8A": 865, "B9": 945, "B10": 1375, "B11": 1610, "B12": 2190,
@@ -71,8 +76,6 @@ _S2_CODES = {
 _OPTICAL_CODES = {
     "red": "R", "green": "G", "blue": "B", "nir": "NIR", "swir1": "SWIR1", "swir2": "SWIR2",
 }  # fmt: skip
-_SAR_SENSORS = frozenset({"s1", "sar", "s1_asc", "s1_desc"})
-_ELEVATION = frozenset({"dem", "elevation"})
 
 #: One input channel: an input band index, or ``(operator, left, right)`` for an expression.
 type Channel = int | tuple[str, Channel, Channel]
@@ -135,6 +138,10 @@ def upstream_band_name(band: BandSpec) -> str:
     name = canonical_band_name(band.name)
     if band.sensor == "s2" and name in _S2_CODES:
         return _S2_CODES[name]
+    if band.sensor in SAR_ORBIT_SENSORS:
+        pol = sar_polarization(band).upper()
+        if pol in _SAR_BANDS:
+            return pol
     return _OPTICAL_CODES.get(name, name).upper()
 
 
@@ -150,8 +157,9 @@ def _is_sar(name: str) -> bool:
 class _Adapter:
     """Map one specialist's training bands onto the available bands, as upstream does."""
 
-    def __init__(self, available: list[str]) -> None:
+    def __init__(self, available: list[str], wavelengths: list[float | None]) -> None:
         self.available = available
+        self.wavelengths = wavelengths
         self.cursor = 0
         self.memo: dict[str, Channel] = {}
 
@@ -172,12 +180,9 @@ class _Adapter:
             return self.available.index(band)
         target = WAVELENGTH_NM.get(band)
         if target is not None:
-            wavelengths = [WAVELENGTH_NM.get(b) for b in self.available]
-            if target in wavelengths:
-                return wavelengths.index(target)
             same = [
                 (abs(wl - target), i)
-                for i, (b, wl) in enumerate(zip(self.available, wavelengths, strict=True))
+                for i, (b, wl) in enumerate(zip(self.available, self.wavelengths, strict=True))
                 if wl is not None and not _is_sar(b)
             ]
             if same:
@@ -195,13 +200,19 @@ def plan_views(bands: list[BandSpec], specialists: list[Specialist]) -> list[Vie
     used = [
         i
         for i, b in enumerate(bands)
-        if b.sensor not in _ELEVATION and canonical_band_name(b.name) not in _ELEVATION
+        if b.sensor not in ELEVATION_SENSORS
+        and canonical_band_name(b.name) not in ELEVATION_SENSORS
     ]
     if not used:
         raise BandCompatibilityError(f"EoS-FM needs an optical or SAR band; got {names}.")
     # Upstream reads optical bands first, then SAR bands.
-    order = sorted(used, key=lambda i: bands[i].sensor in _SAR_SENSORS or _is_sar(names[i]))
+    order = sorted(used, key=lambda i: bands[i].sensor in SAR_ORBIT_SENSORS or _is_sar(names[i]))
     available = [canonical_upstream_band(names[i]) for i in order]
+    declared = [bands[i].wavelength_um for i in order]
+    wavelengths = [
+        WAVELENGTH_NM.get(name, None if um is None else um * 1000)
+        for name, um in zip(available, declared, strict=True)
+    ]
 
     def to_input(channel: Channel) -> Channel:
         if isinstance(channel, int):
@@ -211,7 +222,7 @@ def plan_views(bands: list[BandSpec], specialists: list[Specialist]) -> list[Vie
 
     views = []
     for i, spec in enumerate(specialists):
-        adapter = _Adapter(available)
+        adapter = _Adapter(available, wavelengths)
         channels = [adapter.match(canonical_upstream_band(b)) for b in spec.bands]
         views.append(View(i, tuple(to_input(c) for c in channels)))
     return views
@@ -304,6 +315,7 @@ class EoSFMBenchModel(BenchModel):
             spec = self.specialists[view.encoder]
             logger.debug("EoS-FM %s %s <- %s", spec.name, spec.bands, view.channels)
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         stages = [
             self.encoders[str(view.encoder)](adapt_input(images, view.channels))

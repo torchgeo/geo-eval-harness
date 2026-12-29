@@ -14,7 +14,6 @@ class MBigEarthNet(_V1Dataset):
     """
 
     name = "m-bigearthnet"
-    task = "classification"
     num_classes = 43
     class_names: ClassVar[tuple[str, ...]] = (
         "Agro-forestry areas",
@@ -62,7 +61,6 @@ class MBigEarthNet(_V1Dataset):
         "Water courses",
     )
     multilabel = True
-    rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 20000, "val": 1000, "test": 1000}
 
     # fmt: off

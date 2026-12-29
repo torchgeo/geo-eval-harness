@@ -1,23 +1,21 @@
 """Tests for multi-label support and KNNClassifier."""
 
-import builtins
-import logging
-import sys
-from contextlib import nullcontext
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 import torch
 from sklearn.metrics import average_precision_score
+from sklearn.neighbors import NearestNeighbors
 
 import geo_eval_harness.knn as knn
 from geo_eval_harness.config.run import RunConfig
-from geo_eval_harness.knn import KNNClassifier, resolve_knn_device
+from geo_eval_harness.knn import KNNClassifier
+from geo_eval_harness.results import classification_scores
 from geo_eval_harness.utils import FeatureSplit, FeatureSplits
 from tests.support.numerical import isolated_torch_rng as isolated_torch_rng
 
 pytestmark = pytest.mark.usefixtures("isolated_torch_rng")
+
+_cuda_available = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
 
 
 @pytest.fixture
@@ -65,24 +63,43 @@ def singlelabel_data():
     }
 
 
-@pytest.mark.parametrize("metric", ["l2", "ip", "cosine"])
 @pytest.mark.parametrize("multi_label", [False, True])
-def test_cpu_knn_uses_l2_neighbor_votes(metric: str, *, multi_label: bool) -> None:
-    """The CPU contract is L2 even when GPU-only metric options are supplied."""
-    train = np.array([[0.0], [1.0], [3.0], [10.0]], dtype=np.float32)
-    queries = np.array([[0.2], [9.0]], dtype=np.float32)
-    labels = np.array([[1, 0], [1, 1], [0, 1], [0, 1]]) if multi_label else np.array([2, 2, 5, 5])
-    classifier = KNNClassifier(n_neighbors=3, metric=metric).fit(train, labels)
+def test_knn_votes_follow_euclidean_neighbors(*, multi_label: bool) -> None:
+    rng = np.random.default_rng(0)
+    train = rng.standard_normal((40, 6)).astype(np.float32)
+    queries = rng.standard_normal((9, 6)).astype(np.float32)
+    labels = (rng.random((40, 4)) > 0.5).astype(np.int64) if multi_label else rng.integers(0, 5, 40)
+    classifier = KNNClassifier(n_neighbors=3).fit(train, labels)
     distances = ((queries[:, None] - train[None]) ** 2).sum(axis=2)
     neighbors = np.argsort(distances, axis=1)[:, :3]
-    votes = labels[neighbors] if multi_label else np.eye(6)[labels[neighbors]]
+    votes = labels[neighbors] if multi_label else np.eye(5)[labels[neighbors]]
     probabilities = votes.mean(axis=1)
     np.testing.assert_allclose(classifier.predict_proba(queries), probabilities, rtol=1e-6)
     np.testing.assert_array_equal(
         classifier.predict(queries),
         probabilities > 0.5 if multi_label else probabilities.argmax(axis=1),
     )
-    assert classifier.multi_label is multi_label
+
+
+def test_chunked_search_matches_exact_neighbors(monkeypatch: pytest.MonkeyPatch) -> None:
+    rng = np.random.default_rng(1)
+    train = rng.standard_normal((500, 64)).astype(np.float32)
+    queries = rng.standard_normal((53, 64)).astype(np.float32)
+    monkeypatch.setattr(knn, "_MAX_SCORE_ENTRIES", 500 * 8)  # 8 queries per chunk
+    found = KNNClassifier(n_neighbors=5).fit(train, np.zeros(500, dtype=np.int64))._search(queries)
+    expected = NearestNeighbors(n_neighbors=5, algorithm="brute").fit(train).kneighbors(queries)[1]
+    np.testing.assert_array_equal(np.sort(found, axis=1), np.sort(expected, axis=1))
+
+
+@pytest.mark.parametrize("centers", [(1e4, 1e4), (1e4, -1e4)], ids=["offset", "bimodal"])
+def test_knn_neighbors_survive_large_feature_norms(centers: tuple[float, float]) -> None:
+    rng = np.random.default_rng(0)
+    train = (np.repeat(centers, 100)[:, None] + rng.standard_normal((200, 16))).astype(np.float32)
+    queries = (np.repeat(centers, 5)[:, None] + rng.standard_normal((10, 16))).astype(np.float32)
+    found = KNNClassifier(n_neighbors=5).fit(train, np.zeros(200, dtype=np.int64))._search(queries)
+    distances = ((queries[:, None].astype(np.float64) - train[None]) ** 2).sum(axis=2)
+    expected = np.argsort(distances, axis=1)[:, :5]
+    np.testing.assert_array_equal(np.sort(found, axis=1), np.sort(expected, axis=1))
 
 
 class TestKNNClassifier:
@@ -94,42 +111,6 @@ class TestKNNClassifier:
         clf.fit(X, y)
         np.testing.assert_allclose(clf.predict_proba(X), np.full((3, 3), 1 / 3), rtol=1e-6)
         np.testing.assert_array_equal(clf.predict(X), np.zeros(3))
-
-    @pytest.mark.parametrize("multi_label", [False, True])
-    def test_gpu_backend_receives_clamped_k_and_options(
-        self, monkeypatch: pytest.MonkeyPatch, *, multi_label: bool
-    ) -> None:
-        """FAISS GPU uses -1 neighbor IDs when asked for k > n_train."""
-        constructed: list[object] = []
-
-        class FakeFaissKNNClassifier:
-            def __init__(self, **kwargs) -> None:
-                self.kwargs = kwargs
-                constructed.append(self)
-
-            def fit(self, X, y) -> None:
-                del X, y
-
-        monkeypatch.setattr(knn, "gpu_faiss_available", lambda: True)
-        monkeypatch.setattr(knn.torch.cuda, "device", lambda _device: nullcontext())
-        monkeypatch.setitem(
-            sys.modules,
-            "faissknn",
-            SimpleNamespace(
-                FaissKNNClassifier=FakeFaissKNNClassifier,
-                FaissKNNMultilabelClassifier=FakeFaissKNNClassifier,
-            ),
-        )
-        X = np.zeros((3, 2), dtype=np.float32)
-        y = np.array([[1, 0], [0, 1], [1, 1]]) if multi_label else np.array([2, 4, 2])
-
-        KNNClassifier(n_neighbors=10, device="cuda:1", metric="cosine", use_fp16=True).fit(X, y)
-
-        assert len(constructed) == 1
-        expected = {"n_neighbors": 3, "device": "cuda:1", "metric": "cosine", "use_fp16": True}
-        if not multi_label:
-            expected["n_classes"] = 5
-        assert constructed[0].kwargs == expected
 
     @pytest.mark.parametrize("n_neighbors", [0, -1, True, 1.5])
     def test_rejects_invalid_neighbor_count(self, n_neighbors):
@@ -167,32 +148,51 @@ class TestBootstrapMAP:
         assert bootstrap_map(y_true, y_scores, n_boot=50, seed=0) == pytest.approx((1.0, 1.0, 1.0))
 
 
-_cuda_available = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
-_faissknn_available = pytest.mark.skipif(
-    not knn.gpu_faiss_available(),
-    reason="GPU-enabled FAISS is not installed",
-)
+class TestClassificationScores:
+    def test_single_label_averages_over_classes_with_test_examples(self):
+        y_true = np.array([0, 0, 0, 1])
+        y_pred = np.array([0, 0, 2, 1])  # class 2 is predicted but has no test example
+
+        scores = classification_scores(y_true, y_pred, np.empty((4, 3)))
+
+        assert scores["precision"] == pytest.approx(1.0)
+        assert scores["recall"] == pytest.approx((2 / 3 + 1.0) / 2)  # balanced accuracy
+        assert scores["f1"] == pytest.approx((0.8 + 1.0) / 2)
+        assert scores["micro_f1"] is None
+        assert scores["macro_map"] is None
+
+    def test_multilabel_macro_scores_skip_labels_without_positives(self):
+        y_true = np.array([[1, 0, 0], [1, 0, 0], [1, 1, 0], [0, 0, 0]], dtype=np.float32)
+        y_scores = np.array([[0.9, 0.8, 0.1], [0.8, 0.1, 0.1], [0.7, 0.6, 0.9], [0.1, 0.2, 0.1]])
+
+        scores = classification_scores(y_true, y_scores > 0.5, y_scores)
+
+        assert scores["precision"] == pytest.approx((1.0 + 0.5) / 2)
+        assert scores["recall"] == pytest.approx(1.0)
+        assert scores["f1"] == pytest.approx((1.0 + 2 / 3) / 2)
+        assert scores["micro_f1"] == pytest.approx(8 / 10)  # the third label's error counts
+        assert scores["macro_map"] == pytest.approx((1.0 + 0.5) / 2)
+
+    def test_multilabel_edge_cases(self):
+        one_label = classification_scores(
+            np.array([[1], [0], [0]]), np.zeros((3, 1)), np.array([[0.4], [0.3], [0.2]])
+        )
+        assert one_label == {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "micro_f1": 0.0,
+            "macro_map": 1.0,
+        }
+        no_positives = classification_scores(
+            np.zeros((2, 2)), np.array([[1, 0], [0, 0]]), np.zeros((2, 2))
+        )
+        assert no_positives["micro_f1"] == 0.0
+        assert no_positives["f1"] is None
 
 
 class TestKNNGPUPath:
-    """Requires CUDA and GPU-enabled FAISS."""
-
     @_cuda_available
-    @_faissknn_available
-    @pytest.mark.slow
-    def test_gpu_fp16_output_shapes(self, singlelabel_data):
-        d = singlelabel_data
-        clf = KNNClassifier(n_neighbors=5, device="cuda", use_fp16=True)
-        clf.fit(d["x_train"], d["y_train"])
-        preds = clf.predict(d["x_test"])
-        probs = clf.predict_proba(d["x_test"])
-        assert preds.shape == (len(d["x_test"]),)
-        assert probs.shape == (len(d["x_test"]), d["n_classes"])
-        np.testing.assert_allclose(probs.sum(axis=1), 1.0, atol=1e-3)
-
-    @_cuda_available
-    @_faissknn_available
-    @pytest.mark.slow
     def test_gpu_predict_returns_numpy(self, singlelabel_data):
         d = singlelabel_data
         clf = KNNClassifier(n_neighbors=5, device="cuda")
@@ -200,62 +200,13 @@ class TestKNNGPUPath:
         assert isinstance(clf.predict(d["x_test"]), np.ndarray)
         assert isinstance(clf.predict_proba(d["x_test"]), np.ndarray)
 
-    def test_gpu_missing_faissknn_raises_instead_of_cpu_fallback(
-        self, singlelabel_data, monkeypatch
-    ):
-        real_import = builtins.__import__
-
-        def fake_import(name, *args, **kwargs):
-            if name == "faissknn":
-                raise ImportError("blocked for test")
-            return real_import(name, *args, **kwargs)
-
-        monkeypatch.setattr(builtins, "__import__", fake_import)
-        d = singlelabel_data
-        clf = KNNClassifier(n_neighbors=5, device="cuda")
-        with pytest.raises(ImportError, match="blocked for test"):
-            clf.fit(d["x_train"], d["y_train"])
-
-    def test_explicit_gpu_with_cpu_faiss_raises_actionable_error(
-        self, singlelabel_data, monkeypatch
-    ):
-        monkeypatch.setattr(knn, "gpu_faiss_available", lambda: False)
-        d = singlelabel_data
-        clf = KNNClassifier(n_neighbors=5, device="cuda")
-        with pytest.raises(RuntimeError, match="--knn-device cpu"):
-            clf.fit(d["x_train"], d["y_train"])
-
-
-class TestResolveKNNDevice:
-    def test_implicit_gpu_falls_back_to_cpu(self, monkeypatch, caplog: pytest.LogCaptureFixture):
-        monkeypatch.setattr(knn, "gpu_faiss_available", lambda: False)
-
-        with caplog.at_level(logging.WARNING):
-            device = resolve_knn_device(None, "cuda:0")
-
-        assert device == "cpu"
-        assert "using CPU for KNN" in caplog.text
-
-    def test_implicit_gpu_uses_available_gpu_faiss(self, monkeypatch):
-        monkeypatch.setattr(knn, "gpu_faiss_available", lambda: True)
-        assert resolve_knn_device(None, "cuda:1") == "cuda:1"
-
-    def test_explicit_gpu_requires_gpu_faiss(self, monkeypatch):
-        monkeypatch.setattr(knn, "gpu_faiss_available", lambda: False)
-        with pytest.raises(RuntimeError, match="explicit KNN device 'cuda:1'"):
-            resolve_knn_device("cuda:1", "cuda:0")
-
-    def test_explicit_cpu_is_preserved(self, monkeypatch):
-        monkeypatch.setattr(knn, "gpu_faiss_available", lambda: False)
-        assert resolve_knn_device("cpu", "cuda:0") == "cpu"
-
 
 class TestUnifiedEvaluateKNN:
     def test_single_label(self, singlelabel_data):
         from geo_eval_harness import evaluate_knn
 
         d = singlelabel_data
-        score, lo, hi, cal, _ = evaluate_knn(
+        score, lo, hi, cal, _, _ = evaluate_knn(
             FeatureSplit(d["x_train"], d["y_train"]),
             FeatureSplit(d["x_test"], d["y_test"]),
             RunConfig.model_validate(
@@ -281,7 +232,7 @@ class TestUnifiedEvaluateKNN:
         from geo_eval_harness import evaluate_knn
 
         d = multilabel_data
-        score, lo, hi, cal, _ = evaluate_knn(
+        score, lo, hi, cal, _, secondary = evaluate_knn(
             FeatureSplit(d["x_train"], d["y_train"]),
             FeatureSplit(d["x_test"], d["y_test"]),
             RunConfig.model_validate(
@@ -300,6 +251,12 @@ class TestUnifiedEvaluateKNN:
         )
         assert 0 <= lo <= score <= hi <= 1.0
         assert set(cal) == {"ece", "rms_ce", "mce"}
+        clf = KNNClassifier(n_neighbors=5, device="cpu")
+        clf.fit(d["x_train"], d["y_train"])
+        x_test = d["x_test"]
+        assert secondary == classification_scores(
+            d["y_test"], clf.predict(x_test), clf.predict_proba(x_test)
+        )
 
 
 class TestUnifiedEvaluateLogistic:
@@ -307,7 +264,7 @@ class TestUnifiedEvaluateLogistic:
         from geo_eval_harness import evaluate_logistic
 
         d = singlelabel_data
-        score, lo, hi, best_c, cal, cal_ts = evaluate_logistic(
+        score, lo, hi, best_c, cal, cal_ts, _ = evaluate_logistic(
             FeatureSplits(
                 FeatureSplit(d["x_train"], d["y_train"]),
                 FeatureSplit(d["x_test"][:15], d["y_test"][:15]),
@@ -338,7 +295,7 @@ class TestUnifiedEvaluateLogistic:
         from geo_eval_harness import evaluate_logistic
 
         d = multilabel_data
-        score, lo, hi, best_c, cal, cal_ts = evaluate_logistic(
+        score, lo, hi, best_c, cal, cal_ts, _ = evaluate_logistic(
             FeatureSplits(
                 FeatureSplit(d["x_train"], d["y_train"]),
                 FeatureSplit(d["x_val"], d["y_val"]),

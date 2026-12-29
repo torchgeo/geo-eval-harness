@@ -67,7 +67,7 @@ def test_missing_files_and_wrong_tile_counts_fail(
     with pytest.raises(ValueError, match="val has 4 tiles, expected 5"):
         OSCDPost().get_dataset("val")
     (OSCDPost.image_dir(root, "delta") / "B10.tif").unlink()
-    with pytest.raises(FileNotFoundError, match="geo-eval-harness download oscd-post"):
+    with pytest.raises(FileNotFoundError, match="OSCD: missing"):
         OSCDPost().get_dataset("test")
 
 

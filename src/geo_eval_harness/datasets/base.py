@@ -7,31 +7,48 @@ Each family fixes its data root under ``data/``, relative to the working directo
 Torch is imported only for type checking so metadata stays available without loading it.
 """
 
-import logging
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from geo_eval_harness.bands import BandSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    import numpy
+    import torch.utils.data
     from torch.utils.data import Dataset
 
-__all__ = ["BandSpec", "BenchDataset"]
+__all__ = ["IGNORE_INDEX", "BandSpec", "BenchDataset", "aerial_rgb_bands"]
 
-logger = logging.getLogger(__name__)
+# Dataset wrappers map unlabeled pixels to this value before returning segmentation masks.
+IGNORE_INDEX = 255
+
+
+def aerial_rgb_bands(
+    mean: tuple[float, float, float], std: tuple[float, float, float]
+) -> list[BandSpec]:
+    """Return red, green, and blue specs for 8-bit aerial imagery, given train-split statistics.
+
+    The wavelengths are nominal visible-light centers, not measured sensor responses.
+    """
+    channels = (("red", "R", 0.65), ("green", "G", 0.55), ("blue", "B", 0.45))
+    return [
+        BandSpec("aerial", name, source, mean=m, std=s, min=0, max=255, wavelength_um=wavelength)
+        for (name, source, wavelength), m, s in zip(channels, mean, std, strict=True)
+    ]
 
 
 class BenchDataset(ABC):
     """Abstract base class for benchmark datasets.
 
     Subclasses must define the class-level metadata attributes listed below
-    and implement :meth:`get_dataset` and :meth:`data_root`.
+    and implement :meth:`get_dataset`.
 
     Attributes:
-        name: Dataset identifier used on the command line (e.g. ``"m-eurosat"``).
+        name: Dataset identifier used on the command line (e.g. ``"eurosat-spatial"``).
+        data_dir: Directory under ``data/`` holding the files, for wrappers outside V1/V2.
         task: ``"classification"`` or ``"segmentation"``.
         num_classes: Number of output classes.
         class_names: Class names indexed by label, declared by classification datasets.
@@ -39,25 +56,22 @@ class BenchDataset(ABC):
         rgb_bands: Short names of the bands to use for RGB-only mode.
         split_sizes: Number of samples per split for the *default* partition,
             keyed by ``"train"``, ``"val"``, ``"test"``.
+        data_revision: Pinned data version when the name alone no longer identifies the data.
         multilabel: Whether labels are multi-hot (e.g. BigEarthNet).
-        supports_partitions: Whether the dataset honours a non-default
-            ``partition`` argument (V1 GeoBench datasets do; V2 does not).
+        supports_partitions: Whether the dataset supports non-default training partitions.
     """
 
     name: str
+    data_dir: ClassVar[str]
     task: Literal["classification", "segmentation"]
     num_classes: int
     class_names: ClassVar[tuple[str, ...]]
     bands: ClassVar[list[BandSpec]]
     rgb_bands: ClassVar[list[str]]
     split_sizes: ClassVar[dict[str, int]]
+    data_revision: ClassVar[str | None] = None
     multilabel: bool = False
     supports_partitions: bool = False
-
-    @property
-    def num_channels(self) -> int:
-        """Total number of spectral bands."""
-        return len(self.bands)
 
     @property
     def rgb_indices(self) -> list[int]:
@@ -66,14 +80,13 @@ class BenchDataset(ABC):
         return [names.index(s) for s in self.rgb_bands if s in names]
 
     @classmethod
-    @abstractmethod
     def data_root(cls) -> Path:
-        """Return the directory the upstream loader expects.
+        """Return the directory the loader reads: ``data/<data_dir>``.
 
-        For V1/V2 wrappers this is the *parent* directory containing per-dataset
-        subdirectories (e.g. ``data/classification_v1.0``); for torchgeo
-        wrappers it is the dataset's own root (e.g. ``data/eurosat``).
+        V1/V2 wrappers override this with the *parent* directory containing per-dataset
+        subdirectories (e.g. ``data/classification_v1.0``).
         """
+        return Path("data") / cls.data_dir
 
     @classmethod
     def select_band_specs(cls, bands: "Iterable[str] | None") -> list[BandSpec]:
@@ -110,6 +123,25 @@ class BenchDataset(ABC):
             f"Unknown band selection {selection!r}; use rgb, all, or explicit band names"
         )
 
+    @classmethod
+    def band_indices(cls, bands: "Iterable[str] | None") -> list[int]:
+        """Return each selected band's position in :attr:`bands`, in the order requested.
+
+        ``None`` selects every band. Raises ``ValueError`` if a band is not declared.
+        """
+        return [cls.bands.index(spec) for spec in cls.select_band_specs(bands)]
+
+    @staticmethod
+    def check_split(split: str) -> Literal["train", "val", "test"]:
+        """Return *split* after checking it is ``train``, ``val``, or ``test``.
+
+        Raises:
+            ValueError: If *split* is not ``train``, ``val``, or ``test``.
+        """
+        if split not in ("train", "val", "test"):
+            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        return split
+
     @abstractmethod
     def get_dataset(
         self,
@@ -117,8 +149,8 @@ class BenchDataset(ABC):
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: "Callable | None" = None,
-    ) -> "Dataset":
+        transform: "Callable[..., Any] | None" = None,
+    ) -> "Dataset[Any]":
         """Return a PyTorch :class:`~torch.utils.data.Dataset` for a split.
 
         Datasets always emit raw float32 values; normalization is the
@@ -126,9 +158,32 @@ class BenchDataset(ABC):
 
         Args:
             split: ``"train"``, ``"val"``, or ``"test"``.
-            partition: Partition name (V1 only, e.g. ``"0.01x_train"``).
-                Ignored by datasets where :attr:`supports_partitions` is
-                ``False``.
+            partition: Training partition name. Non-default names depend on the dataset
+                and require :attr:`supports_partitions` to be ``True``. The runner uses
+                ``"default"`` for validation and test splits.
             bands: Tuple of canonical band names to load. ``None`` loads all.
             transform: Optional sample transform callable.
         """
+
+    def split_labels(self, dataset: "torch.utils.data.Dataset[Any]") -> "numpy.ndarray | None":
+        """Return the label of every sample of a :meth:`get_dataset` split without reading images.
+
+        Few-shot runs use these labels to embed only the training samples their episodes draw.
+        Single-label :class:`torchvision.datasets.ImageFolder` splits are read from
+        ``dataset.targets``; subclasses with other split types override this method or keep the
+        ``None`` fallback.
+
+        Args:
+            dataset: A split returned by this object's :meth:`get_dataset`.
+
+        Returns:
+            Integer class indices in dataset order, shape ``(len(dataset),)``, or ``None``.
+        """
+        if self.task != "classification" or self.multilabel:
+            return None
+        import numpy as np
+        from torchvision.datasets import ImageFolder
+
+        if isinstance(dataset, ImageFolder):
+            return np.asarray(dataset.targets, dtype=np.int64)
+        return None

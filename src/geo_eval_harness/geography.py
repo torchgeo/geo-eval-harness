@@ -23,8 +23,8 @@ Coordinate sources:
 * **HOTOSM buildings**: read the ``lon``/``lat``/``country`` columns that
   ``geo-eval-harness download hotosm_buildings`` writes into its split files.
 * **GeoTIFF**: reproject image header origins to EPSG:4326.
-* **Packaged index**: Open Cities chip centres from the committed index; no download needed.
-* **PLANTEUR**: read the patch centres and islands in the ``metadata.csv`` that
+* **Packaged index**: Open Cities chip centers from the committed index; no imagery needed.
+* **PLANTEUR**: read the patch centers and islands in the ``metadata.csv`` that
   ``geo-eval-harness download planteur`` writes.
 
 Unchanged raw data produces byte-identical JSON.
@@ -35,6 +35,8 @@ import json
 import logging
 import os
 import tarfile
+import tempfile
+import urllib.request
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
@@ -73,15 +75,13 @@ NO_GEO: dict[str, str] = {
         "Google Earth PNG tiles with no georeferencing: tile ids encode no location, "
         "and the release names only the source cities (Nanjing, Changzhou, Wuhan)"
     ),
-    "levir-cd-post": (
-        "change-detection PNGs with no georeferencing: no PNG text or EXIF chunks, "
-        "and the release ships no coordinate table"
-    ),
 }
 
 # Variants reuse coordinates from the dataset with the same imagery.
 GEO_ALIAS: dict[str, str] = {
     "bright-post-sar-rgb": "bright-post-sar",
+    "eurosat-l-spatial": "eurosat-l",
+    "eurosat-sar-spatial": "eurosat-sar",
     "eurosat-spatial": "m-eurosat",
     "eurosat": "m-eurosat",
     "sen1floods11-s2": "sen1floods11-s1",
@@ -98,13 +98,17 @@ POINT_DP = 3  # Decimal places in coordinates (~110 m precision).
 # Allow isolated corrupt samples, but fail if errors suggest a broken data layout.
 MAX_READ_FAILURE_RATE = 0.01
 
+NATURAL_EARTH_COUNTRIES_URL = (
+    "https://naturalearth.s3.amazonaws.com/110m_cultural/ne_110m_admin_0_countries.zip"
+)
+
 
 @dataclass(frozen=True)
 class GeoRecord:
     """Geographic footprint of one benchmark dataset.
 
     Attributes:
-        name: Dataset identifier, as registered (e.g. ``"m-eurosat"``).
+        name: Dataset identifier, as registered (e.g. ``"eurosat-spatial"``).
         status: ``"extracted"``, ``"no_geo"``, or ``"not_downloaded"``.
         version: Coordinate source, such as ``"v1"``, ``"v2"``, ``"torchgeo"``, ``"hotosm"``,
             ``"planteur"``, or ``"geotiff"``/``"index"``/``"geojson"``. ``None`` when nothing was
@@ -133,18 +137,18 @@ class GeoRecord:
     bins: list[list[int]] = field(default_factory=list)
     points: list[list[Any]] = field(default_factory=list)
 
-    def to_json(self) -> dict:
-        """Return the JSON-serialisable form written to the store."""
+    def to_json(self) -> dict[str, Any]:
+        """Return the JSON-serializable form written to the store."""
         return asdict(self)
 
     @classmethod
-    def from_json(cls, data: dict) -> "GeoRecord":
+    def from_json(cls, data: dict[str, Any]) -> "GeoRecord":
         """Rebuild a record from its stored form, ignoring unknown keys."""
         known = set(cls.__dataclass_fields__)
         return cls(**{k: v for k, v in data.items() if k in known})
 
 
-def _extract_v2(paths: list[str]) -> dict | None:
+def _extract_v2(paths: list[str]) -> dict[str, Any] | None:
     """Read lon/lat (and any place labels) from a dataset's tortilla files."""
     import tacoreader
 
@@ -173,8 +177,8 @@ def _extract_v2(paths: list[str]) -> dict | None:
     return {"lon": lon[ok], "lat": lat[ok], "place": place[ok], "version": "v2"}
 
 
-def _extract_hotosm(paths: list[Path]) -> dict:
-    """Read tile centres and countries from the converted ``hotosm_buildings`` splits."""
+def _extract_hotosm(paths: list[Path]) -> dict[str, Any]:
+    """Read tile centers and countries from the converted ``hotosm_buildings`` splits."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -189,8 +193,8 @@ def _extract_hotosm(paths: list[Path]) -> dict:
     }
 
 
-def _extract_planteur(path: Path) -> dict:
-    """Read patch centres and islands from the converted ``planteur`` metadata."""
+def _extract_planteur(path: Path) -> dict[str, Any]:
+    """Read patch centers and islands from the converted ``planteur`` metadata."""
     import pandas as pd
 
     frame = pd.read_csv(path)
@@ -202,8 +206,8 @@ def _extract_planteur(path: Path) -> dict:
     }
 
 
-def _extract_open_cities() -> dict:
-    """Read chip-centre lon/lat and city names from the packaged Open Cities index."""
+def _extract_open_cities() -> dict[str, Any]:
+    """Read chip-center lon/lat and city names from the packaged Open Cities index."""
     from .datasets.open_cities import CITY_NAME, load_index
 
     index = load_index()
@@ -215,8 +219,8 @@ def _extract_open_cities() -> dict:
     }
 
 
-def _extract_oscd(root: Path) -> dict:
-    """Place OSCD tile centres in each city's GeoJSON bounding box; the rasters have no CRS."""
+def _extract_oscd(root: Path) -> dict[str, Any]:
+    """Place OSCD tile centers in each city's GeoJSON bounding box; the rasters have no CRS."""
     from .datasets.oscd_post import OSCDPost, read_window
 
     lon, lat, place = [], [], []
@@ -240,7 +244,7 @@ def _extract_oscd(root: Path) -> dict:
     }
 
 
-def _metadata_origin(meta: dict) -> tuple[float | None, float | None, str]:
+def _metadata_origin(meta: dict[str, Any]) -> tuple[float | None, float | None, str]:
     """Return the first usable affine origin and CRS from JSON metadata."""
     for entry in meta.values():
         if not isinstance(entry, dict):
@@ -314,7 +318,7 @@ def _v1_shard_origins(path: str) -> list[tuple[float | None, float | None, str]]
     return list(results.values())
 
 
-def _extract_v1(name: str, files: list[str], workers: int) -> dict | None:
+def _extract_v1(name: str, files: list[str], workers: int) -> dict[str, Any] | None:
     """Extract and reproject raster origins for every sample of a V1 dataset."""
     with ProcessPoolExecutor(max_workers=workers) as pool:
         if files and files[0].endswith(".tar"):
@@ -347,7 +351,7 @@ def _extract_v1(name: str, files: list[str], workers: int) -> dict | None:
 
 def reproject_origins(origins: list[tuple[float, float, str]]) -> tuple[np.ndarray, np.ndarray]:
     """Group raster origins by CRS and transform each group to longitude/latitude."""
-    from pyproj import Transformer
+    from rasterio.warp import transform as transform_coords
 
     by_crs: dict[str, list[tuple[float, float]]] = {}
     for x, y, epsg in origins:
@@ -356,21 +360,21 @@ def reproject_origins(origins: list[tuple[float, float, str]]) -> tuple[np.ndarr
     lons: list[np.ndarray] = []
     lats: list[np.ndarray] = []
     for epsg, coords in sorted(by_crs.items()):
-        xs = np.array([c[0] for c in coords])
-        ys = np.array([c[1] for c in coords])
+        xs = np.array([c[0] for c in coords], dtype=float)
+        ys = np.array([c[1] for c in coords], dtype=float)
         if epsg.upper() in ("EPSG:4326", "4326"):
             lons.append(xs)
             lats.append(ys)
             continue
-        transformer = Transformer.from_crs(epsg, "EPSG:4326", always_xy=True)
-        lon, lat = transformer.transform(xs, ys)
-        lons.append(np.asarray(lon))
-        lats.append(np.asarray(lat))
+        src_crs = f"EPSG:{epsg}" if epsg.isdigit() else epsg
+        lon, lat = transform_coords(src_crs, "EPSG:4326", xs, ys)
+        lons.append(np.asarray(lon, dtype=float))
+        lats.append(np.asarray(lat, dtype=float))
 
     return np.concatenate(lons), np.concatenate(lats)
 
 
-def extract_geotiffs(paths: list[Path]) -> dict | None:
+def extract_geotiffs(paths: list[Path]) -> dict[str, Any] | None:
     """Read image origins from GeoTIFF headers, omitting images without georeferencing."""
     import rasterio
 
@@ -392,8 +396,8 @@ def extract_geotiffs(paths: list[Path]) -> dict | None:
     }
 
 
-def _extract_infrabench(directory: Path) -> dict:
-    """Read tile-centre coordinates from the Infra-Bench cell manifests."""
+def _extract_infrabench(directory: Path) -> dict[str, Any]:
+    """Read tile-center coordinates from the Infra-Bench cell manifests."""
     from .datasets.infrabench_cls import CELL_GLOB
 
     records = [
@@ -412,14 +416,45 @@ def _extract_infrabench(directory: Path) -> dict:
     }
 
 
-def _natural_earth_countries() -> str:
-    """Locate the Natural Earth admin-0 shapefile, downloading if needed."""
-    import cartopy.io.shapereader as shpreader
+def _extract_landsatbench(directory: Path) -> dict[str, Any] | None:
+    """Read WGS84 centroids from a Landsat-Bench ``index.parquet`` table."""
+    import pandas as pd
 
-    return shpreader.natural_earth(resolution="110m", category="cultural", name="admin_0_countries")
+    index_path = directory / "index.parquet"
+    if not index_path.is_file():
+        return None
+    df = pd.read_parquet(index_path, columns=["lon", "lat"])
+    lon = df["lon"].to_numpy(dtype=float)
+    lat = df["lat"].to_numpy(dtype=float)
+    valid = np.isfinite(lon) & np.isfinite(lat) & (np.abs(lon) <= 180) & (np.abs(lat) <= 90)
+    if not valid.any():
+        return None
+    return {
+        "lon": lon[valid],
+        "lat": lat[valid],
+        "place": np.full(int(valid.sum()), None, dtype=object),
+        "version": "index",
+    }
 
 
-def _attribute_continents(lon: np.ndarray, lat: np.ndarray) -> Counter:
+def _natural_earth_countries(cache_dir: Path | None = None) -> Path:
+    """Locate the cached Natural Earth admin-0 shapefile archive, downloading if needed."""
+    if cache_dir is None:
+        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        cache_dir = base / "geo_eval_harness"
+    target = cache_dir / "ne_110m_admin_0_countries.zip"
+    if target.is_file():
+        return target
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache_dir) as tmp_dir:
+        tmp_path = Path(tmp_dir) / target.name
+        with urllib.request.urlopen(NATURAL_EARTH_COUNTRIES_URL, timeout=60) as response:
+            tmp_path.write_bytes(response.read())
+        tmp_path.replace(target)
+    return target
+
+
+def _attribute_continents(lon: np.ndarray, lat: np.ndarray) -> Counter[str]:
     """Count samples by continent using Natural Earth country boundaries."""
     import geopandas as gpd
 
@@ -453,7 +488,7 @@ def _dataset_dir(name: str) -> Path | None:
     return root if root.is_dir() else None
 
 
-def _build_record(name: str, data: dict, continents: Counter) -> GeoRecord:
+def _build_record(name: str, data: dict[str, Any], continents: Counter[str]) -> GeoRecord:
     """Summarize sample locations as density bins, map points, and continent shares."""
     lon, lat = data["lon"], data["lat"]
 
@@ -498,7 +533,16 @@ def _build_record(name: str, data: dict, continents: Counter) -> GeoRecord:
     )
 
 
-def _extract_files(name: str, workers: int) -> dict | GeoRecord:
+_NAMED_EXTRACTORS = {
+    "bigearthnet-l": (_extract_landsatbench, "index.parquet has no lon/lat coordinates"),
+    "eurosat-l": (_extract_landsatbench, "index.parquet has no lon/lat coordinates"),
+    "infrabench-cls": (_extract_infrabench, "manifests have no lon/lat coordinates"),
+    "lc100-l": (_extract_landsatbench, "index.parquet has no lon/lat coordinates"),
+    "oscd-post": (_extract_oscd, "city footprints have no coordinates"),
+}
+
+
+def _extract_files(name: str, workers: int) -> dict[str, Any] | GeoRecord:
     """Read coordinates from downloaded dataset files, or return a ``no_geo`` record."""
     command = (
         "geo-eval-harness download geobench_v1" if name.startswith("m-") else download_command(name)
@@ -516,6 +560,8 @@ def _extract_files(name: str, workers: int) -> dict | GeoRecord:
         or sorted(directory.glob("data/flood_events/HandLabeled/LabelHand/*.tif"))
         or sorted(directory.glob("post-event/*.tif"))
     )
+    if name == "eurosat-sar":
+        geotiffs = sorted(directory.glob("*/*.tif"))
 
     if tortillas:
         data = _extract_v2(tortillas)
@@ -526,15 +572,12 @@ def _extract_files(name: str, workers: int) -> dict | GeoRecord:
     elif name == "hotosm_buildings" and all(path.is_file() for path in hotosm_splits):
         data = _extract_hotosm(hotosm_splits)
         reason = "split files have no lon/lat columns"
-    elif name == "infrabench-cls":
-        data = _extract_infrabench(directory)
-        reason = "manifests have no lon/lat coordinates"
     elif name == "planteur" and (directory / "metadata.csv").is_file():
         data = _extract_planteur(directory / "metadata.csv")
         reason = "metadata has no lon/lat columns"
-    elif name == "oscd-post":
-        data = _extract_oscd(directory)
-        reason = "city footprints have no coordinates"
+    elif name in _NAMED_EXTRACTORS:
+        extractor, reason = _NAMED_EXTRACTORS[name]
+        data = extractor(directory)
     elif geotiffs:
         data = extract_geotiffs(geotiffs)
         reason = "no image carries a usable GeoTIFF transform/crs"
@@ -549,6 +592,10 @@ def _extract_files(name: str, workers: int) -> dict | GeoRecord:
 
 def extract_geography(name: str, *, workers: int | None = None) -> GeoRecord:
     """Extract the geographic footprint of one registered dataset.
+
+    To count samples by continent, records with coordinates use Natural Earth country
+    boundaries. Extraction downloads the archive if it is missing from the user cache.
+    Reading packaged records does not require it.
 
     Args:
         name: Registered dataset identifier.
@@ -596,7 +643,7 @@ def write_record(record: GeoRecord, store_dir: Path | None = None) -> Path:
     return path
 
 
-def build_index(store_dir: Path | None = None) -> dict:
+def build_index(store_dir: Path | None = None) -> dict[str, Any]:
     """Rebuild ``index.json`` from the per-dataset files and return it.
 
     The summary supports map legends and coverage warnings without loading per-dataset point lists.

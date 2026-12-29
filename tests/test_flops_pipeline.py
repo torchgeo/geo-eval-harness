@@ -37,6 +37,10 @@ CPU = torch.device("cpu")
 
 pytestmark = pytest.mark.usefixtures("isolated_torch_rng")
 
+_TAP_LAYERS = ["layer4", "layer3", "layer2", "layer1"]
+
+type FlopsRun = tuple[FlopsConfig, list[dict[str, object]], list[str]]
+
 
 class _TinyConvNet(nn.Module):
     """Small backbone with known convolution and linear costs."""
@@ -154,20 +158,14 @@ def test_unknown_probe_head_is_rejected():
         _probe_gflops(_WidthModel(8).eval(), (3, 32, 32), CPU, "typo", 10)
 
 
-class _PatchModel(nn.Module):
-    def __init__(self, patch: int) -> None:
-        super().__init__()
-        self.patch_embed = nn.Conv2d(3, 8, kernel_size=patch, stride=patch)
-        self.patch_embed.patch_size = (patch, patch)
+@pytest.mark.parametrize("pad", [True, False])
+def test_n_tokens_matches_patch_embedding_at_sweep_sizes(*, pad: bool) -> None:
+    from timm.layers import PatchEmbed
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.patch_embed(x).flatten(2).transpose(1, 2)
-
-
-def test_n_tokens_tracks_image_size_over_patch_squared():
-    model = _PatchModel(16)
-    assert _n_tokens(model, 224) == (224 // 16) ** 2 == 196
-    assert _n_tokens(model, 112) == (112 // 16) ** 2 == 49
+    embed = PatchEmbed(img_size=None, patch_size=14, embed_dim=4, dynamic_img_pad=pad)
+    for size in (224, 256, 512):
+        tokens = embed(torch.zeros(1, 3, size, size))
+        assert _n_tokens(embed, size) == tokens.shape[1]
 
 
 def test_n_tokens_does_not_treat_physical_patch_size_as_pixel_stride():
@@ -180,6 +178,27 @@ def test_n_tokens_does_not_treat_physical_patch_size_as_pixel_stride():
 
 def test_n_tokens_is_none_for_cnns():
     assert _n_tokens(_TinyConvNet(), 224) is None
+
+
+@pytest.mark.parametrize(
+    ("auto_resize", "target_size", "expected"),
+    [
+        (True, 120, (120 // 8) ** 2),
+        (False, 120, (224 // 8) ** 2),
+    ],
+)
+def test_n_tokens_uses_post_resize_encoder_size(
+    *, auto_resize: bool, target_size: int, expected: int
+) -> None:
+    class ResizingViT(nn.Module):
+        patch_size = 8
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.auto_resize = auto_resize
+            self.target_size = target_size
+
+    assert _n_tokens(ResizingViT(), 224) == expected
 
 
 class _TapModel(nn.Module):
@@ -196,9 +215,6 @@ class _TapModel(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = self.layer4(self.layer3(self.layer2(self.layer1(x))))
         return x.mean(dim=(-2, -1))
-
-
-_TAP_LAYERS = ["layer4", "layer3", "layer2", "layer1"]
 
 
 def _seg_cfg(layers: list[str], head_type: str) -> SegmentationConfig:
@@ -354,10 +370,38 @@ def test_build_model_propagates_real_failures(error, monkeypatch):
     assert exc.value is error
 
 
-def test_terramind_modality_mismatch_is_rejected():
-    cfg = ModelPreset(target="example.TerraMind", name="example", kwargs={"modality": "S2L2A"})
+@pytest.mark.parametrize(
+    ("modality", "band_config", "band_source"),
+    [
+        ("S2L2A", "rgb", "cloudsen12"),
+        ("RGB", "all", "cloudsen12"),
+        ("S2L2A", "all", "kuro_siwo"),
+    ],
+)
+def test_terramind_modality_mismatch_is_rejected(
+    modality: str, band_config: str, band_source: str
+) -> None:
+    bench = get_bench_dataset_class(band_source)()
+    bands = bench.select_band_specs(bench.rgb_bands if band_config == "rgb" else None)
+    cfg = ModelPreset(target="example.TerraMind", name="example", kwargs={"modality": modality})
     with pytest.raises(ValueError, match="does not match band config"):
-        _build_model(cfg, [], "identity", "rgb")
+        _build_model(cfg, bands, "identity", band_config)
+
+
+@pytest.mark.parametrize(
+    ("dataset", "selection", "modality"),
+    [
+        ("aid", None, "RGB"),
+        ("kuro_siwo", None, "S1RTC"),
+        ("pastis", ("vv_asc", "vh_asc"), "S1GRD"),
+    ],
+)
+def test_terramind_expects_the_modality_of_single_modality_bands(
+    dataset: str, selection: tuple[str, ...] | None, modality: str
+) -> None:
+    bands = get_bench_dataset_class(dataset)().select_band_specs(selection)
+    declared = "S1RTC" if modality == "S1RTC" else "RGB"
+    assert flops_pipeline._expected_terramind_modality("all", bands, declared) == modality
 
 
 @pytest.fixture
@@ -407,7 +451,7 @@ def test_completed_profile_survives_incompatible_segmentation_head(
         ValueError("input channels implementation is broken"),
     ],
 )
-def test_forward_pass_only_skips_explicit_band_errors(flops_config, monkeypatch, caplog, error):
+def test_forward_pass_reports_band_errors(flops_config, monkeypatch, caplog, error):
     class BrokenForward(nn.Module):
         def forward(self, images):
             raise error
@@ -416,14 +460,12 @@ def test_forward_pass_only_skips_explicit_band_errors(flops_config, monkeypatch,
         "geo_eval_harness.flops_pipeline.build_model", lambda *args, **kwargs: BrokenForward()
     )
     if isinstance(error, BandCompatibilityError):
-        main(flops_config)
+        with pytest.raises(BandCompatibilityError, match="No compatible inputs"):
+            main(flops_config)
         assert "unsupported selection" in caplog.text
     else:
         with pytest.raises(ValueError, match="implementation is broken"):
             main(flops_config)
-
-
-type FlopsRun = tuple[FlopsConfig, list[dict[str, object]], list[str]]
 
 
 @pytest.fixture
@@ -708,16 +750,17 @@ def test_measure_backbone_retries_cuda_oom(monkeypatch: pytest.MonkeyPatch) -> N
         assert (n_warmup, n_measure) == (1, 2)
         batches.append(sample.shape[0])
         if sample.shape[0] > 2:
-            raise torch.cuda.OutOfMemoryError("synthetic OOM")
+            raise torch.OutOfMemoryError("synthetic OOM")
         return {"gflops": 1.0}
 
     monkeypatch.setattr(flops_pipeline, "measure_profile", profile)
+    monkeypatch.setattr(torch, "randn", lambda *shape, device: torch.empty(shape))
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: cache_clears.append(None))
     metrics, batch_size = flops_pipeline._measure_backbone(
         nn.Identity(),
         3,
         8,
-        CPU,
+        torch.device("cuda"),
         ProfileTiming(batch_size=8, n_warmup=1, n_measure=2),
     )
     assert batches == [8, 4, 2]
@@ -754,9 +797,10 @@ def test_terramind_pipeline_preserves_name_and_measures_only_its_modality(
     assert {row["name"] for row in rows} == {"tt_terramind_v1_base_rgb"}
 
 
-def test_auto_device_uses_cpu_when_cuda_is_unavailable(
+def test_auto_device_uses_cpu_without_an_accelerator(
     flops_run: FlopsRun, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     cfg, rows, events = flops_run
     cfg.runtime.device = "auto"

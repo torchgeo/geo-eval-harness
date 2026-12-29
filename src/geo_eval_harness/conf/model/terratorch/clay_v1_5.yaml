@@ -14,3 +14,28 @@ segmentation:
     - clay_encoder.transformer.layers.17.1
     - clay_encoder.transformer.layers.11.1
     - clay_encoder.transformer.layers.5.1
+# Native GSD (m) where a dataset differs from the per-sensor default; the wrapper multiplies it by
+# the resize ratio. Scene-dependent sets use one representative value.
+dataset_overrides:
+  burn_scars:  # HLS 30 m
+    kwargs: {gsd: 30.0}
+  caffe:  # SAR calving fronts, 10 m (GEO-Bench-2)
+    kwargs: {gsd: 10.0}
+  flair2:  # IGN BD ORTHO 0.2 m
+    kwargs: {gsd: 0.2}
+  hotosm_buildings:  # OpenAerialMap zoom 19, about 0.3 m
+    kwargs: {gsd: 0.3}
+  loveda:  # Google Earth 0.3 m
+    kwargs: {gsd: 0.3}
+  open_cities:  # drone 0.02-0.20 m; median over chips 0.05 m
+    kwargs: {gsd: 0.05}
+  spacenet2:  # WorldView-3 pansharpened 0.3 m
+    kwargs: {gsd: 0.3}
+  spacenet7:  # Planet mosaics 3 m (GEO-Bench-2)
+    kwargs: {gsd: 3.0}
+  bright-post-sar:  # Capella/Umbra 0.2-0.6 m; median over tiles 0.3 m
+    kwargs: {gsd: 0.3}
+  bright-post-sar-rgb:  # same tiles as bright-post-sar
+    kwargs: {gsd: 0.3}
+  openearthmap-sar:  # 0.15-0.5 m, tiles not georeferenced
+    kwargs: {gsd: 0.3}

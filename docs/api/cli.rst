@@ -30,16 +30,10 @@ The installed ``geo-eval-harness`` command, ``python -m geo_eval_harness``, and
     a CSV. Accepts its own ``--config``, ``--config-help``, band/head
     selections, timing, output, and resume flags.
 
-``coord``
-    Evaluate location encoders under random/spatial or official splits.
-    Accepts coordinate YAML or explicit model, dataset, method, split,
-    runtime, and output flags.
-
-All measurement commands share ``--output-dir`` for an output root and ``--output`` for an explicit file that takes precedence. CSV commands default to the ``results`` root; profiling defaults to stdout. Image runs keep ``models/``, ``profiles/``, and ``intrinsic_dim/`` subdirectories under the root unless an explicit file combines them.
+All measurement commands share ``--output-dir`` for an output root and ``--output`` for an explicit file that takes precedence. CSV commands default to the ``results`` root; profiling defaults to stdout. Image runs keep ``models/``, ``profiles/``, ``intrinsic_dim/``, and ``few_shot/`` subdirectories under the root unless an explicit file combines them.
 
 All measurement commands support ``--dry-run``. See
-:doc:`/user/configuration` for exact YAML fields and :doc:`/user/coordbench`
-for coordinate examples.
+:doc:`/user/configuration` for exact YAML fields.
 
 Strict image configuration
 --------------------------
@@ -52,22 +46,12 @@ Load and validate a YAML file without importing model implementations:
    from geo_eval_harness.config.presets import resolve_run_config
 
    config = load_run_config("docs/examples/image-run.yaml")
-   effective, preset = resolve_run_config(config, "m-eurosat")
+   effective, preset = resolve_run_config(config, "eurosat-spatial")
 
 ``resolve_run_config`` applies model and dataset defaults beneath explicitly
 supplied values. ``RunConfig.model_dump_yaml()`` preserves omission by
 excluding unset fields; dumping all schema defaults and reloading them would
 turn those defaults into explicit overrides.
-
-.. currentmodule:: geo_eval_harness.config.run
-
-.. autoclass:: RunConfig
-   :members: model_dump_yaml
-   :inherited-members: BaseModel
-   :no-show-inheritance:
-
-.. autofunction:: load_run_config
-.. autofunction:: validate_run_config
 
 .. currentmodule:: geo_eval_harness.config.schema
 
@@ -85,6 +69,16 @@ turn those defaults into explicit overrides.
    :no-show-inheritance:
 
 .. autofunction:: load_yaml
+
+.. currentmodule:: geo_eval_harness.config.run
+
+.. autoclass:: RunConfig
+   :members: model_dump_yaml
+   :inherited-members: BaseModel
+   :no-show-inheritance:
+
+.. autofunction:: load_run_config
+.. autofunction:: validate_run_config
 
 Preset resolution and construction
 ----------------------------------
@@ -150,8 +144,6 @@ and a ``timing`` block. Neither takes an image ``RunConfig``.
 
 .. currentmodule:: geo_eval_harness.flops_pipeline
 .. autofunction:: main
-
-See :doc:`coordbench` for the separate coordinate configuration and runner.
 
 Download helpers
 ----------------

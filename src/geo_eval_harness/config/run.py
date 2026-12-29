@@ -18,6 +18,10 @@ from .schema import (
     load_yaml,
 )
 
+IntrinsicDimensionEstimator = Literal[
+    "lPCA", "TwoNN", "MLE", "CorrInt", "MiND_ML", "KNN", "DANCo", "FisherS"
+]
+
 
 class OutputConfig(OutputPaths):
     """Result storage settings."""
@@ -25,6 +29,7 @@ class OutputConfig(OutputPaths):
     resume: StrictBool = False
     # JSON Lines file for per-epoch segmentation records; output-only, so not in the resume hash.
     epoch_metrics: OutputPath | None = None
+    per_class_iou: StrictBool = False
 
 
 class CPUThroughputConfig(StrictModel):
@@ -44,11 +49,6 @@ class FeatureProfileConfig(StrictModel):
     n_warmup: StrictInt = Field(default=3, ge=0)
     n_measure: StrictInt = Field(default=20, gt=0)
     cpu_throughput: CPUThroughputConfig = Field(default_factory=CPUThroughputConfig)
-
-
-IntrinsicDimensionEstimator = Literal[
-    "lPCA", "TwoNN", "MLE", "CorrInt", "MiND_ML", "KNN", "DANCo", "FisherS"
-]
 
 
 def _default_estimators() -> list[IntrinsicDimensionEstimator]:

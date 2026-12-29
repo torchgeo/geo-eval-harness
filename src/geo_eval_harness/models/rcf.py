@@ -8,9 +8,9 @@ The MOSAIKS-style extractor is adapted from ``torchgeo.models.RCF``.
 :class:`RCFBench` exposes it through the benchmark interface.
 """
 
-from collections.abc import Sized
+from collections.abc import Callable, Sized
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast, override
 
 import numpy as np
 import torch
@@ -22,6 +22,13 @@ from torch.utils.data import Dataset
 from geo_eval_harness.datasets.base import BandSpec
 
 from .interface import BenchModel
+
+#: Spatial statistics that each ``stats_mode`` pools from both rectified responses.
+_POOLING_STATS = {
+    "mean": (torch.mean,),
+    "stdev": (torch.mean, torch.std),
+    "all": (torch.mean, torch.std, torch.amax, torch.amin),
+}
 
 
 class RCF(nn.Module):
@@ -56,7 +63,7 @@ class RCF(nn.Module):
         seed: int | None = None,
         mode: str = "gaussian",
         stats_mode: str = "mean",
-        dataset: Dataset | None = None,
+        dataset: Dataset[Any] | None = None,
     ) -> None:
         """Initializes the RCF model.
 
@@ -72,14 +79,14 @@ class RCF(nn.Module):
         """
         super().__init__()
         assert mode in ["empirical", "gaussian"]
-        assert stats_mode in ["mean", "stdev", "all"]
+        assert stats_mode in _POOLING_STATS
         if mode == "empirical" and dataset is None:
             raise ValueError("dataset must be provided when mode is 'empirical'")
         assert features % 2 == 0
         num_patches = features // 2
         self.stats_mode = stats_mode
         generator = torch.Generator()
-        if seed:
+        if seed is not None:
             generator = generator.manual_seed(seed)
 
         # Buffers move with the model but stay outside its trainable parameters.
@@ -162,6 +169,7 @@ class RCF(nn.Module):
 
         return patches_normalized.reshape(orig_shape).astype("float32")
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Forward pass of the RCF model.
 
@@ -179,104 +187,38 @@ class RCF(nn.Module):
             -F.conv2d(x, self.weights, bias=self.biases, stride=1, padding=0),
             inplace=False,
         )
-
-        x1a_mean = torch.mean(x1a, dim=(2, 3), keepdim=False)
-        x1b_mean = torch.mean(x1b, dim=(2, 3), keepdim=False)
-        assert len(x1a_mean.shape) == 2
-        if self.stats_mode == "stdev":
-            x1a_std = torch.std(x1a, dim=(2, 3), keepdim=False)
-            x1b_std = torch.std(x1b, dim=(2, 3), keepdim=False)
-
-            output = torch.cat((x1a_mean, x1b_mean, x1a_std, x1b_std), dim=1)
-            return output
-        if self.stats_mode == "all":
-            x1a_std = torch.std(x1a, dim=(2, 3), keepdim=False)
-            x1b_std = torch.std(x1b, dim=(2, 3), keepdim=False)
-            x1a_max = torch.amax(x1a, dim=(2, 3), keepdim=False)
-            x1b_max = torch.amax(x1b, dim=(2, 3), keepdim=False)
-            x1a_min = torch.amin(x1a, dim=(2, 3), keepdim=False)
-            x1b_min = torch.amin(x1b, dim=(2, 3), keepdim=False)
-
-            output = torch.cat(
-                (x1a_mean, x1b_mean, x1a_std, x1b_std, x1a_max, x1b_max, x1a_min, x1b_min), dim=1
-            )
-            return output
-        if self.stats_mode == "mean":
-            output = torch.cat((x1a_mean, x1b_mean), dim=1)
-            return output
-        raise ValueError(f"Unknown stats_mode: {self.stats_mode}")
+        if self.stats_mode not in _POOLING_STATS:
+            raise ValueError(f"Unknown stats_mode: {self.stats_mode}")
+        stats = _POOLING_STATS[self.stats_mode]
+        return torch.cat([stat(half, dim=(2, 3)) for stat in stats for half in (x1a, x1b)], dim=1)
 
 
-class _NormalizingDatasetView(Dataset):
-    """Wraps a benchmark dataset so ``__getitem__`` returns z-scored images.
+class _NormalizingDatasetView(Dataset[dict[str, Any]]):
+    """Wraps a benchmark dataset so ``__getitem__`` applies a normalization callable.
 
     Used by :class:`RCFBench` empirical mode so the patches sampled to seed
     the ZCA-whitened filter bank live in the same distribution as the inputs
     that :meth:`BenchModel.normalize_inputs` will produce at inference time.
     """
 
-    def __init__(self, base: Dataset, mean: torch.Tensor, std: torch.Tensor) -> None:
+    def __init__(
+        self,
+        base: Dataset[Any],
+        normalize: Callable[[torch.Tensor], torch.Tensor],
+    ) -> None:
         self._base = base
-        self._mean = mean.detach().view(-1, 1, 1).cpu().float()
-        self._std = std.detach().clamp_min(1e-8).view(-1, 1, 1).cpu().float()
+        self._normalize = normalize
 
     def __len__(self) -> int:
         return len(cast(Sized, self._base))
 
-    def __getitem__(self, index: int) -> dict:
+    @override
+    def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self._base[index]
         img = sample["image"].float()
         sample = dict(sample)
-        sample["image"] = (img - self._mean) / self._std
+        sample["image"] = self._normalize(img.unsqueeze(0)).squeeze(0)
         return sample
-
-
-class RCFBench(BenchModel):
-    """Wrapper for the existing :class:`RCF` implementation.
-
-    Modes:
-
-    - ``mode="gaussian"``: filters are drawn from a Gaussian; default
-      :meth:`BenchModel.normalize_inputs` (per-channel z-score) is applied
-      to inference inputs.
-    - ``mode="empirical"``: filters are sampled from ``dataset``.  To keep
-      the filter bank and inference inputs in the same distribution, the
-      passed dataset is wrapped so its samples are pre-normalized with the
-      same per-channel z-score this :class:`RCFBench` will use at inference.
-    """
-
-    def __init__(  # noqa: PLR0913 - public YAML options
-        self,
-        bands: list[BandSpec],
-        features: int = 512,
-        kernel_size: int = 3,
-        mode: str = "gaussian",
-        stats_mode: str = "mean",
-        seed: int | None = None,
-        dataset: Dataset | None = None,
-        **_kwargs,
-    ) -> None:
-        super().__init__(bands=bands, **_kwargs)
-        if mode == "empirical" and dataset is not None:
-            mean = torch.tensor([b.mean for b in self.bands], dtype=torch.float32)
-            std = torch.tensor([b.std for b in self.bands], dtype=torch.float32)
-            dataset = _NormalizingDatasetView(dataset, mean, std)
-        self.rcf = RCF(
-            in_channels=self.num_channels,
-            features=features,
-            kernel_size=kernel_size,
-            mode=mode,
-            stats_mode=stats_mode,
-            seed=seed,
-            dataset=dataset,
-        )
-
-    def _forward_patch_features(
-        self,
-        images: torch.Tensor,
-    ) -> torch.Tensor:
-        """Return RCF embeddings for already-normalized images."""
-        return self.rcf(images)
 
 
 @dataclass(frozen=True)
@@ -288,7 +230,7 @@ class RCFModelSettings:
     mode: str = "gaussian"
     stats_mode: str = "mean"
     seed: int | None = None
-    dataset: Dataset | None = None
+    dataset: Dataset[Any] | None = None
 
     def __post_init__(self) -> None:
         """Validate settings before constructing the filter bank."""
@@ -305,9 +247,65 @@ class RCFModelSettings:
         if self.mode == "empirical" and self.dataset is None:
             raise ValueError("dataset must be provided for empirical mode")
 
-    def build(self, bands: list[BandSpec], *, normalization: str = "bandspec_zscore") -> RCFBench:
+    def build(self, bands: list[BandSpec], *, normalization: str = "bandspec_zscore") -> "RCFBench":
         """Construct the wrapper these settings describe."""
         return RCFBench(bands=bands, normalization=normalization, **vars(self))
 
 
-RCFBench.validated_settings = RCFModelSettings
+class RCFBench(BenchModel):
+    """Wrapper for the existing :class:`RCF` implementation.
+
+    Modes:
+
+    - ``mode="gaussian"``: filters are drawn from a Gaussian; default
+      :meth:`BenchModel.normalize_inputs` (per-channel z-score) is applied
+      to inference inputs.
+    - ``mode="empirical"``: filters are sampled from ``dataset``.  To keep
+      the filter bank and inference inputs in the same distribution, the
+      passed dataset is wrapped so its samples are pre-normalized with the
+      same input normalization this :class:`RCFBench` will use at inference.
+
+    Args:
+        bands: Ordered :class:`BandSpec` list for the input channels.
+        features: Number of random convolutional features to extract.
+        kernel_size: Spatial size of the square convolution filters.
+        mode: Filter sampling mode (``"gaussian"`` or ``"empirical"``).
+        stats_mode: Spatial pooling statistics mode passed to :class:`RCF`.
+        seed: Optional random seed for filter sampling.
+        dataset: Optional dataset used to sample empirical patches when ``mode="empirical"``.
+        **_kwargs: Additional keyword arguments forwarded to :class:`BenchModel`.
+    """
+
+    validated_settings = RCFModelSettings
+
+    def __init__(  # noqa: PLR0913 - public YAML options
+        self,
+        bands: list[BandSpec],
+        features: int = 512,
+        kernel_size: int = 3,
+        mode: str = "gaussian",
+        stats_mode: str = "mean",
+        seed: int | None = None,
+        dataset: Dataset[Any] | None = None,
+        **_kwargs: Any,
+    ) -> None:
+        super().__init__(bands=bands, **_kwargs)
+        if mode == "empirical" and dataset is not None:
+            dataset = _NormalizingDatasetView(dataset, self.normalize_inputs)
+        self.rcf = RCF(
+            in_channels=self.num_channels,
+            features=features,
+            kernel_size=kernel_size,
+            mode=mode,
+            stats_mode=stats_mode,
+            seed=seed,
+            dataset=dataset,
+        )
+
+    @override
+    def _forward_patch_features(
+        self,
+        images: torch.Tensor,
+    ) -> torch.Tensor:
+        """Return RCF embeddings for already-normalized images."""
+        return self.rcf(images)

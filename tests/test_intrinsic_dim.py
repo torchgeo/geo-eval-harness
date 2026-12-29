@@ -1,9 +1,5 @@
 """Tests for intrinsic dimension and feature-spectrum metrics."""
 
-import logging
-import sys
-from importlib.util import find_spec
-from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -15,7 +11,6 @@ from geo_eval_harness.intrinsic_dim import (
     FEATURE_SPECTRUM_METRICS,
     DegenerateManifoldError,
     DegenerateSpectrumError,
-    _drop_zero_distance_rows,
     _load_estimator,
     _subsample,
     compute_feature_spectrum,
@@ -24,11 +19,6 @@ from geo_eval_harness.intrinsic_dim import (
 from tests.support.numerical import isolated_torch_rng as isolated_torch_rng
 
 pytestmark = pytest.mark.usefixtures("isolated_torch_rng")
-
-torchid_available = find_spec("torchid") is not None
-requires_torchid = pytest.mark.skipif(
-    not torchid_available, reason="torchid not installed (requires Python >=3.13)"
-)
 
 
 class TestDeviceSelection:
@@ -72,6 +62,7 @@ class TestDeviceSelection:
                 self.dimension_ = float(features.shape[1])
                 return self
 
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
         monkeypatch.setattr(torch.cuda, "is_available", lambda: available)
         monkeypatch.setattr(torch.cuda, "current_device", lambda: 1)
         monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
@@ -208,9 +199,8 @@ class TestFeatureSpectrum:
 
 
 class TestErrorHandling:
-    def test_unknown_estimator_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_unknown_estimator_raises(self) -> None:
         """Estimator lookup failure raises instead of writing NaN."""
-        monkeypatch.setitem(sys.modules, "torchid", SimpleNamespace(estimators=SimpleNamespace()))
         X = np.random.default_rng(0).normal(size=(100, 5)).astype(np.float32)
         with pytest.raises(ValueError, match="Unknown torchid estimator"):
             compute_intrinsic_dim(
@@ -231,46 +221,10 @@ class TestErrorHandling:
 
 
 class TestLoadEstimator:
-    @requires_torchid
     def test_known_estimator_returns_class(self) -> None:
         from torchid.estimators import TwoNN
 
         assert _load_estimator("TwoNN") is TwoNN
-
-    def test_missing_torchid_raises_import_error(self) -> None:
-        import builtins
-
-        real_import = builtins.__import__
-
-        def _mock(name, *a, **kw):
-            if name == "torchid":
-                raise ImportError("mocked")
-            return real_import(name, *a, **kw)
-
-        with (
-            mock.patch.object(builtins, "__import__", side_effect=_mock),
-            pytest.raises(ImportError, match="mocked"),
-        ):
-            _load_estimator("TwoNN")
-
-
-class TestDropZeroDistanceRows:
-    def test_no_duplicates_all_rows_kept(self) -> None:
-        X = torch.arange(20, dtype=torch.float32).reshape(10, 2)
-        out = _drop_zero_distance_rows(X)
-        torch.testing.assert_close(out, X)
-
-    def test_duplicate_neighbors_are_removed_without_losing_unique_rows(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        X = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [3.0, 0.0], [7.0, 0.0]])
-        with caplog.at_level(logging.INFO):
-            out = _drop_zero_distance_rows(X)
-        torch.testing.assert_close(out, X[[0, 3, 4]])
-        distances = torch.cdist(out, out)
-        distances.fill_diagonal_(float("inf"))
-        assert (distances.min(dim=1).values > 0).all()
-        assert "dropped 2 rows" in caplog.text
 
 
 class TestDegenerateManifoldError:
@@ -290,7 +244,6 @@ class TestDegenerateManifoldError:
             compute_intrinsic_dim(X, estimators=["NaNEst"], device="cpu", max_samples=None)
 
 
-@requires_torchid
 class TestRealTorchid:
     @staticmethod
     def _swiss_roll(n: int) -> np.ndarray:
@@ -327,14 +280,43 @@ class TestRealTorchid:
         for v in out.values():
             assert np.isfinite(v)
 
+    @pytest.mark.parametrize("transform", ["duplicated", "large_offset"])
+    def test_estimate_ignores_duplicates_and_offsets(self, transform: str) -> None:
+        X = self._uniform_cube(1000, d=4)
+        changed = np.repeat(X, 2, axis=0) if transform == "duplicated" else X + 1e4
+        expected, actual = (
+            compute_intrinsic_dim(x, estimators=["TwoNN"], device="cpu", max_samples=None)
+            for x in (X, changed)
+        )
+        assert actual["TwoNN"] == pytest.approx(expected["TwoNN"], abs=0.3)
+
+    def test_mind_ml_is_not_capped_at_ten_dimensions(self) -> None:
+        X = self._uniform_cube(2000, d=30)
+        out = compute_intrinsic_dim(X, estimators=["MiND_ML"], device="cpu", max_samples=None)
+        assert out["MiND_ML"] > 10
+
     def test_subsampling_determinism(self) -> None:
         X = self._uniform_cube(5000, d=3)
         a = compute_intrinsic_dim(X, estimators=["TwoNN"], device="cpu", max_samples=500, seed=7)
         b = compute_intrinsic_dim(X, estimators=["TwoNN"], device="cpu", max_samples=500, seed=7)
         assert a == b
 
-    @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
-    def test_cuda_path(self) -> None:
+    @pytest.mark.parametrize(
+        "device",
+        [
+            pytest.param(
+                "cuda",
+                marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable"),
+            ),
+            pytest.param(
+                "mps",
+                marks=pytest.mark.skipif(
+                    not torch.backends.mps.is_available(), reason="MPS unavailable"
+                ),
+            ),
+        ],
+    )
+    def test_accelerator_path(self, device: str) -> None:
         X = self._uniform_cube(500, d=3)
-        out = compute_intrinsic_dim(X, estimators=["TwoNN"], device="cuda", max_samples=None)
+        out = compute_intrinsic_dim(X, estimators=["TwoNN"], device=device, max_samples=None)
         assert np.isfinite(out["TwoNN"])

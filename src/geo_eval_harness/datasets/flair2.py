@@ -15,13 +15,12 @@ class FLAIR2(_V2Dataset):
     name = "flair2"
     task = "segmentation"
     num_classes = 13
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4049, "val": 1022, "test": 3022}
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # IGN BD ORTHO centre wavelengths (R/G/B/NIR); elevation is non-spectral.
+        # IGN BD ORTHO center wavelengths (R/G/B/NIR); elevation is non-spectral.
         BandSpec("aerial", "red", "red", mean=111.395, std=51.2846, min=0, max=255, wavelength_um=0.66),
         BandSpec("aerial", "green", "green", mean=115.788, std=45.1, min=0, max=255, wavelength_um=0.55),
         BandSpec("aerial", "blue", "blue", mean=106.896, std=44.4006, min=0, max=255, wavelength_um=0.48),

@@ -4,14 +4,17 @@ import importlib.util
 import logging
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
+from typing import override
 
 import torch
 import torch.nn as nn
 from timm.models.swin_transformer_v2 import WindowAttention as TimmSwinV2WindowAttention
 from torch.nn.utils import parametrize
 from torchvision.models.swin_transformer import ShiftedWindowAttention, ShiftedWindowAttentionV2
+
+from geo_eval_harness.config.schema import Adaptation, SegmentationConfig
 
 logger = logging.getLogger(__name__)
 
@@ -23,19 +26,23 @@ class _LoRAWeightDelta(nn.Module):
     timm's Swin V2 attention passes ``qkv.weight`` to ``F.linear`` (to add its q/v bias), and
     torch's fused Transformer kernels read ``linear1``/``linear2``/``out_proj`` weights directly,
     instead of calling those modules, so PEFT adapters, which wrap the module forward, never run.
-    A parametrization updates the weight wherever it is read. Initialisation matches PEFT's
+    A parametrization updates the weight wherever it is read. Initialization matches PEFT's
     default: Kaiming-uniform ``lora_A`` and zero ``lora_B``.
     """
 
     def __init__(self, weight: torch.Tensor, rank: int, alpha: float) -> None:
         super().__init__()
         out_features, in_features = weight.shape
-        options = {"device": weight.device, "dtype": weight.dtype}
-        self.lora_A = nn.Parameter(torch.empty(rank, in_features, **options))
-        self.lora_B = nn.Parameter(torch.zeros(out_features, rank, **options))
+        self.lora_A = nn.Parameter(
+            torch.empty(rank, in_features, device=weight.device, dtype=weight.dtype)
+        )
+        self.lora_B = nn.Parameter(
+            torch.zeros(out_features, rank, device=weight.device, dtype=weight.dtype)
+        )
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
         self.scaling = alpha / rank
 
+    @override
     def forward(self, weight: torch.Tensor) -> torch.Tensor:
         """Return the adapted weight."""
         return weight + (self.lora_B @ self.lora_A) * self.scaling
@@ -47,6 +54,9 @@ def lora_block_of(name: str) -> str | None:
     ``blocks.11.attn.qkv`` -> ``blocks.11``; ``stages.3.blocks.26.mlp.fc1`` ->
     ``stages.3.blocks.26``; ``features.7.1.mlp.0`` (Swin) -> ``features.7.1``.
     """
+    # Clay and CROMA store one block as an [attn, ff] pair: transformer.layers.<k>.<0 or 1>.
+    if pair := re.match(r"(.*\.)?transformer\.layers\.\d+(?=\.[01]\.)", name):
+        return pair[0]
     parts = name.split(".")
     ends = [i for i in range(len(parts) - 1) if parts[i].isdigit() and not parts[i + 1].isdigit()]
     return ".".join(parts[: ends[-1] + 1]) if ends else None
@@ -131,7 +141,7 @@ def apply_lora(
 
         exact_names = "|".join(re.escape(name) for name in peft_names)
         # PEFT annotates lora_alpha as int but computes the float scaling lora_alpha / r.
-        config = LoraConfig(r=rank, lora_alpha=alpha, target_modules=exact_names)  # type: ignore[arg-type]
+        config = LoraConfig(r=rank, lora_alpha=alpha, target_modules=exact_names)  # ty: ignore[invalid-argument-type]
         inject_adapter_in_model(config, root)
     for name in attention_names:
         module = linear[name]
@@ -144,6 +154,21 @@ def apply_lora(
     return sorted(linear)
 
 
+def apply_configured_lora(model: nn.Module, config: SegmentationConfig) -> None:
+    """Apply the LoRA adapters ``config`` asks for, if any."""
+    if config.adaptation is not Adaptation.LORA:
+        return
+    assert config.lora_rank is not None
+    assert config.lora_target_modules is not None
+    apply_lora(
+        model,
+        config.lora_target_modules,
+        config.lora_rank,
+        config.lora_alpha,
+        last_blocks=config.lora_last_blocks,
+    )
+
+
 def _is_lora_module(name: str, module: nn.Module) -> bool:
     return name.rpartition(".")[2].startswith("lora_") or isinstance(module, _LoRAWeightDelta)
 
@@ -154,7 +179,7 @@ def has_lora_adapters(model: nn.Module) -> bool:
 
 
 @contextmanager
-def merged_lora(model: nn.Module) -> Iterator[None]:
+def merged_lora(model: nn.Module) -> Generator[None, None, None]:
     """Fold LoRA updates into the backbone weights for inference, then unmerge them.
 
     Unmerged adapters add several small kernels per adapted layer to every forward pass; merged,
@@ -178,7 +203,7 @@ def merged_lora(model: nn.Module) -> Iterator[None]:
 def set_lora_train_mode(model: nn.Module) -> None:
     """Put LoRA adapter modules in train mode and every other module in eval mode.
 
-    Pretrained dropout, stochastic depth, and normalisation statistics then behave as at inference,
+    Pretrained dropout, stochastic depth, and normalization statistics then behave as at inference,
     so backbones differ only in their adapted weights during fine-tuning.
     """
     model.eval()

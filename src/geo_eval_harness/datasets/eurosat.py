@@ -1,8 +1,7 @@
 """EuroSAT and spatially disjoint EuroSAT splits from torchgeo."""
 
 from collections.abc import Callable
-from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar, override
 
 from torch.utils.data import Dataset
 from torchgeo.datasets import EuroSAT as TGEuroSAT
@@ -17,12 +16,13 @@ class EuroSAT(BenchDataset):
     13 Sentinel-2 spectral bands. Identical task and class set as
     :class:`~geo_eval_harness.datasets.MEurosat` (GeoBench V1) but loads
     data through :class:`torchgeo.datasets.EuroSAT`, so file layout and
-    download behaviour are managed by torchgeo.
+    download behavior are managed by torchgeo.
     """
 
     _tg_class: ClassVar[type[TGEuroSAT]] = TGEuroSAT
 
     name = "eurosat"
+    data_dir = "eurosat"
     task = "classification"
     num_classes = 10
     class_names: ClassVar[tuple[str, ...]] = (
@@ -37,10 +37,8 @@ class EuroSAT(BenchDataset):
         "River",
         "SeaLake",
     )
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 16200, "val": 5400, "test": 5400}
-    supports_partitions = False
 
     # Raw EuroSAT pixel statistics, separate from the GeoBench V1 subset's statistics.
     # fmt: off
@@ -61,26 +59,18 @@ class EuroSAT(BenchDataset):
     ]
     # fmt: on
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/eurosat")`` (torchgeo manages its own layout below).
-
-        :class:`EuroSATSpatial` shares the image archive; only split files differ.
-        """
-        return Path("data/eurosat")
-
+    @override
     def get_dataset(
         self,
         split: str,
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
-    ) -> Dataset:
+        transform: Callable[..., Any] | None = None,
+    ) -> Dataset[Any]:
         """Return the wrapped torchgeo dataset (``_tg_class``) for the split."""
         del partition
-        if split not in ("train", "val", "test"):
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        split = self.check_split(split)
         band_codes = tuple(spec.source_name for spec in self.select_band_specs(bands))
         return self._tg_class(
             root=str(self.data_root()),
@@ -99,4 +89,3 @@ class EuroSATSpatial(EuroSAT):
     _tg_class = TGEuroSATSpatial
 
     name = "eurosat-spatial"
-    split_sizes: ClassVar[dict[str, int]] = {"train": 16200, "val": 5400, "test": 5400}

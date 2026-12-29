@@ -7,7 +7,7 @@ from image-guided features instead of bilinearly upsampled ones. The AnyUp weigh
 
 The guidance image is built from the input's red, green, and blue bands, found by wavelength
 (or by name); inputs without them repeat the first band. Each image gets a 2-98 percentile stretch
-and ImageNet normalisation, so the raw input scale does not matter.
+and ImageNet normalization, so the raw input scale does not matter.
 """
 
 import logging
@@ -43,7 +43,7 @@ CHUNK_BUDGET = 2**26
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
-# Visible band centres (micrometres) accepted as red, green, blue. Blue starts above the coastal
+# Visible band centers (micrometers) accepted as red, green, blue. Blue starts above the coastal
 # aerosol bands at 0.443.
 _RGB_RANGES_UM = ((0.62, 0.70), (0.52, 0.60), (0.45, 0.52))
 _RGB_NAMES = (("red", "r", "b04"), ("green", "g", "b03"), ("blue", "b", "b02"))
@@ -70,7 +70,7 @@ def rgb_guidance_indices(bands: list[BandSpec]) -> tuple[int, int, int]:
 
 
 def anyup_guidance(images: torch.Tensor, rgb: tuple[int, int, int]) -> torch.Tensor:
-    """Return ImageNet-normalised guidance from a per-image 2-98 percentile stretch of ``rgb``."""
+    """Return ImageNet-normalized guidance from a per-image 2-98 percentile stretch of ``rgb``."""
     with torch.no_grad():
         guide = images[:, list(rgb)].float()
         flat = guide.flatten(1)
@@ -120,6 +120,10 @@ class AnyUpClassifier(nn.Module):
     cross-sample operations, so a batch whose attention exceeds ``ATTENTION_BUDGET`` runs in
     chunks of samples within ``CHUNK_BUDGET``, each recomputed in backward instead of storing
     its attention; batches within the budget run in one call as before.
+
+    Args:
+        classifier: Segmentation classifier module applied to upsampled features.
+        upsampler: Frozen AnyUp upsampler module.
     """
 
     def __init__(self, classifier: nn.Module, upsampler: nn.Module) -> None:
@@ -135,6 +139,7 @@ class AnyUpClassifier(nn.Module):
         self.upsampler.eval()
         return self
 
+    @override
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         """Return classifier logits at the guidance resolution."""
         if self.guidance is None:

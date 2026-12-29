@@ -1,10 +1,7 @@
 Datasets
 ========
 
-``geo-eval-harness`` supports two generations of GeoBench datasets — V1 and
-V2 — plus wrappers around torchgeo's standalone EuroSAT, NWPU-RESISC45, and UC Merced datasets, AID and Infra-Bench CLS (Hugging Face), HOTOSM building segmentation (Hugging Face), OpenEarthMap-SAR segmentation, the Open Cities AI Challenge building segmentation set, LoveDA land-cover segmentation (torchgeo), a LEVIR-CD post-image segmentation proxy, Sen1Floods11 hand-labelled flood-water segmentation (Sentinel-1 or Sentinel-2), BRIGHT post-event SAR building damage segmentation (Hugging Face), and OSCD post-image change segmentation (torchgeo). All datasets share the
-:class:`~geo_eval_harness.datasets.BenchDataset` interface and are
-registered by name so they can be selected without importing every loader.
+``geo-eval-harness`` supports two generations of GeoBench datasets — V1 and V2 — plus wrappers around torchgeo's standalone EuroSAT, NWPU-RESISC45, and UC Merced datasets, AID and Infra-Bench CLS (Hugging Face), the Landsat-Bench EuroSAT-L, BigEarthNet-L, and LC100-L classification datasets (Hugging Face), HOTOSM building segmentation (Hugging Face), OpenEarthMap-SAR segmentation, the Open Cities AI Challenge building segmentation set, LoveDA land-cover segmentation (torchgeo), Sen1Floods11 hand-labeled flood-water segmentation (Sentinel-1 or Sentinel-2), BRIGHT post-event SAR building damage segmentation (Hugging Face), OSCD post-image change segmentation (torchgeo), and PLANTEUR multi-temporal crop-type segmentation (Hugging Face, including leave-one-island-out splits). All datasets share the :class:`~geo_eval_harness.datasets.BenchDataset` interface and are registered by name so they can be selected without importing every loader.
 
 Commands that use ``docs/examples/`` paths run from the repository root. With an installed package, save the example YAML locally and pass that path to ``--config``.
 
@@ -12,7 +9,7 @@ Filesystem layout
 -----------------
 
 All data lives under ``./data/`` relative to the current working
-directory.  Paths are **fixed** — the runner does not honour environment
+directory.  Paths are **fixed** — the runner does not honor environment
 variables like ``GEOBENCH_ROOT``; if you keep data elsewhere, symlink
 ``data/`` to the real location.
 
@@ -28,10 +25,13 @@ variables like ``GEOBENCH_ROOT``; if you keep data elsewhere, symlink
      - Hugging Face ``calebrob6/geobenchv1-webdataset``
    * - ``geobench_v2``
      - ``data/geobenchv2/<name>/``
-     - Hugging Face ``aialliance/<name>``
+     - Hugging Face (usually ``aialliance/<name>``)
    * - ``eurosat``
      - ``data/eurosat/``
      - torchgeo's ``EuroSAT`` and ``EuroSATSpatial`` downloaders
+   * - ``eurosat-sar``, ``eurosat-sar-spatial``
+     - ``data/eurosat-sar/``
+     - Hugging Face ``wangyi111/EuroSAT-SAR`` and torchgeo's EuroSAT split lists
    * - ``resisc45``
      - ``data/resisc45/``
      - torchgeo's ``RESISC45`` downloader
@@ -41,6 +41,15 @@ variables like ``GEOBENCH_ROOT``; if you keep data elsewhere, symlink
    * - ``infrabench-cls``
      - ``data/infrabench_cls/``
      - Pinned Hugging Face tiles and GitHub spatial split, both checksum-verified
+   * - ``eurosat-l``
+     - ``data/eurosat-l/``
+     - Hugging Face ``isaaccorley/eurosat-l``, pinned commit + checksum-verified
+   * - ``bigearthnet-l``
+     - ``data/bigearthnet-l/``
+     - Hugging Face ``isaaccorley/bigearthnet-l``, pinned commit + checksum-verified
+   * - ``lc100-l``
+     - ``data/lc100-l/``
+     - Hugging Face ``isaaccorley/lc100-l``, pinned commit + checksum-verified
    * - ``open_cities``
      - ``data/open_cities/<city>/``
      - source.coop ``open-cities/ai-challenge`` tier 1, checksum-verified; masks built locally
@@ -56,10 +65,7 @@ variables like ``GEOBENCH_ROOT``; if you keep data elsewhere, symlink
      - Four checksum-verified DFC2025 Track I Zenodo archives
    * - ``loveda``
      - ``data/loveda/``
-     - torchgeo's ``LoveDA`` downloader (labelled ``Train.zip`` and ``Val.zip`` only)
-   * - ``levir-cd-post``
-     - ``data/levir-cd-post/``
-     - torchgeo's ``LEVIRCD`` downloader
+     - torchgeo's ``LoveDA`` downloader (labeled ``Train.zip`` and ``Val.zip`` only)
    * - ``sen1floods11-s1``, ``sen1floods11-s2``
      - ``data/sen1floods11/``
      - Public GCS bucket ``sen1floods11`` (v1.1) over HTTPS, checksum-verified per file
@@ -80,22 +86,23 @@ The :doc:`/api/cli` accepts one or more dataset names. Collection aliases are av
 
 .. code-block:: console
 
-   $ geo-eval-harness download m-eurosat burn_scars resisc45            # selected datasets
-   $ geo-eval-harness download geobench_v1                              # all six V1 datasets
-   $ geo-eval-harness download geobench_v1 --datasets m-eurosat         # V1 subset
+   $ geo-eval-harness download eurosat-spatial flair2                   # selected datasets
    $ geo-eval-harness download geobench_v2                              # default V2 set
-   $ geo-eval-harness download geobench_v2 --datasets benv2,burn_scars  # V2 subset
+   $ geo-eval-harness download geobench_v2 --datasets flair2            # V2 subset
    $ geo-eval-harness download eurosat                                  # torchgeo EuroSAT
+   $ geo-eval-harness download eurosat-sar                              # Sentinel-1 imagery and both splits
    $ geo-eval-harness download resisc45                                 # torchgeo RESISC45
    $ geo-eval-harness download aid                                      # isaaccorley/aid rehost
    $ geo-eval-harness download infrabench-cls
+   $ geo-eval-harness download eurosat-l                                # Landsat-Bench EuroSAT-L
+   $ geo-eval-harness download bigearthnet-l                            # Landsat-Bench BigEarthNet-L
+   $ geo-eval-harness download lc100-l                                  # Landsat-Bench LC100-L
    $ geo-eval-harness download open_cities                              # source.coop, ~34 GB
 
    $ geo-eval-harness download ucmerced                                 # torchgeo UC Merced
    $ geo-eval-harness download hotosm_buildings                         # HOTOSM VHR buildings
    $ geo-eval-harness download openearthmap-sar                         # OpenEarthMap-SAR
    $ geo-eval-harness download loveda                                   # torchgeo LoveDA
-   $ geo-eval-harness download levir-cd-post                            # LEVIR-CD post image
    $ geo-eval-harness download sen1floods11-s1                          # Sen1Floods11 (S1 + S2)
    $ geo-eval-harness download bright-post-sar                          # BRIGHT post-event SAR
    $ geo-eval-harness download oscd-post                                # torchgeo OSCD (post image)
@@ -211,30 +218,23 @@ The Sentinel-1 rasters mark no data with -9999 (stored wrapped as 55537) in part
 
 ``vv_vh`` is a dummy band: the VV/VH quotient of the dB values truncated to an integer, which is 0 for 97.7% of training pixels and carries almost no information. ``--bands all`` includes it. To leave it out, list the bands by name, for example ``--bands vv,vh`` for Sentinel-1 alone or ``--bands nir,green,blue,red,b02,b03,b04,b08,b05,b06,b07,b8a,b11,b12,b01,b09,vv,vh`` for every other band. It remains available for models that require a third SAR channel.
 
-V2 datasets are stored as a single ``.tortilla`` file each, hosted under
-``aialliance/<name>`` on the Hugging Face Hub. Download the selected datasets
-before running a benchmark, for example with
-``geo-eval-harness download geobench_v2 --datasets benv2,burn_scars``.
+V2 datasets are stored as ``.tortilla`` files on the Hugging Face Hub. Most come from ``aialliance/<name>``; ``forestnet`` comes from ``blumenstiel/geobench2-forestnet-clean``. Each ``.tortilla`` file carries per-sample metadata in a Parquet footer, readable with ``tacoreader.load(path)``. The available columns, such as ``lon``, ``lat``, or ``country``, vary by dataset. Download the selected datasets before running a benchmark, for example with ``geo-eval-harness download geobench_v2 --datasets benv2,burn_scars``.
 
 .. note::
 
    V1 and V2 share several CLI names but the underlying data are
    *different* datasets — different sensors, splits, label spaces, or
-   normalisation conventions:
+   normalization conventions:
 
    * ``m-bigearthnet`` (V1) — original BigEarthNet, 43-class
      **multilabel** scene tags, S2 Level-2A DN.
      ``benv2`` (V2) — BigEarthNet v2.0 with 19-class multilabel and
      stacked S1 + S2.
-   * ``m-so2sat`` (V1) — 18-band stack including LCZ context.
+   * ``m-so2sat`` (V1) — 8 S1 + 10 S2 bands.
      ``so2sat`` (V2) — 10 S2 + 2 S1 bands stored at reflectance scale.
-   * ``m-forestnet`` (V1) — Landsat-8 6-band uint8.
-     ``forestnet`` (V2) — the same Landsat-8 chips and split, repackaged
-     by GeoBench V2; the only pair here with identical data.
+   * ``m-forestnet`` (V1) uses the GEO-Bench Landsat-8 chips. ``forestnet`` (V2) uses the `clean ForestNet rebuild <https://huggingface.co/datasets/blumenstiel/geobench2-forestnet-clean>`__, which restores north-up imagery without the burned-in loss-region overlay. It retains the labels and split assignments and removes exact duplicates, leaving 4,201 training, 746 validation, and 807 test samples.
 
-   The leaderboard prefixes panel titles with ``GeoBench V1`` /
-   ``GeoBench V2`` so V1 and V2 results are never compared on the same
-   axis.
+To replace an older V2 ForestNet download, run ``geo-eval-harness download forestnet``. This does not change the V1 ``m-forestnet`` files.
 
 GeoBench V2 — segmentation
 --------------------------
@@ -246,10 +246,10 @@ CLI name             #cls   bands notes                                        C
 ``caffe``            4      3     grayscale SAR repeated as red/green/blue     :class:`~geo_eval_harness.datasets.CaFFe`
 ``cloudsen12``       4      12                                                 :class:`~geo_eval_harness.datasets.CloudSEN12`
 ``dynamic_earthnet`` 7      16    Planet + Sentinel-2; needs a Planet band     :class:`~geo_eval_harness.datasets.DynamicEarthNet`
-``flair2``           13     5     aerial + Sentinel-2                          :class:`~geo_eval_harness.datasets.FLAIR2`
+``flair2``           13     5     aerial RGB + NIR + elevation                 :class:`~geo_eval_harness.datasets.FLAIR2`
 ``fotw``             3      4     Fields of the World; unknown (3) ignored     :class:`~geo_eval_harness.datasets.FieldsOfTheWorld`
-``kuro_siwo``        4      3     SAR ``vv`` / ``vh`` + DEM (no RGB triplet)   :class:`~geo_eval_harness.datasets.KuroSiwo`
-``pastis``           20     16    Sentinel-2 + Sentinel-1 (multi-modal)        :class:`~geo_eval_harness.datasets.PASTIS`
+``kuro_siwo``        3      3     SAR ``vv`` / ``vh`` + DEM; no-data ignored   :class:`~geo_eval_harness.datasets.KuroSiwo`
+``pastis``           19     16    Sentinel-2 + Sentinel-1; void (19) ignored   :class:`~geo_eval_harness.datasets.PASTIS`
 ``spacenet2``        2      9     WorldView 8-band + pan                       :class:`~geo_eval_harness.datasets.SpaceNet2`
 ``spacenet7``        2      3                                                  :class:`~geo_eval_harness.datasets.SpaceNet7`
 ==================== ====== ===== ============================================ ==============================================================
@@ -264,15 +264,20 @@ CLI name                Class
 ======================= ============================================================================
 ``eurosat``             :class:`~geo_eval_harness.datasets.EuroSAT`  (torchgeo wrapper, random split)
 ``eurosat-spatial``     :class:`~geo_eval_harness.datasets.EuroSATSpatial`  (longitude-based split)
+``eurosat-sar``         :class:`~geo_eval_harness.datasets.EuroSATSAR`  (10-class land use, Sentinel-1)
+``eurosat-sar-spatial`` :class:`~geo_eval_harness.datasets.EuroSATSARSpatial`  (longitude-based split, Sentinel-1)
 ``resisc45``            :class:`~geo_eval_harness.datasets.RESISC45`  (45-class aerial scenes, RGB)
 ``aid``                 :class:`~geo_eval_harness.datasets.AID`  (30-class aerial scenes, RGB)
 ``infrabench-cls``       :class:`~geo_eval_harness.datasets.InfraBenchCLS` (13 infrastructure classes, S2 + S1)
+``eurosat-l``           :class:`~geo_eval_harness.datasets.EuroSATL`  (10-class land use, Landsat 8)
+``eurosat-l-spatial``   :class:`~geo_eval_harness.datasets.EuroSATLSpatial`  (longitude-based spatial split, Landsat 8)
+``bigearthnet-l``       :class:`~geo_eval_harness.datasets.BigEarthNetL`  (19-class multi-label, Landsat 8)
+``lc100-l``             :class:`~geo_eval_harness.datasets.LC100L`  (23-class global multi-label, Landsat 8)
 
 ``ucmerced``            :class:`~geo_eval_harness.datasets.UCMerced`  (21-class aerial land use, RGB)
 ``hotosm_buildings``    :class:`~geo_eval_harness.datasets.HOTOSMBuildings`  (building segmentation, RGB; trains on a fixed 5k subset, see below)
 ``openearthmap-sar``    :class:`~geo_eval_harness.datasets.OpenEarthMapSAR`  (land-cover segmentation, SAR)
 ``loveda``              :class:`~geo_eval_harness.datasets.LoveDA`  (land-cover segmentation, RGB)
-``levir-cd-post``       :class:`~geo_eval_harness.datasets.LEVIRCDPost`  (post-image change proxy, RGB)
 ``sen1floods11-s1``     :class:`~geo_eval_harness.datasets.Sen1Floods11S1`  (flood-water segmentation, S1 VV/VH dB)
 ``sen1floods11-s2``     :class:`~geo_eval_harness.datasets.Sen1Floods11S2`  (flood-water segmentation, S2 L1C)
 ``bright-post-sar``     :class:`~geo_eval_harness.datasets.BRIGHTPostSAR`  (building damage segmentation, SAR)
@@ -281,6 +286,8 @@ CLI name                Class
 ``planteur``            :class:`~geo_eval_harness.datasets.PLANTEUR`  (crop-type segmentation, S2 + S1, 12 months)
 ``planteur_loio_*``     ``PLANTEURLOIOGuadeloupe`` … ``PLANTEURLOIOMayotte``  (leave-one-island-out folds)
 ======================= ============================================================================
+
+``eurosat-sar`` pairs each of the 27,000 EuroSAT scenes with a 64 × 64 Sentinel-1 patch. Its scene assignments match ``eurosat``. The ``eurosat-sar-spatial`` variant uses the same patches and follows the longitude-based assignments of ``eurosat-spatial``. Each has 16,200 training, 5,400 validation, and 5,400 test scenes. Both return float32 backscatter in dB, ordered VV then VH, and use their own training scenes for normalization. See the `EuroSAT-SAR dataset card <https://huggingface.co/datasets/wangyi111/EuroSAT-SAR>`_.
 
 ``resisc45`` is 31,500 RGB scenes at 256x256 across 45 classes, on torchgeo's
 published 60/20/20 split.  It is the most-divergent benchmark in the GFM
@@ -298,7 +305,7 @@ than being silently omitted.
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model imagestats --dataset ucmerced --device cpu
+   $ geo-eval-harness run --model imagestats --dataset ucmerced --device cpu --output-dir outputs/dataset_smoke
 
 ``hotosm_buildings`` provides binary building segmentation on RGB imagery. See `HOTOSM buildings — segmentation`_ for its training subset, split definitions, download, and memory requirements.
 
@@ -306,7 +313,7 @@ than being silently omitted.
 
 The eight classes, in model output order, are bareland, grass/rangeland, pavement/developed space, road, tree, water, cropland/agricultural land, and building. Native labels ``1..8`` map to model classes ``0..7``; native ``0`` maps to ``255`` and is ignored in both training loss and mIoU. This deliberately differs from the official baseline, which trains a ninth background output but excludes it from foreground mIoU.
 
-Only the single ``sar`` band is installed and exposed. Training RGB is intentionally excluded because validation and test inputs are SAR-only. The default ``rgb`` selector resolves to ``sar``, following the grayscale dataset convention. For models that accept only Sentinel-1 polarisations, ``--bands vv`` or ``--bands vv,vh`` opts in to feeding the same ``sar`` channel under those names, with the same statistics; the source polarisation is not declared, so this is an adapter for comparison, not a physical match. The adapter emits raw float32 values in ``0..255`` units, without scaling, augmentation, or cropping. Dataset normalization uses statistics measured over all 4,333 native-resolution training SAR images; the runner owns resizing and the model owns normalization. The official baseline instead scales bytes to ``[0, 1]`` and uses random 512-pixel training crops.
+Only the single ``sar`` band is installed and exposed. Training RGB is intentionally excluded because validation and test inputs are SAR-only. The default ``rgb`` selector resolves to ``sar``, following the grayscale dataset convention. For models that accept only Sentinel-1 polarizations, ``--bands vv`` or ``--bands vv,vh`` opts in to feeding the same ``sar`` channel under those names, with the same statistics; the source polarization is not declared, so this is an adapter for comparison, not a physical match. The adapter emits raw float32 values in ``0..255`` units, without scaling, augmentation, or cropping. Dataset normalization uses statistics measured over all 4,333 native-resolution training SAR images; the runner owns resizing and the model owns normalization. The official baseline instead scales bytes to ``[0, 1]`` and uses random 512-pixel training crops.
 
 .. code-block:: text
 
@@ -327,7 +334,7 @@ Membership is fixed, paired by basename, and ordered numerically. Missing or une
 
    $ geo-eval-harness download openearthmap-sar
    $ geo-eval-harness run --config docs/examples/openearthmap-sar-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/openearthmap-sar-run.yaml
+   $ geo-eval-harness run --config docs/examples/openearthmap-sar-run.yaml --output-dir outputs/dataset_smoke
 
 The :download:`example config </examples/openearthmap-sar-run.yaml>` uses a randomly initialized ResNet-18 with a linear segmentation head as a no-weight-download smoke configuration, not a published accuracy baseline.
 
@@ -337,33 +344,11 @@ Geography is read from SAR GeoTIFF headers without requiring label files. The re
 
 Sources and attribution: `OpenEarthMap-SAR <https://github.com/cliffbb/OpenEarthMap-SAR>`__, the `official DFC2025 baseline <https://github.com/cliffbb/DFC2025-OEM-SAR-Baseline>`__, and the `dataset paper <https://arxiv.org/abs/2501.10891v2>`__. Zenodo identifies the Umbra Open Data Program SAR imagery as CC BY 4.0. Optical-source and label licensing varies by source; consult the release and source-specific terms rather than treating the whole installed benchmark as uniformly CC BY 4.0.
 
-``levir-cd-post`` is a **single-image proxy task, not change detection**: each sample is a tile of the LEVIR-CD *post* image (``B``), segmented against the building-change mask (the Fields of the World ``image_b`` precedent). The pre image is never loaded, so scores are **not comparable to published LEVIR-CD change-detection F1**. The ``-post`` suffix keeps ``levir-cd`` free for a future bi-temporal variant.
+``sen1floods11-s1`` and ``sen1floods11-s2`` are the **446 hand-labeled** chips of Sen1Floods11 v1.1 (Bonafilia et al., CVPRW 2020), seen through two sensors: Sentinel-1 GRD backscatter (``vv``, ``vh``; float32 dB, ``unit="db"``) or all 13 Sentinel-2 L1C bands (``b01``..``b12``, ``b8a``; int16 top-of-atmosphere reflectance x 10\ :sup:`4`, so the unit is detected as S2 DN). Both ids share the official ``flood_handlabeled`` splits, **252 training, 89 validation (``valid``), and 90 test** chips, and exactly the same masks, so S1 and S2 results are directly comparable. The 15-chip Bolivia hold-out and the 4,385 weakly labeled chips are not used. Chips are **512 x 512** pixels in EPSG:4326 at about 10 m and are not tiled; the runner resizes them.
 
-LEVIR-CD has the official **445 / 64 / 128** train/val/test images (Google Earth RGB, **0.5 m**, **1024 x 1024**). Each image is cut into 16 non-overlapping **256 x 256** tiles at native resolution (**7,120 / 1,024 / 2,048** tiles), ordered by image, row and column, before the runner resizes them. Classes are 0 = no change and 1 = change; as in torchgeo, every non-zero mask value is change, so there are no ignore pixels. Change covers only **4.6 / 4.2 / 5.1 %** of train/val/test pixels, so read the reported mIoU against the all-no-change baseline of about 0.475 on test. Dataset normalization uses statistics from the training tiles of the ``aerial`` red/green/blue bands (raw ``0..255``).
+Classes are 0 (not water) and 1 (water). Native ``-1`` (no data, mostly clouds) maps to ``255``. Pixels where Sentinel-1 is not finite or all Sentinel-2 bands are zero (scene-edge fill) also map to ``255`` for **both** ids: 26,037 / 20,571 / 73,408 otherwise-labeled train/val/test pixels. Non-finite Sentinel-1 values are replaced with the band's training mean, so the S1 dataset only emits finite values. Normalization statistics are measured on the training split over valid (non-``255``) pixels only.
 
-.. code-block:: text
-
-   data/levir-cd-post/
-     A/       pre images (downloaded but unused)
-     B/       train_1.png ... train_445.png, val_1.png ... val_64.png, test_1.png ... test_128.png
-     label/   change masks with the same names
-     train.zip  val.zip  test.zip
-
-.. code-block:: console
-
-   $ geo-eval-harness download levir-cd-post
-   $ geo-eval-harness run --config docs/examples/levir-cd-post-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/levir-cd-post-run.yaml
-
-The download uses torchgeo's ``LEVIRCD`` (2.5 GB of MD5-verified archives from a pinned Hugging Face commit, about 4.7 GB on disk after extraction) and then checks the exact split membership. The :download:`example config </examples/levir-cd-post-run.yaml>` is a randomly initialized ResNet-18 smoke configuration, not an accuracy baseline. The images are not georeferenced.
-
-Sources and attribution: `LEVIR-CD <https://justchenhao.github.io/LEVIR/>`__ and the `dataset paper <https://doi.org/10.3390/rs12101662>`__ (Chen & Shi, *Remote Sensing* 12(10):1662, 2020). The dataset is distributed for academic research only; imagery is from Google Earth and subject to Google's terms.
-
-``sen1floods11-s1`` and ``sen1floods11-s2`` are the **446 hand-labelled** chips of Sen1Floods11 v1.1 (Bonafilia et al., CVPRW 2020), seen through two sensors: Sentinel-1 GRD backscatter (``vv``, ``vh``; float32 dB, ``unit="db"``) or all 13 Sentinel-2 L1C bands (``b01``..``b12``, ``b8a``; int16 top-of-atmosphere reflectance x 10\ :sup:`4`, so the unit is detected as S2 DN). Both ids share the official ``flood_handlabeled`` splits, **252 training, 89 validation (``valid``), and 90 test** chips, and exactly the same masks, so S1 and S2 results are directly comparable. The 15-chip Bolivia hold-out and the 4,385 weakly labelled chips are not used. Chips are **512 x 512** pixels in EPSG:4326 at about 10 m and are not tiled; the runner resizes them.
-
-Classes are 0 (not water) and 1 (water). Native ``-1`` (no data, mostly clouds) maps to ``255``. Pixels where Sentinel-1 is not finite or all Sentinel-2 bands are zero (scene-edge fill) also map to ``255`` for **both** ids: 26,037 / 20,571 / 73,408 otherwise-labelled train/val/test pixels. Non-finite Sentinel-1 values are replaced with the band's training mean, so the S1 dataset only emits finite values. Normalization statistics are measured on the training split over valid (non-``255``) pixels only.
-
-Label quality: about 13% of pixels are no data and about 10% of the valid pixels are water (9.5 / 11.0 / 12.5% in train/val/test). One training, three validation, and one test chip are entirely no data; they are kept because they are part of the official membership and contribute nothing to the scores. An independent visual inspection (Arshad, MSc thesis, University of Twente, 2026) found the hand labels sufficiently accurate; its ~35% error rate concerns the weak labels, which are excluded here. Otsu thresholding of S1 agrees with the hand labels at only about 0.5 IoU, so S1-only models have a lower ceiling than S2. The splits are random chips from the same 10 flood events, so they are spatially correlated and overstate generalisation. Also report the water-class IoU, not only mIoU. The protocol (train, val, and test on hand labels, as in PANGAEA and TerraTorch) differs from the original paper, which trains on weak labels and tests on all 446 hand-labelled chips, so the numbers are not comparable.
+Label quality: about 13% of pixels are no data and about 10% of the valid pixels are water (9.5 / 11.0 / 12.5% in train/val/test). One training, three validation, and one test chip are entirely no data; they are kept because they are part of the official membership and contribute nothing to the scores. An independent visual inspection (Arshad, MSc thesis, University of Twente, 2026) found the hand labels sufficiently accurate; its ~35% error rate concerns the weak labels, which are excluded here. Otsu thresholding of S1 agrees with the hand labels at only about 0.5 IoU, so S1-only models have a lower ceiling than S2. The splits are random chips from the same 10 flood events, so they are spatially correlated and overstate generalization. Also report the water-class IoU, not only mIoU. The protocol (train, val, and test on hand labels, as in PANGAEA and TerraTorch) differs from the original paper, which trains on weak labels and tests on all 446 hand-labeled chips, so the numbers are not comparable.
 
 .. code-block:: text
 
@@ -381,7 +366,7 @@ Membership follows the official CSVs; missing files and CSVs with the wrong chip
 
    $ geo-eval-harness download sen1floods11-s1
    $ geo-eval-harness run --config docs/examples/sen1floods11-s1-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/sen1floods11-s1-run.yaml
+   $ geo-eval-harness run --config docs/examples/sen1floods11-s1-run.yaml --output-dir outputs/dataset_smoke
 
 Either id downloads the shared data: the 1,293 TIFFs referenced by the three split CSVs plus the CSVs, about **1.7 GB**, from ``https://storage.googleapis.com/sen1floods11/v1.1/`` over plain HTTPS (no ``gsutil``). Upstream publishes no checksums, so each file is verified against the packaged ``checksums/sen1floods11.sha256`` manifest. Re-running the download re-hashes local files and fetches only missing or corrupt ones. The :download:`example config </examples/sen1floods11-s1-run.yaml>` uses a randomly initialized ResNet-18 with a linear segmentation head as a no-weight-download smoke configuration, not a published accuracy baseline; :download:`sen1floods11-s2-run.yaml </examples/sen1floods11-s2-run.yaml>` is the S2 equivalent.
 
@@ -391,11 +376,11 @@ Sources and attribution: `Sen1Floods11 <https://github.com/cloudtostreet/Sen1Flo
 
 ``bright-post-sar`` is four-class building damage segmentation from very-high-resolution **post-event SAR only**, taken from BRIGHT (Chen et al., 2025), the dataset of IEEE GRSS DFC 2025 Track II. It covers 14 disasters (earthquakes, floods, hurricanes, wildfires, volcanoes, explosions, and a conflict) with Capella and Umbra X-band SAR at **0.3-0.6 m** GSD. The pre-event optical images are not used or installed.
 
-It uses the authors' ``standard_ML`` split, which the BRIGHT maintainers recommend now that the contest is over: **2,918 training, 450 validation, and 878 test** tiles, with every event present in every split (event-stratified, not event-held-out). The memberships are packaged with the harness, copied and sorted from ``bda_benchmark/dataset/splitname/standard_ML`` of the `BRIGHT repository <https://github.com/ChenHongruixuan/BRIGHT>`__ at commit ``59269142``. All three splits are labelled. The test split contains torchgeo's ``BRIGHTDFC2025`` ``val`` (contest holdout) split; torchgeo's ``test`` split (contest validation, whose labels are now public) is part of this validation split.
+It uses the authors' ``standard_ML`` split, which the BRIGHT maintainers recommend now that the contest is over: **2,918 training, 450 validation, and 878 test** tiles, with every event present in every split (event-stratified, not event-held-out). The memberships are packaged with the harness, copied and sorted from ``bda_benchmark/dataset/splitname/standard_ML`` of the `BRIGHT repository <https://github.com/ChenHongruixuan/BRIGHT>`__ at commit ``59269142``. All three splits are labeled. The test split contains torchgeo's ``BRIGHTDFC2025`` ``val`` (contest holdout) split; torchgeo's ``test`` split (contest validation, whose labels are now public) is part of this validation split.
 
 Classes are 0 background, 1 intact, 2 damaged, and 3 destroyed, kept as native labels; no pixel is ignored. Training pixels are 86.0% background, 11.7% intact, 1.5% damaged, and 0.9% destroyed; validation and test are similar.
 
-Images are single-band ``uint8`` amplitude (display-scaled, not calibrated backscatter) at **1024 x 1024** pixels, exposed as one ``sar`` band in raw float32 ``0..255`` units; the default ``rgb`` selector resolves to ``sar``. The polarisation is not recorded in the files, so the band has no ``vv``/``hh`` alias and no ``unit``. Zero is the swath fill value (12.5% of training pixels). It is kept as input, and its labels are kept, because labelled buildings overlap it. Dataset normalization uses statistics over all 2,918 native-resolution training images, zeros included. The runner owns resizing; tiles are not cropped.
+Images are single-band ``uint8`` amplitude (display-scaled, not calibrated backscatter) at **1024 x 1024** pixels, exposed as one ``sar`` band in raw float32 ``0..255`` units; the default ``rgb`` selector resolves to ``sar``. The polarization is not recorded in the files, so the band has no ``unit`` and is exposed as ``vv``/``vh`` only on request (below). Zero is the swath fill value (12.5% of training pixels). It is kept as input, and its labels are kept, because labeled buildings overlap it. Dataset normalization uses statistics over all 2,918 native-resolution training images, zeros included. For models that accept only Sentinel-1 polarizations, ``--bands vv`` or ``--bands vv,vh`` opts in to feeding the same ``sar`` channel under those names, with the same statistics, as for ``openearthmap-sar``; this is an adapter for comparison, not a physical match. The runner owns resizing; tiles are not cropped.
 
 ``bright-post-sar-rgb`` serves the same SAR tile as three identical ``red``/``green``/``blue`` channels, using sensor ``aerial``, no wavelengths, and the SAR statistics for each channel (mean 56.8231, std 45.8553). Both the default ``rgb`` selector and ``all`` select all three; explicit band names select fewer copies. This pseudo-RGB representation lets models use their RGB input paths; it is not optical imagery. Tiles, masks, split memberships, geography, and the installation below are identical to ``bright-post-sar``. Download once with ``geo-eval-harness download bright-post-sar``, then select ``--dataset bright-post-sar-rgb`` for evaluation. The two dataset ids distinguish result rows and run hashes.
 
@@ -412,7 +397,7 @@ Missing files, invalid raster dimensions or dtypes, and labels outside ``0..3`` 
 
    $ geo-eval-harness download bright-post-sar
    $ geo-eval-harness run --config docs/examples/bright-post-sar-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/bright-post-sar-run.yaml
+   $ geo-eval-harness run --config docs/examples/bright-post-sar-run.yaml --output-dir outputs/dataset_smoke
 
 The :download:`example config </examples/bright-post-sar-run.yaml>` uses a randomly initialized ResNet-18 with a linear segmentation head as a smoke configuration that downloads no weights; it is not an accuracy baseline.
 
@@ -420,13 +405,13 @@ The downloader fetches ``post-event.zip`` (3.29 GB) and ``target.zip`` (48 MB) f
 
 Geography is read from the post-event GeoTIFF headers; all 4,246 tiles are georeferenced.
 
-Sources and attribution: the `BRIGHT paper <https://essd.copernicus.org/articles/17/6217/2025/>`__ (Chen et al., Earth System Science Data 17, 2025) and the `BRIGHT repository <https://github.com/ChenHongruixuan/BRIGHT>`__. The SAR images come from the Capella Open Data Gallery and the Umbra Open Data Program under CC BY 4.0. The labels carry the licence of each event's optical imagery, which is mostly Maxar Open Data under CC BY-NC 4.0. Check these terms before any non-research use.
+Sources and attribution: the `BRIGHT paper <https://essd.copernicus.org/articles/17/6217/2025/>`__ (Chen et al., Earth System Science Data 17, 2025) and the `BRIGHT repository <https://github.com/ChenHongruixuan/BRIGHT>`__. The SAR images come from the Capella Open Data Gallery and the Umbra Open Data Program under CC BY 4.0. The labels carry the license of each event's optical imagery, which is mostly Maxar Open Data under CC BY-NC 4.0. Check these terms before any non-research use.
 
-``oscd-post`` poses the Onera Satellite Change Detection dataset (OSCD; Caye Daudt et al., IGARSS 2018) as **single-image binary segmentation of the post-change image**. Each of the 24 cities has a Sentinel-2 **Level-1C** image pair and a pixel-level urban change map. Only the later image is used. There is no bi-temporal input, so a model must recognise new construction from appearance alone, and scores are not comparable with published change-detection results on OSCD.
+``oscd-post`` poses the Onera Satellite Change Detection dataset (OSCD; Caye Daudt et al., IGARSS 2018) as **single-image binary segmentation of the post-change image**. Each of the 24 cities has a Sentinel-2 **Level-1C** image pair and a pixel-level urban change map. Only the later image is used. There is no bi-temporal input, so a model must recognize new construction from appearance alone, and scores are not comparable with published change-detection results on OSCD.
 
 * **Splits (by city).** ``test`` is the 10 official test cities. ``val`` is three of the 14 official training cities, ``cupertino``, ``rennes``, and ``saclay_e``, drawn with ``sorted(random.Random(0).sample(sorted(official_train), 3))``. ``train`` is the remaining 11.
 * **Tiles.** Cities range from 241 to 1180 px a side, all at 10 m, so they are tiled rather than resized. Each city is cut row-major into 256 x 256 tiles (2.56 km), giving **119 / 31 / 69** train/val/test tiles. The last tile in each row and column is shifted inward to end at the image border, so it shows real imagery instead of padding. The part of it that overlaps the previous tile is masked ``255``, so every pixel is scored exactly once; this is about a third of all tile pixels. Only norcia, which is 241 px tall, is zero-padded, and its padded pixels are also ``255``.
-* **Labels.** These come from ``<city>-cm.tif``, where native ``1`` = no change and ``2`` = change. They map to classes ``0`` (no change) and ``1`` (change). The ``cm.png`` previews are not used because the aguasclaras PNG is anti-aliased. Change covers 2.4 % / 2.0 % / 5.2 % of the labelled train/val/test pixels.
+* **Labels.** These come from ``<city>-cm.tif``, where native ``1`` = no change and ``2`` = change. They map to classes ``0`` (no change) and ``1`` (change). The ``cm.png`` previews are not used because the aguasclaras PNG is anti-aliased. Change covers 2.4 % / 2.0 % / 5.2 % of the labeled train/val/test pixels.
 * **Bands.** All 13 bands come from the authors' ``imgs_2_rect`` stacks, which are resampled to 10 m: ``b01`` ... ``b12`` and ``b8a``. The cirrus band ``b10`` is included because the data is L1C; models that do not use cirrus drop it through band mapping. ``rgb`` is ``b04, b03, b02``.
 * **Values and normalization.** Values are raw L1C digital numbers (reflectance x 10\ :sup:`4`) as float32. A few edge pixels of the 20 m and 60 m bands are 0 from the resampling and are kept. Dataset normalization uses statistics over every pixel of the 11 training cities.
 * **L1C models.** ``BandSpec`` has no processing-level field, so select an L1C model variant explicitly, for example ``terrafm/base_s2_l1c``.
@@ -439,7 +424,7 @@ The data is torchgeo's ``OSCD`` layout under ``data/oscd-post/``. Only ``<city>/
 
    $ geo-eval-harness download oscd-post
    $ geo-eval-harness run --config docs/examples/oscd-post-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/oscd-post-run.yaml
+   $ geo-eval-harness run --config docs/examples/oscd-post-run.yaml --output-dir outputs/dataset_smoke
 
 The :download:`example config </examples/oscd-post-run.yaml>` uses a randomly initialized ResNet-18 with a linear head as a no-weight-download smoke test. The download is about 490 MB. torchgeo verifies the SHA-256 digests and extracts the archives, which leaves 1.2 GB on disk.
 
@@ -488,7 +473,7 @@ The chips and their train/val/test assignment are fixed in the packaged ``open_c
 
 The default training partition is a fixed 10,000-chip subset: the sorted first 10,000 entries of ``numpy.random.default_rng(0).permutation(76818)``. This is exactly the ``train-n10000-s0`` subset of the training-budget study, independent of the training seed. The packaged ``open_cities_train_10k.csv.gz`` pins the train rows and chip IDs with a SHA-256 checksum; loading also checks chip identities against the full index. ``scripts/generate_open_cities_subset.py`` reproduces the manifest. ``--partition full`` restores all 76,818 training chips; validation and test remain complete for both partitions.
 
-``geo-eval-harness download open_cities`` fetches the 31 scenes and their label GeoJSONs (about 34 GB) from source.coop and verifies them against packaged SHA-256 checksums. The imagery is kept byte-identical. The download then rasterises one mask GeoTIFF per scene on the same pixel grid, with 0 for background, 1 for building, and 255 where the image is transparent or black, which the loss and metrics ignore. Normalization statistics exclude these nodata pixels.
+``geo-eval-harness download open_cities`` fetches the 31 scenes and their label GeoJSONs (about 34 GB) from source.coop and verifies them against packaged SHA-256 checksums. The imagery is kept byte-identical. The download then rasterizes the indexed chips of each scene into a mask GeoTIFF on the same pixel grid, with 0 for background, 1 for building, and 255 where the image is transparent or black, which the loss and metrics ignore. Normalization statistics exclude these nodata pixels.
 
 A label audit against Google and Microsoft building footprints found the tier-1 labels well aligned with the imagery, while the Dar es Salaam scenes miss about 5% of buildings. In addition, Monrovia scenes ``207cc7`` and ``401175`` are stored in UTM zone 36N instead of 29N, so their ground pixels are not square. Labels are ODbL 1.0; the imagery is CC BY 4.0 or ODbL depending on the scene.
 
@@ -510,16 +495,16 @@ The classes, in model output order, are background, building, road, water, barre
 
    $ geo-eval-harness download loveda
    $ geo-eval-harness run --config docs/examples/loveda-run.yaml --dry-run
-   $ geo-eval-harness run --config docs/examples/loveda-run.yaml
+   $ geo-eval-harness run --config docs/examples/loveda-run.yaml --output-dir outputs/dataset_smoke
 
-The download fetches the MD5-verified ``Train.zip`` (4.0 GB) and ``Val.zip`` (2.4 GB) from `Zenodo record 5706578 <https://zenodo.org/records/5706578>`__ through torchgeo and needs about 13 GB of disk. The unlabelled ``Test.zip`` is not downloaded. The :download:`example config </examples/loveda-run.yaml>` is a no-weight-download smoke configuration, not an accuracy baseline.
+The download fetches the MD5-verified ``Train.zip`` (4.0 GB) and ``Val.zip`` (2.4 GB) from `Zenodo record 5706578 <https://zenodo.org/records/5706578>`__ through torchgeo and needs about 13 GB of disk. The unlabeled ``Test.zip`` is not downloaded. The :download:`example config </examples/loveda-run.yaml>` is a no-weight-download smoke configuration, not an accuracy baseline.
 
-Sources and attribution: the `LoveDA repository <https://github.com/Junjue-Wang/LoveDA>`__ and `paper <https://arxiv.org/abs/2110.08733>`__. The repository states CC BY-NC-SA 4.0 (no commercial use), while the Zenodo record is labelled CC BY 4.0; follow the more restrictive terms.
+Sources and attribution: the `LoveDA repository <https://github.com/Junjue-Wang/LoveDA>`__ and `paper <https://arxiv.org/abs/2110.08733>`__. The repository states CC BY-NC-SA 4.0 (no commercial use), while the Zenodo record is labeled CC BY 4.0; follow the more restrictive terms.
 
 PLANTEUR — segmentation
 -----------------------
 
-``planteur`` is crop-type segmentation in France's overseas territories (Guadeloupe, Martinique, Guyane, Réunion, Mayotte and Saint-Martin), the tropical counterpart to PASTIS. It has 2,750 patches of 128x128 px at 10 m with twelve 2019 monthly mosaics of Sentinel-2 L2A (12 bands) and Sentinel-1 RTC (``vv``, ``vh``), whose linear backscatter the download converts to dB as in PASTIS (no-data zeros become -100 dB), labelled from the French Land Parcel Identification System (RPG 2019) into 8 classes: Background, Meadow, Fruits/vegetables/flowers, Orchard, Sugarcane, Banana, Pineapple and Tropical tuber. Crops outside that taxonomy are void (255) and ignored. It uses the official spatial-block, territory-stratified 1,896 / 411 / 443 split. ``geo-eval-harness download planteur`` fetches the pinned monthly mosaics and labels (17 GB), stacks them into memory-mapped per-split arrays, verifies them against the bundled checksums, and deletes the per-patch files. As with ``pastis``, ``--time-steps`` selects evenly spaced months (``(T, C, H, W)``); without it each sample is the first month (``(C, H, W)``). Data: ODC-BY, https://huggingface.co/datasets/allenai/planteur-benchmark.
+``planteur`` is crop-type segmentation in France's overseas territories (Guadeloupe, Martinique, Guyane, Réunion, Mayotte and Saint-Martin), the tropical counterpart to PASTIS. It has 2,750 patches of 128x128 px at 10 m with twelve 2019 monthly mosaics of Sentinel-2 L2A (12 bands) and Sentinel-1 RTC (``vv``, ``vh``), whose linear backscatter the download converts to dB as in PASTIS (no-data zeros become -100 dB), labeled from the French Land Parcel Identification System (RPG 2019) into 8 classes: Background, Meadow, Fruits/vegetables/flowers, Orchard, Sugarcane, Banana, Pineapple and Tropical tuber. Crops outside that taxonomy are void (255) and ignored. It uses the official spatial-block, territory-stratified 1,896 / 411 / 443 split. ``geo-eval-harness download planteur`` fetches the pinned monthly mosaics and labels (17 GB), stacks them into memory-mapped per-split arrays, verifies them against the bundled checksums, and deletes the per-patch files. As with ``pastis``, ``--time-steps`` selects evenly spaced months (``(T, C, H, W)``); without it each sample is the first month (``(C, H, W)``). Data: ODC-BY, https://huggingface.co/datasets/allenai/planteur-benchmark.
 
 The five leave-one-island-out folds, ``planteur_loio_guadeloupe``, ``planteur_loio_martinique``, ``planteur_loio_guyane``, ``planteur_loio_reunion`` and ``planteur_loio_mayotte``, read the same downloaded arrays. Each fold tests on every patch of its held-out territory (735, 550, 506, 813 and 140 patches) and trains and validates on the other territories, following the release's ``splits/loio.json``. The LOIO train and val splits share 0.1° blocks, so val scores are optimistic, while test never shares a block with them. Saint-Martin stays in train for every fold. Band statistics come from the default train split, which includes every island, so they are not held out for a fold.
 
@@ -527,13 +512,17 @@ Selecting datasets
 ------------------
 
 Repeat ``--dataset`` for multiple selections, or use ``--dataset all`` to
-evaluate every registered dataset. YAML accepts ``datasets: [m-eurosat, caffe]``:
+evaluate every registered dataset. YAML accepts ``datasets: [eurosat-spatial, flair2]``:
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset m-eurosat
-   $ geo-eval-harness run --model timm/resnet18 --dataset burn_scars --dataset pastis --dataset flair2
-   $ geo-eval-harness run --model timm/resnet18 --dataset all
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --output-dir outputs/examples
+   $ geo-eval-harness run --model timm/resnet18 --dataset burn_scars --dataset pastis --dataset flair2 --output-dir outputs/examples
+   $ geo-eval-harness run --model timm/resnet18 --dataset all --output-dir outputs/examples
+
+For classification datasets, a single-label sample's ``label`` is an integer index into ``class_names``; for multilabel datasets it is a multi-hot vector of length ``num_classes``.
+
+To check whether a dataset has coordinates, see :doc:`/api/geography`: ``geo_eval_harness.geography.NO_GEO`` lists the datasets without them, and the ``reason`` field of :func:`~geo_eval_harness.geography.load_geography` explains why.
 
 Bands selection
 ---------------
@@ -556,7 +545,7 @@ distinguishable.
 .. code-block:: console
 
    $ # All 13 Sentinel-2 bands on EuroSAT with a pretrained timm ResNet-18
-   $ geo-eval-harness run --model timm/resnet18 --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model timm/resnet18 --dataset eurosat-spatial --bands all --output-dir outputs/examples
 
 Multi-modality (V2)
 -------------------
@@ -572,26 +561,24 @@ per-modality tensors are concatenated into a single ``image`` key. With ``--time
 Model compatibility
 ^^^^^^^^^^^^^^^^^^^
 
+Every optical band declares its sensor's center wavelength in ``wavelength_um``; PlanetScope values are approximate across Dove generations. Sentinel-1 and other SAR bands, elevation, and the pseudo-RGB SAR channels of ``caffe`` and ``bright-post-sar-rgb`` have none.
+
 * :doc:`timm <models>` wrappers rebuild the input conv for any
   ``num_channels``.
 * :class:`~geo_eval_harness.models.RCFBench` and
   :class:`~geo_eval_harness.models.ImageStatsBench` are band-agnostic.
-* The torchgeo RGB-only wrappers hold fixed-channel pretrained weights
-  and don't currently adapt to non-RGB inputs — see
-  `#16 <https://github.com/torchgeo/geo-eval-harness/issues/16>`__.
+* The torchgeo ResNet, Swin, and EarthLoc wrappers adapt an RGB checkpoint's input convolution to the selected band count. Sentinel-1 and Sentinel-2 checkpoints select their pretraining bands by name, and Scale-MAE requires ``red``, ``green``, ``blue`` in that order.
 * :class:`~geo_eval_harness.models.TorchGeoDOFABench` resolves one wavelength per selected band from ``BandSpec`` metadata or known optical band names, with a placeholder for SAR. Unknown bands require an explicit ``wavelengths`` constructor argument.
 
 Data partitions
 ---------------
 
-V1 datasets, ``hotosm_buildings``, and ``open_cities`` support ``--partition``. HOTOSM and Open Cities use fixed training subsets by default; ``full`` selects their complete training splits. For V1, ``--partition`` selects a distributed partition JSON file. Other datasets reject non-default values.
+``hotosm_buildings``, ``open_cities``, and GeoBench V1 datasets support ``--partition``; other datasets reject non-default values. ``hotosm_buildings`` and ``open_cities`` train on fixed subsets under ``default`` (5,000 and 10,000 tiles, respectively) and use their complete training splits under ``full``:
 
 .. code-block:: console
 
-   $ # Train on 1% of the V1 training split, write to a separate CSV
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --partition 0.01x_train --output results/1pct.csv
+   $ # Train on the complete HOTOSM training split instead of the 5,000-tile default subset
+   $ geo-eval-harness run --model timm/resnet18 --dataset hotosm_buildings --partition full \
+       --output-dir outputs/hotosm-full
 
-Common partition values: ``default``, ``0.01x_train``, ``0.02x_train``,
-``0.05x_train``, ``0.10x_train``, ``0.20x_train``, ``0.50x_train``,
-``1.00x_train``.  The exact set available depends on which partition
-JSON files ship with the dataset.
+For GeoBench V1 datasets, ``--partition`` selects a distributed partition JSON file. Common V1 values are ``default``, ``0.01x_train``, ``0.02x_train``, ``0.05x_train``, ``0.10x_train``, ``0.20x_train``, ``0.50x_train``, and ``1.00x_train``, depending on the partition JSON files shipped with the dataset.

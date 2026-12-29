@@ -1,23 +1,25 @@
 # Segmentation backbone layer reference
 
-This page records how the values for `segmentation.layers` (see
-[Configuration](configuration.rst)) were determined for each model
-family, and serves as a reference when adding new models. It complements
-the [`SegmentationProbe`](../api/models.rst) and the segmentation-head
-classes (`LinearHead`, `FPNHead`, `DPTHead`, …).
+Use this reference to choose `segmentation.layers` for a new model or check the [layers by family](#layer-names-by-family). See [Configuration](configuration.rst) for the segmentation settings.
 
 ## Background
 
-`SegmentationProbe` hooks into named PyTorch modules via `backbone.named_modules()`. The layer names in each model config must exactly match these module names. Layers should be listed **deepest first** (coarsest feature map first) for the FPN head.
+{py:class}`~geo_eval_harness.segmentation_probe.SegmentationProbe` matches `segmentation.layers` against the names returned by `named_modules()` on the model passed to the probe. It removes one leading `backbone.` from each module name before matching. For example, if the wrapper exposes `backbone.layer4`, write `layer4` in YAML. Keep any other path components, so `backbone.stages.3` becomes `stages.3`.
+
+For every head, list each layer once in **coarse-to-fine order** (lowest resolution first). For blocks on the same grid, list the deepest block first. The probe rejects duplicate or missing names.
+
+## Feature layouts
+
+The probe converts each hooked output to `(B, C, H, W)` before passing it to the neck or head. Here `B` is the batch size, `C` the channel count, and `H` and `W` the spatial dimensions.
+
+- **Spatial maps:** Set `feature_layout = "nchw"` on the wrapper for `(B, C, H, W)` or `"nhwc"` for `(B, H, W, C)`. The probe moves channels to the second axis for `"nhwc"`. If the layout is unspecified, it infers it from the shape. This can misread a channels-last map such as `(B, 56, 56, 8)` as having 56 channels.
+- **Token sequences:** For `(B, L, C)` with `L` tokens, declare `num_prefix_tokens` on the wrapper or a nested module. The probe tries removing that many leading tokens before trying zero or one. The remaining tokens must form a square grid. For example, removing one class token and four register tokens from 261 tokens leaves a 16×16 grid.
+- **Custom token layouts:** If the tokens represent a rectangular grid or several modalities, implement `tokens_to_grid(tokens)` on the wrapper and return `(B, C, H, W)`. The probe calls this method on the original sequence instead of removing prefix tokens or inferring a grid.
+- **Pooled vectors:** The probe reshapes `(B, C)` to `(B, C, 1, 1)`. Hook an earlier spatial layer if the decoder needs to distinguish locations.
 
 ## Inspecting layer names
 
-To check a backbone's layer names and output shapes:
-1. Instantiating each timm model with `pretrained=False, num_classes=0`
-2. Running a dummy 224×224 input through the model with forward hooks on candidate layers
-3. Recording the output spatial size of each layer
-
-Discovery script:
+This example inspects an unwrapped timm ResNet-50 with random weights and prints each candidate layer's output shape for a 224×224 input:
 
 ```python
 import timm, torch
@@ -30,9 +32,13 @@ handles = []
 
 for name in ["layer1", "layer2", "layer3", "layer4"]:
     module = dict(model.named_modules())[name]
+
     def hook(n):
-        def fn(m, inp, out): shapes[n] = out.shape
+        def fn(m, inp, out):
+            shapes[n] = out.shape
+
         return fn
+
     handles.append(module.register_forward_hook(hook(name)))
 
 with torch.no_grad():
@@ -101,7 +107,7 @@ Config: `layers: ["features.36", "features.27", "features.18", "features.9"]`
 
 Note: VGG19 has more conv layers per stage than VGG16, so the MaxPool indices differ.
 
-### EfficientNet (efficientnet_b0, b1, b2, b3)
+### EfficientNet (efficientnet_b0, b1, b2, b3, b4)
 
 | Layer | Spatial size | Channels (b0) |
 |---|---|---|
@@ -112,7 +118,7 @@ Note: VGG19 has more conv layers per stage than VGG16, so the MaxPool indices di
 
 Config: `layers: ["blocks.6", "blocks.5", "blocks.3", "blocks.1"]`
 
-**Note:** `blocks.4`, `blocks.5`, and `blocks.6` all operate at 7×7 (EfficientNet uses multiple MBConv stages at the same stride). We include `blocks.5` to get 4 layers, though it shares spatial size with `blocks.6`. If 3 distinct pyramid levels are preferred, use `["blocks.6", "blocks.3", "blocks.1"]`.
+**Note:** `blocks.5` and `blocks.6` both operate at 7×7 (EfficientNet uses multiple MBConv stages at the same stride). We include `blocks.5` to get 4 layers, though it shares spatial size with `blocks.6`. If 3 distinct pyramid levels are preferred, use `["blocks.6", "blocks.3", "blocks.1"]`.
 
 ### ConvNeXt (convnext_tiny, small, base, large; tiny/small/base/large_dinov3)
 
@@ -149,7 +155,7 @@ Config: `layers: ["blocks.6", "blocks.5", "blocks.3", "blocks.1"]`
 
 Config: `layers: ["blocks.5", "blocks.4", "blocks.2", "blocks.1"]`
 
-Note: MobileNetV3-Small only has 6 blocks (0–5), unlike the Large variant which has 7 (0–6). The shallowest useful stage is 28×28 (no 56×56 stage).
+Note: MobileNetV3-Small only has 6 blocks (0–5), unlike the Large variant which has 7 (0–6). The shallowest configured stage is 28×28 (`blocks.1`); the 56×56 `blocks.0` is not used.
 
 ### RegNet (regnetx_002, regnetx_008, regnety_002, regnety_008)
 
@@ -162,7 +168,9 @@ Note: MobileNetV3-Small only has 6 blocks (0–5), unlike the Large variant whic
 
 Config: `layers: ["s4", "s3", "s2", "s1"]`
 
-## Adding a New Model
+## Adding segmentation layers for a timm backbone
+
+For other wrappers, see [Run your own model with the harness](eval_own_model.rst). For timm backbones, use the discovery script above to choose layers for the preset:
 
 1. Instantiate the model with `timm.create_model(name, pretrained=False, num_classes=0)`
 2. Print top-level modules: `[name for name, _ in model.named_children()]`

@@ -4,10 +4,79 @@ Changelog
 Unreleased
 ----------
 
+* KNN, linear, and few-shot rows report macro ``precision``, ``recall`` (balanced accuracy on single-label data), and ``f1``. Multilabel rows add ``micro_f1`` and ``macro_map``. ``evaluate_knn``, ``evaluate_logistic``, and ``evaluate_few_shot_episode`` return these scores as an extra last element.
+
+* The ViT neck's max-pool level covers the last row and column of odd token grids such as CROMA's 15×15, ``lora_last_blocks`` counts a Clay or CROMA attention and feed-forward pair as one block, ``cache_dtype: float32`` features stay float32 under ``amp: fp16``, and segmentation training skips batches without labeled pixels. Resume hashes are unchanged, so delete the affected result rows to recompute them.
+
+* Standalone ``profile`` JSON reports the fixed normalization policy that wrappers such as ImageStats and OlmoEarth apply.
+
+* ``forestnet`` uses the clean rebuild of the Landsat-8 imagery and split-specific sample counts after deduplication. Re-download with ``geo-eval-harness download forestnet``. ``m-forestnet`` is unchanged.
+
+* Segmentation datasets mark ignored pixels with ``255``. Remove ``segmentation.ignore_index`` from run YAML and omit ``ignore_index`` when constructing either segmentation solver. Pass ``backbone_lr`` and ``early_stopping_patience`` by keyword. Existing runs that used ``255`` keep the same resume hash.
+* ``kuro_siwo`` has 3 classes, no water, permanent water and flood, and its no-data pixels are ignored in the loss and metrics.
+
+* ``pastis`` has 19 classes, background and 18 crop types, and its void pixels (label 19) are ignored in the loss and metrics.
+
+* The ranking explorer, the results explorer, and the workflow that regenerated them are removed. Model rankings are published on the `SatML leaderboard <https://research.taylorgeospatial.org/satml-leaderboard/>`__.
+
+* ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
+
+* Runs with only few-shot episodes pending embed just the episodes' training samples and the test split on datasets that list their labels without reading images: the single-label GeoBench V1 sets, So2Sat and ForestNet from GeoBench V2, EuroSAT, EuroSAT-SAR, EuroSAT-L, RESISC45, UC Merced, AID, and Infra-Bench CLS.
+
+* Classification runs read the training split in dataset order instead of shuffling it, so intrinsic-dimension subsamples of the training split and the batch timed by ``profile`` change.
+
+* ``run --resume`` checks profile timing settings and ``intrinsic_dim.max_samples`` before reusing measurements. Since older profile, intrinsic-dimension, and feature-spectrum rows lack these settings in their hashes, the runner recomputes them once when requested, even with default settings. Matching classification scores remain reusable.
+
+* ``dynamic_earthnet``, ``m-forestnet``, ``spacenet2``, and ``spacenet7`` declare ``wavelength_um`` for every optical band, so wavelength-aware models such as DOFA, Panopticon, and RAMEN use the sensor's band centers instead of Sentinel-2 fallbacks or rejecting the band.
+
+* ``forestnet`` and ``m-forestnet`` use Landsat 8 OLI band centers, not the Sentinel-2 values inherited from GeoBench V2's band codes, so DOFA, Panopticon, and RAMEN see blue, red, and SWIR 2 at 0.482, 0.655, and 2.201 um.
+
+* timm models move the first sensor's red/green/blue triplet to the front when several sensors carry one, so the pretrained RGB weights see Planet RGB on ``dynamic_earthnet`` ``all`` and aerial RGB, instead of its near-infrared/green/blue order, on ``treesatai`` ``all``.
+
+* ``ramen_base`` adds AID, TreeSatAI, and m-pv4ger GSD overrides that keep their tiles within ``max_tokens``.
+
+* The SSL4EO-S12 Sentinel-1 presets (DeCUR, SoftCon, and FG-MAE) set ``clip_sigma: 2.0``, so model normalization scales dB to ``[0, 1]`` over mean ± 2 std as in pretraining instead of applying torchgeo's z-score.
+
+* ``torchgeo/croma_base_s1`` and ``torchgeo/croma_large_s1`` run CROMA's Sentinel-1 radar encoder on VV and VH through a new ``modality: sar`` option of ``TorchGeoCromaBench``.
+
+* ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
+
+* CrossEarth-SAR presets run segmentation in float32 (``amp: "off"``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
+
+* ``clip/remoteclip_rn50`` defaults to ``pool: mean`` (2048-d averaged features) instead of the 1024-d attention-pooled projection.
+
+* The base installation includes ``torchid>=0.7.0`` for intrinsic-dimension estimates, and the ``id`` extra is removed. Enable them with ``intrinsic_dim.enabled: true``.
+
+* ``geo-eval-harness run`` defaults to ``--device auto``, preferring the current CUDA device, then MPS, then CPU.
+
+* CoordBench, the ``coord`` command, the location-encoder presets (``mind``, ``sincos``, ``satclip``, ``geoclip``, ``climplicit``, ``sinr``), and the ``coordbench`` extra are removed; location-encoder evaluation lives in `neuralftw <https://github.com/taylor-geospatial/neuralftw>`__. Model presets no longer accept a ``track`` field.
+* Inference profiling supports Apple GPUs with ``--device mps`` in ``profile``, ``flops``, and image runs.
+
+* ``extract_features`` pools only tensor model outputs; models that return dictionaries are not supported.
+
+* ``LogisticRegression`` drops its unused ``verbose`` argument.
+
+* KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` and ``metric`` arguments and its ``multi_label`` property; neighbors are always found by Euclidean distance.
+
+* RAMEN ViT-B (``ramen_base``) supports optical and Sentinel-1 dB classification and segmentation with resolution-aware token resampling and SHA-256-verified weights. See :doc:`models`.
+
+* Landsat-Bench classification datasets ``eurosat-l``, ``eurosat-l-spatial``, ``bigearthnet-l``, and ``lc100-l`` provide seven Landsat 8 surface-reflectance bands.
+
+* CLIP and SatMAE++ RGB model normalization stretches Sentinel-2 reflectance inputs (``so2sat``, ``m-so2sat``, ``burn_scars``) like DN inputs instead of passing dark, unstretched reflectance to the encoder.
+
+* ``output.per_class_iou: true`` adds one ``IoU_class_<index>`` row per class next to each segmentation ``mIoU`` row.
+
+* New torchgeo presets cover the Sentinel-1 and Sentinel-2 DeCUR, FG-MAE, CLOSP, GeoCLOSP, and SoftCon checkpoints, the Sentinel-2 SeCo-Eco checkpoint, and the Satlas multi-image multispectral checkpoints. The ViT presets use the new ``TorchGeoViTBench`` wrapper.
+
+* ``flops`` chooses its default inputs from the model: Sentinel-1 checkpoints use VV and VH from Kuro Siwo, fixed multispectral checkpoints use all CloudSen12 bands, and RGB-only modalities use RGB. Segmentation uses the selected inputs unless ``--seg-band-configs`` is set.
+
+0.5.0 (2026-11-23)
+------------------
+
 Package and configuration
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* The distribution and CLI are named ``geo-eval-harness``, and the Python namespace is ``geo_eval_harness``.
+* The distribution and CLI are renamed from ``torchgeo-bench`` to ``geo-eval-harness``, and the Python namespace from ``torchgeo_bench`` to ``geo_eval_harness``. Versions 0.1.0 to 0.4.0 are on PyPI as ``torchgeo-bench``.
 * Commands take explicit flags and Pydantic-validated YAML, and model presets keep constructor options separate from input and evaluation settings. Model constructors raise ``TypeError`` for keyword arguments they do not name, so a misspelled ``model.kwargs`` entry fails instead of being ignored.
 * ``--output-dir`` without ``--output`` writes beneath that directory even when the YAML sets ``output.file``.
 * Image runs check ``intrinsic_dim`` settings when the configuration loads and reject unknown estimator names, ``max_samples`` below 2, and enabled estimators when ``torchid`` is not installed.

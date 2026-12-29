@@ -1,13 +1,14 @@
 """Result rows, bootstrap CIs, atomic CSV writing, and per-model storage.
 
 ``EvaluationResult`` defines the CSV columns used by ``scripts/`` and ``experiments/``.
-Its field order is the header of every committed ``results/models/*.csv``. A new column
-needs a migration under ``scripts/migrations/`` that rewrites those headers.
+Its field order is the header of every committed ``results/models/*.csv``, except that files
+written before ``micro_f1`` and ``macro_map`` lack them until their next append.
 
 Metrics go to ``results/models/<model name>.csv``, so rerunning a model touches only its own file.
 
 Profiles go to ``results/profiles/<model name>.csv``.
 Intrinsic-dimension results go to ``results/intrinsic_dim/<model name>.csv``.
+Few-shot probe rows (:class:`FewShotResult`) go to ``results/few_shot/<model name>.csv``.
 Routine metric runs leave these files untouched.
 :func:`load_results` combines a directory into one DataFrame.
 """
@@ -21,13 +22,15 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
 import torch
 
 from geo_eval_harness.config.schema import Adaptation, SegmentationConfig
-from geo_eval_harness.resume import KEY_COLS, _canonical_key_cell
+from geo_eval_harness.devices import float64_device
+from geo_eval_harness.resume import EPISODE_COLS, KEY_COLS, _canonical_key_cell
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +84,9 @@ NUMERIC_SETUP_COLS = frozenset(
 #: is restored. The ``config_hash`` payload names the same protocol ``best-validation-miou``.
 SELECTION_METRIC = "val_miou"
 
-DEDUP_KEY_COLS = (*_BASE_DEDUP_KEY_COLS, *SETUP_COLS)
+DEDUP_KEY_COLS = (*_BASE_DEDUP_KEY_COLS, *EPISODE_COLS, *SETUP_COLS)
+
+_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 def format_setup_value(value: object) -> str | None:
@@ -144,9 +149,6 @@ def _canonical_setup_cell(value: object) -> str:
     if math.isnan(f):
         return ""
     return format_setup_value(f) or ""
-
-
-_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 def sanitize_name(name: str) -> str:
@@ -227,7 +229,7 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
     """Keep one row per measurement group in :data:`DEDUP_KEY_COLS`.
 
     A hashed row wins over an unhashed one; among hashed rows the last appended wins.
-    Files without the setup columns key them as empty.
+    Files without the episode or setup columns key them as empty.
     A train-only linear probe and one refit on train plus validation are separate groups.
     """
     missing = [c for c in _BASE_DEDUP_KEY_COLS if c not in df.columns]
@@ -239,7 +241,8 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
         _canonical_setup_cell if c in NUMERIC_SETUP_COLS else _canonical_key_cell
         for c in DEDUP_KEY_COLS
     ]
-    key_df[list(SETUP_COLS)] = key_df[list(SETUP_COLS)].astype(object).fillna("")
+    optional = [*EPISODE_COLS, *SETUP_COLS]
+    key_df[optional] = key_df[optional].astype(object).fillna("")
     key = key_df.apply(
         lambda row: tuple(fn(v) for fn, v in zip(cell_fns, row, strict=True)), axis=1
     )
@@ -248,11 +251,18 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
             "key": key,
             "train_only": train_only_linear_rows(df),
             "has_hash": has_hash,
+            "config_hash": df["config_hash"].to_numpy(),
             "pos": range(len(df)),
         }
     )
     groups = order.sort_values(["has_hash", "pos"]).groupby(["key", "train_only"], sort=False)
     keep = groups.tail(1)["pos"]
+    collapsed = int((groups["config_hash"].nunique() > 1).sum())
+    if collapsed:
+        logger.warning(
+            "Deduplication kept one config_hash in each of %d measurement group(s) that had several",
+            collapsed,
+        )
     return df.loc[sorted(keep)].reset_index(drop=True)
 
 
@@ -307,6 +317,64 @@ def bootstrap_map(
     return map_mean, lower, upper
 
 
+class ClassificationScores(TypedDict):
+    """Secondary score columns of a classification row."""
+
+    precision: float | None
+    recall: float | None
+    f1: float | None
+    micro_f1: float | None
+    macro_map: float | None
+
+
+def classification_scores(
+    y_true: np.ndarray, y_pred: np.ndarray, y_scores: np.ndarray
+) -> ClassificationScores:
+    """Return the secondary scores for ``(N,)`` class indices or ``(N, C)`` multi-hot labels.
+
+    Macro scores average over the classes with a test example, so single-label ``recall`` is
+    balanced accuracy. ``micro_f1`` and ``macro_map`` are ``None`` for single-label data.
+    """
+    from sklearn.metrics import average_precision_score
+
+    multi_label = y_true.ndim == 2
+    if not multi_label:
+        classes = np.unique(y_true)
+        y_true, y_pred = y_true[:, None] == classes, y_pred[:, None] == classes
+    actual, predicted = y_true.astype(bool), y_pred.astype(bool)
+    hits, support = (actual & predicted).sum(axis=0), actual.sum(axis=0)
+    total = support + predicted.sum(axis=0)
+    present = np.flatnonzero(support)
+
+    def macro(values: np.ndarray) -> float | None:
+        return float(values.mean()) if len(present) else None
+
+    micro_f1 = macro_map = None
+    if multi_label:
+        micro_f1 = float(2 * hits.sum() / max(total.sum(), 1))
+        macro_map = macro(
+            np.array([average_precision_score(actual[:, c], y_scores[:, c]) for c in present])
+        )
+    return ClassificationScores(
+        precision=macro((hits / np.maximum(total - support, 1))[present]),
+        recall=macro(hits[present] / support[present]),
+        f1=macro(2 * hits[present] / total[present]),
+        micro_f1=micro_f1,
+        macro_map=macro_map,
+    )
+
+
+def per_class_iou(confusion: torch.Tensor) -> torch.Tensor:
+    """Return each class's IoU from a confusion matrix with label rows and prediction columns.
+
+    A class absent from the labels and never predicted has an empty union and gets NaN, which
+    leaves it out of mIoU. A class absent from the labels but predicted gets 0.
+    """
+    confusion = confusion.to(float64_device(confusion.device)).double()
+    intersection = confusion.diagonal()
+    return intersection / (confusion.sum(dim=0) + confusion.sum(dim=1) - intersection)
+
+
 def bootstrap_miou(
     confusion_matrices: torch.Tensor,
     n_boot: int = 1000,
@@ -332,13 +400,7 @@ def bootstrap_miou(
     scores = torch.empty(n_boot, dtype=torch.float64)
     for index in range(n_boot):
         sample = torch.randint(n_samples, (n_samples,), generator=generator)
-        confusion = confusions[sample].sum(dim=0)
-        intersection = confusion.diagonal()
-        union = confusion.sum(dim=0) + confusion.sum(dim=1) - intersection
-        present = union > 0
-        scores[index] = (
-            (intersection[present] / union[present]).mean() if present.any() else float("nan")
-        )
+        scores[index] = per_class_iou(confusions[sample].sum(dim=0)).nanmean()
 
     lower = (100.0 - ci) / 2.0
     return float(torch.nanquantile(scores, lower / 100.0)), float(
@@ -398,7 +460,6 @@ class EvaluationResult:
     class_weights: str | None = None
     selection_metric: str | None = None
     early_stopping_patience: str | None = None
-    # Segmentation-only metrics (None for classification rows)
     fw_iou: float | None = None
     precision: float | None = None
     recall: float | None = None
@@ -419,10 +480,21 @@ class EvaluationResult:
     mce_ts: float | None = None
     temperature: float | None = None
     calibration_n_bins: int | None = None
+    # Multilabel classification only
+    micro_f1: float | None = None
+    macro_map: float | None = None
 
-    def to_row(self) -> dict:
+    def to_row(self) -> dict[str, Any]:
         """Convert to a flat dictionary suitable for CSV/DataFrame export."""
         return self.__dict__.copy()
+
+
+@dataclass(kw_only=True)
+class FewShotResult(EvaluationResult):
+    """A linear probe trained on one few-shot episode of the training split."""
+
+    shots: int
+    episode_seed: int
 
 
 def _replace_csv(path: str, contents: str) -> None:
@@ -450,7 +522,7 @@ def _replace_csv(path: str, contents: str) -> None:
             staged_path.unlink(missing_ok=True)
 
 
-def append_rows_atomic(path: str, rows: list[dict]) -> None:
+def append_rows_atomic(path: str, rows: list[dict[str, Any]]) -> None:
     """Append CSV rows under a file lock, extending the schema when needed.
 
     Write the header for an empty or new file. Append in the file's column order when it

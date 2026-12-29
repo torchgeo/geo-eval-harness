@@ -188,7 +188,7 @@ def test_dataset_reports_missing_scene_files(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(oc, "load_index", lambda: index)
-    with pytest.raises(FileNotFoundError, match="download open_cities"):
+    with pytest.raises(FileNotFoundError, match="Open Cities file not found"):
         get_bench_dataset_class("open_cities")().get_dataset("train", partition="full")
 
 

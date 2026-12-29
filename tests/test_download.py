@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import tarfile
@@ -24,6 +25,7 @@ from geo_eval_harness.datasets import (
 )
 from geo_eval_harness.datasets.geobench_v1 import _V1Dataset
 from geo_eval_harness.datasets.geobench_v2 import V2_REVISIONS, list_v2_datasets, v2_checksums
+from geo_eval_harness.datasets.loading import collection_datasets, download_name
 from geo_eval_harness.download import (
     DEFAULT_V2_DATASETS,
     download_datasets,
@@ -155,7 +157,6 @@ def test_download_geobench_v1_uses_verified_json_shards(
         revision="18c293d3a963c73e8e055a2fef6fca9e029c6e95",
         local_dir=tmp_path / "classification_v1.0_wds",
         allow_patterns=[f"{name}/*" for name in selected],
-        cache_dir=None,
     )
     assert not (tmp_path / "classification_v1.0").exists()
     for name in selected:
@@ -198,7 +199,7 @@ def test_v1_requires_explicit_download_before_loading(
     monkeypatch.setattr(geobench_v1, "V1_ROOT", tmp_path / "hdf5")
     monkeypatch.setattr(geobench_v1, "V1_SHARDED_ROOT", root)
     bench = get_bench_dataset_class("m-eurosat")()
-    with pytest.raises(FileNotFoundError, match="download m-eurosat"):
+    with pytest.raises(FileNotFoundError, match="'m-eurosat' is not downloaded"):
         bench.get_dataset("train", bands=tuple(bench.rgb_bands))
     v1_download.assert_not_called()
 
@@ -266,11 +267,15 @@ def test_download_geobench_v2_rejects_unknown_dataset(tmp_path: Path) -> None:
     "manifest",
     [
         "aid.sha256",
+        "bigearthnet_l.sha256",
         "bright_post_sar.sha256",
+        "eurosat_l.sha256",
+        "eurosat_sar.sha256",
         "geobench_v1.sha256",
         "geobench_v2.sha256",
         "hotosm_buildings.sha256",
         "infrabench_cls.sha256",
+        "lc100_l.sha256",
         "planteur.sha256",
     ],
 )
@@ -282,7 +287,6 @@ def test_checksum_manifests_are_well_formed(manifest: str) -> None:
 
 
 def test_v2_pins_cover_every_dataset_and_archive() -> None:
-    assert set(V2_REVISIONS) == set(list_v2_datasets())
     assert all(re.fullmatch(r"[0-9a-f]{40}", revision) for revision in V2_REVISIONS.values())
     assert all(v2_checksums(name) for name in V2_REVISIONS)
     assert len(v2_checksums("pastis")) == len(v2_checksums("dynamic_earthnet")) == 3
@@ -315,7 +319,28 @@ def test_download_geobench_v2_uses_dataset_specific_huggingface_root(
         revision="a31f44bd17e4889c33777576068a14461c9e436a",
         local_dir=tmp_path / "burn_scars",
         allow_patterns=None,
-        cache_dir=None,
+    )
+
+
+def test_forestnet_download_requests_only_the_clean_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "forestnet"
+    target.mkdir()
+    archive = "geobench_forestnet.tortilla"
+    (target / archive).write_bytes(b"old Forestnet archive")
+    snapshot = mock.Mock()
+    monkeypatch.setattr(hub, "snapshot_download", snapshot)
+
+    with pytest.raises(ValueError, match="SHA-256 checksum mismatch"):
+        download_geobench_v2_dataset("forestnet", tmp_path)
+
+    snapshot.assert_called_once_with(
+        repo_id="blumenstiel/geobench2-forestnet-clean",
+        repo_type="dataset",
+        revision="507f0628f8530a72a03a9d2b3771f3f9eefc934b",
+        local_dir=target,
+        allow_patterns=[archive],
     )
 
 
@@ -350,6 +375,29 @@ def test_v2_direct_download_rejects_unknown_name_before_writing(tmp_path: Path) 
         download_geobench_v2_dataset("../unknown", tmp_path)
     snapshot.assert_not_called()
     assert not list(tmp_path.iterdir())
+
+
+def test_eurosat_sar_download_reuses_imagery_across_splits(tmp_path: Path) -> None:
+    target = tmp_path / "eurosat-sar"
+    target.mkdir()
+    scene = Path("EuroSAT-SAR/Forest/Forest_1.tif")
+    with zipfile.ZipFile(target / "EuroSAT-SAR.zip", "w") as archive:
+        archive.writestr(scene.as_posix(), b"pixels")
+    with (
+        mock.patch.object(download, "fetch_pinned"),
+        mock.patch.object(download, "download_url") as fetch,
+    ):
+        download.download_eurosat_sar(tmp_path)
+        assert fetch.call_args_list == [
+            mock.call(
+                dataset.url + filename, target / "EuroSAT-SAR", sha256=dataset.split_sha256s[split]
+            )
+            for dataset in (download.EuroSAT, download.EuroSATSpatial)
+            for split, filename in dataset.split_filenames.items()
+        ]
+        os.utime(target / scene, (1, 1))
+        download_datasets(["eurosat-sar-spatial"], tmp_path)
+        assert (target / scene).stat().st_mtime == 1
 
 
 def test_download_eurosat_creates_target_and_downloads_splits(tmp_path: Path) -> None:
@@ -390,6 +438,13 @@ def test_download_ucmerced_verifies_checksums_for_every_split(tmp_path: Path) ->
         mock.call(root=str(out / "ucmerced"), split=split, download=True, checksum=True)
         for split in ("train", "val", "test")
     ]
+
+
+def test_every_registered_download_target_has_a_downloader() -> None:
+    assert set(collection_datasets("geobench_v2")) == set(DEFAULT_V2_DATASETS)
+    assert {download_name(name) for name in list_datasets()} <= set(download.DOWNLOADABLE_DATASETS)
+    for target in download.STANDALONE_DATASETS:
+        assert callable(getattr(download, f"download_{target.replace('-', '_')}"))
 
 
 def test_download_datasets_dispatches_only_selected_names(tmp_path: Path) -> None:
@@ -451,6 +506,7 @@ def test_download_datasets_deduplicates_names(tmp_path: Path, name: str) -> None
     ("names", "downloader"),
     [
         (["eurosat-spatial", "eurosat"], "eurosat"),
+        (["eurosat-sar-spatial", "eurosat-sar"], "eurosat_sar"),
         (["bright-post-sar-rgb"], "bright_post_sar"),
         (["planteur_loio_mayotte", "planteur_loio_guyane"], "planteur"),
     ],

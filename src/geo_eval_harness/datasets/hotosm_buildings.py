@@ -4,11 +4,10 @@ import csv
 import gzip
 import hashlib
 import io
-import logging
 from collections.abc import Callable, Iterable
 from importlib import resources
 from pathlib import Path
-from typing import ClassVar, Self
+from typing import Any, ClassVar, Self, override
 
 import numpy as np
 import pyarrow as pa
@@ -18,9 +17,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
-
-logger = logging.getLogger(__name__)
+from .base import IGNORE_INDEX, BandSpec, BenchDataset, aerial_rgb_bands
 
 # Benchmark split name -> upstream parquet shard prefix.
 UPSTREAM_SPLITS: dict[str, str] = {"train": "train", "val": "validation", "test": "test"}
@@ -57,7 +54,7 @@ def _encode_mask(mask_bytes: bytes, image_bytes: bytes) -> bytes:
     mask = (np.asarray(Image.open(io.BytesIO(mask_bytes))) > 0).astype(np.uint8)
     image = Image.open(io.BytesIO(image_bytes))
     if image.mode == "RGBA":
-        mask[np.asarray(image.getchannel("A")) == 0] = 255
+        mask[np.asarray(image.getchannel("A")) == 0] = IGNORE_INDEX
     buffer = io.BytesIO()
     Image.fromarray(mask).save(buffer, format="PNG")
     return buffer.getvalue()
@@ -149,7 +146,7 @@ def train_subset_rows(path: Path) -> list[int]:
     return rows
 
 
-class HOTOSMBuildings(BenchDataset, Dataset):
+class HOTOSMBuildings(BenchDataset, Dataset[dict[str, torch.Tensor]]):
     """Building footprint segmentation (2 classes) on VHR OpenAerialMap imagery.
 
     72,363 RGB tiles at 256x256 (zoom 19, about 0.3 m GSD) from 93 HOT Tasking
@@ -169,33 +166,30 @@ class HOTOSMBuildings(BenchDataset, Dataset):
 
     :meth:`get_dataset` returns an instance holding one split's encoded image
     and mask bytes in RAM; the bare instance carries only metadata.
+
+    Args:
+        path: Optional path to a converted Parquet split file.
+        transform: Optional callable applied to each sample dict.
+        rows: Optional list of row indices to select from the Parquet split.
     """
 
     name = "hotosm_buildings"
+    data_dir = "hotosm_buildings"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 5000, "val": 7237, "test": 7236}
     supports_partitions = True
 
     # Train-split statistics from scripts/compute_band_statistics.py.
-    bands: ClassVar[list[BandSpec]] = [
-        BandSpec(
-            "aerial", "red", "R", mean=109.5668, std=52.4298, min=0, max=255, wavelength_um=0.65
-        ),
-        BandSpec(
-            "aerial", "green", "G", mean=102.0423, std=42.6833, min=0, max=255, wavelength_um=0.55
-        ),
-        BandSpec(
-            "aerial", "blue", "B", mean=87.5501, std=40.7742, min=0, max=255, wavelength_um=0.45
-        ),
-    ]
+    bands: ClassVar[list[BandSpec]] = aerial_rgb_bands(
+        mean=(109.5668, 102.0423, 87.5501), std=(52.4298, 42.6833, 40.7742)
+    )
 
     def __init__(
         self,
         path: Path | None = None,
-        transform: Callable[[dict], dict] | None = None,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         *,
         rows: list[int] | None = None,
     ) -> None:
@@ -212,7 +206,8 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         self.masks = table["mask"]
         self.transform = transform
 
-    def __getstate__(self) -> dict:
+    @override
+    def __getstate__(self) -> dict[str, Any]:
         """Refuse to serialize a loaded split, which would copy it into every spawned worker."""
         if len(self.images):
             raise ValueError(
@@ -225,6 +220,7 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         """Return the number of loaded samples."""
         return len(self.images)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         """Decode one sample into ``image`` (float32 CHW, 0-255) and ``mask`` (int64 HW)."""
         image = Image.open(io.BytesIO(self.images[index].as_py())).convert("RGB")
@@ -235,37 +231,28 @@ class HOTOSMBuildings(BenchDataset, Dataset):
         }
         return sample if self.transform is None else self.transform(sample)
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data") / "hotosm_buildings"``."""
-        return Path("data") / cls.name
-
+    @override
     def get_dataset(
         self,
         split: str,
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable[[dict], dict] | None = None,
+        transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> Self:
         """Return a new instance holding *split*.
 
         *partition* selects the training tiles (``default``: the 5k benchmark subset,
         ``full``: every train tile); val and test are the same in every partition.
         """
-        if split not in UPSTREAM_SPLITS:
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         if partition not in PARTITIONS:
             raise ValueError(
                 f"Unknown HOTOSM partition {partition!r}. Expected one of {PARTITIONS}."
             )
-        specs = self.select_band_specs(bands)
-        indices = [self.bands.index(spec) for spec in specs]
+        indices = self.band_indices(bands)
         path = self.data_root() / f"{split}.parquet"
         if not path.is_file():
-            raise FileNotFoundError(
-                f"HOTOSM buildings split not found: {path}. "
-                "Run `geo-eval-harness download hotosm_buildings` first."
-            )
+            raise FileNotFoundError(f"HOTOSM buildings split not found: {path}")
         rows = train_subset_rows(path) if split == "train" and partition == "default" else None
         return type(self)(path, select_bands(indices, len(self.bands), transform), rows=rows)

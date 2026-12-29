@@ -3,21 +3,24 @@
 Targets:
 
 - ``geobench_v1``: JSON-metadata shards under ``<output>/classification_v1.0_wds/``.
-- ``geobench_v2``: datasets from ``aialliance/<name>`` under ``<output>/geobenchv2/``.
+- ``geobench_v2``: pinned Hugging Face datasets under ``<output>/geobenchv2/``.
 - ``eurosat`` — torchgeo's EuroSAT downloader, into ``<output>/eurosat``.
+- ``eurosat-sar`` — Sentinel-1 imagery and the EuroSAT split lists, into ``<output>/eurosat-sar``.
 - ``resisc45`` — torchgeo's NWPU-RESISC45 downloader, into ``<output>/resisc45``.
 - ``aid`` — pinned ``isaaccorley/aid`` rehost, into ``<output>/aid``.
+- ``eurosat-l`` — pinned ``isaaccorley/eurosat-l``, into ``<output>/eurosat-l``.
+- ``bigearthnet-l`` — pinned ``isaaccorley/bigearthnet-l``, into ``<output>/bigearthnet-l``.
+- ``lc100-l`` — pinned ``isaaccorley/lc100-l``, into ``<output>/lc100-l``.
 - ``infrabench-cls``: pinned, verified Sentinel-1/2 tiles and spatial splits.
 - ``ucmerced`` — torchgeo's UC Merced downloader, into ``<output>/ucmerced``.
-- ``levir-cd-post`` — torchgeo's LEVIR-CD downloader, into ``<output>/levir-cd-post``.
 - ``hotosm_buildings`` — pinned ``hotosm/vhr-building-segmentation`` parquet, converted
   into compact per-split files under ``<output>/hotosm_buildings``.
 - ``openearthmap-sar``: verified DFC2025 SAR images and labels.
 - ``open_cities`` — Open Cities AI Challenge tier-1 scenes from source.coop, plus native-grid
   masks built from the labels, into ``<output>/open_cities``.
-- ``loveda`` — torchgeo's LoveDA downloader (labelled Train and Val only), into
+- ``loveda`` — torchgeo's LoveDA downloader (labeled Train and Val only), into
   ``<output>/loveda``.
-- ``sen1floods11-s1`` / ``sen1floods11-s2``: the 431 hand-labelled Sen1Floods11 v1.1 chips of the
+- ``sen1floods11-s1`` / ``sen1floods11-s2``: the 431 hand-labeled Sen1Floods11 v1.1 chips of the
   official train/valid/test splits (S1, S2 and labels, shared by both ids), into
   ``<output>/sen1floods11``.
 - ``bright-post-sar``: pinned ``Kullervo/BRIGHT`` post-event SAR and damage masks, into
@@ -34,6 +37,7 @@ Use ``--datasets`` to select a GeoBench subset.
 import hashlib
 import logging
 import shutil
+import tarfile
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -45,24 +49,40 @@ import numpy as np
 import pandas as pd
 import rasterio
 from rasterio.windows import Window
-from torchgeo.datasets import LEVIRCD, OSCD, RESISC45, EuroSAT, EuroSATSpatial, LoveDA, UCMerced
+from torchgeo.datasets import OSCD, RESISC45, EuroSAT, EuroSATSpatial, LoveDA, UCMerced
+from torchgeo.datasets.utils import download_url
 
-from geo_eval_harness.datasets import open_cities
+from geo_eval_harness.datasets import loading, open_cities
 from geo_eval_harness.datasets._v1_webdataset import download_sharded_root
-from geo_eval_harness.datasets.geobench_v2 import V2_REVISIONS, list_v2_datasets, v2_checksums
+from geo_eval_harness.datasets.bright_post_sar import BRIGHTPostSAR
+from geo_eval_harness.datasets.geobench_v2 import (
+    V2_REVISIONS,
+    list_v2_datasets,
+    v2_checksums,
+    v2_repo_id,
+)
 from geo_eval_harness.datasets.hotosm_buildings import FILE_ROWS as HOTOSM_FILE_ROWS
 from geo_eval_harness.datasets.hotosm_buildings import UPSTREAM_SPLITS, convert_hotosm_split
 from geo_eval_harness.datasets.infrabench_cls import SPLIT_FILE
 from geo_eval_harness.datasets.loading import download_name
+from geo_eval_harness.datasets.loveda import LoveDA as BenchLoveDA
+from geo_eval_harness.datasets.openearthmap_sar import OpenEarthMapSAR
+from geo_eval_harness.datasets.oscd_post import OSCDPost
 from geo_eval_harness.datasets.planteur import PLANTEUR, convert_planteur
+from geo_eval_harness.datasets.sen1floods11 import Sen1Floods11S1
 from geo_eval_harness.hub import fetch_pinned, load_checksums, sha256_file, verify_checksums
 
 logger = logging.getLogger(__name__)
 
-GEOBENCH_V2_REPO_PREFIX = "aialliance"
-
 AID_REPO = "isaaccorley/aid"
 AID_REVISION = "e6767964e40f567a18eac6e6ca5fce397e4ce411"
+
+# Pinned ``isaaccorley/<name>`` commits of the Landsat-Bench releases.
+LANDSATBENCH_REVISIONS = {
+    "eurosat-l": "2db8fa8da738ccd8f06ce5861c3d204d07b49ea1",
+    "bigearthnet-l": "4877101bb325f0a367e0f9fd367bae3e32f30bba",
+    "lc100-l": "8f0e07f96b5bb254861f6c3d0ff4cb27ce39a9f8",
+}
 
 HOTOSM_REPO = "hotosm/vhr-building-segmentation"
 HOTOSM_REVISION = "8d3e64e5c69aa37209953cce3a48df1092bc7c94"
@@ -91,35 +111,17 @@ PLANTEUR_FILES = [
 
 DEFAULT_V2_DATASETS: tuple[str, ...] = tuple(list_v2_datasets())
 
-V1_DATASETS: tuple[str, ...] = (
-    "m-eurosat",
-    "m-forestnet",
-    "m-so2sat",
-    "m-pv4ger",
-    "m-brick-kiln",
-    "m-bigearthnet",
-)
-TORCHGEO_DATASETS: tuple[str, ...] = (
-    "eurosat",
-    "resisc45",
-    "ucmerced",
-    "loveda",
-    "levir-cd-post",
-    "oscd-post",
-)
-DIRECT_DATASETS: tuple[str, ...] = (
-    "aid",
-    "infrabench-cls",
-    "hotosm_buildings",
-    "openearthmap-sar",
-    "open_cities",
-    "bright-post-sar",
-    "planteur",
-)
+V1_DATASETS: tuple[str, ...] = loading.collection_datasets("geobench_v1")
+# Both Sen1Floods11 sensors are fetched by ``download_sen1floods11``.
 SEN1FLOODS11_DATASETS: tuple[str, ...] = ("sen1floods11-s1", "sen1floods11-s2")
-DOWNLOADABLE_DATASETS: tuple[str, ...] = (
-    V1_DATASETS + DEFAULT_V2_DATASETS + TORCHGEO_DATASETS + DIRECT_DATASETS + SEN1FLOODS11_DATASETS
+STANDALONE_DATASETS: tuple[str, ...] = tuple(
+    name for name in loading.standalone_downloads() if name not in SEN1FLOODS11_DATASETS
 )
+DOWNLOADABLE_DATASETS: tuple[str, ...] = (
+    V1_DATASETS + DEFAULT_V2_DATASETS + STANDALONE_DATASETS + SEN1FLOODS11_DATASETS
+)
+
+SEN1FLOODS11_URL = "https://storage.googleapis.com/sen1floods11/v1.1"
 
 
 def _validate_names(names: list[str]) -> list[str]:
@@ -156,10 +158,17 @@ def download_geobench_v2_dataset(name: str, v2_root: Path) -> None:
         raise ValueError(f"Unknown GeoBench V2 dataset: {name}")
     target = v2_root / name
     target.mkdir(parents=True, exist_ok=True)
-    repo_id = f"{GEOBENCH_V2_REPO_PREFIX}/{name}"
-    logger.info("Downloading %s@%s -> %s", repo_id, V2_REVISIONS[name], target)
+    repo_id = v2_repo_id(name)
+    revision = V2_REVISIONS[name]
+    checksums = v2_checksums(name)
+    logger.info("Downloading %s@%s -> %s", repo_id, revision, target)
     fetch_pinned(
-        repo_id, V2_REVISIONS[name], target, v2_checksums(name), complete_glob="*.tortilla"
+        repo_id,
+        revision,
+        target,
+        checksums,
+        complete_glob="*.tortilla",
+        allow_patterns=list(checksums) if name == "forestnet" else None,
     )
 
 
@@ -203,6 +212,39 @@ def download_eurosat(output_dir: Path) -> None:
     logger.info("EuroSAT download complete.")
 
 
+def _extract_missing_tiffs(archive_path: Path) -> None:
+    """Extract missing or truncated TIFFs alongside their verified archive."""
+    target = archive_path.parent
+    with zipfile.ZipFile(archive_path) as archive:
+        for member in archive.infolist():
+            path = target / member.filename
+            if member.filename.endswith(".tif") and not (
+                path.is_file() and path.stat().st_size == member.file_size
+            ):
+                archive.extract(member, target)
+
+
+def download_eurosat_sar(output_dir: Path) -> None:
+    """Download the EuroSAT-SAR archive and torchgeo's matching EuroSAT split lists."""
+    target = output_dir / "eurosat-sar"
+    checksums = load_checksums("eurosat_sar.sha256")
+    fetch_pinned(
+        "wangyi111/EuroSAT-SAR",
+        "0c8997d72b71af1ff162e33ab0bce265d9430083",
+        target,
+        checksums,
+        allow_patterns=list(checksums),
+    )
+    _extract_missing_tiffs(target / "EuroSAT-SAR.zip")
+    for dataset_cls in (EuroSAT, EuroSATSpatial):
+        for split, filename in dataset_cls.split_filenames.items():
+            download_url(
+                dataset_cls.url + filename,
+                target / "EuroSAT-SAR",
+                sha256=dataset_cls.split_sha256s[split],
+            )
+
+
 def download_resisc45(output_dir: Path) -> None:
     """Download torchgeo's NWPU-RESISC45 into ``output_dir/resisc45`` for all splits.
 
@@ -225,6 +267,35 @@ def download_aid(output_dir: Path) -> None:
     with zipfile.ZipFile(target / "AID.zip") as archive:
         archive.extractall(target)
     logger.info("AID download complete.")
+
+
+def _download_landsatbench(output_dir: Path, name: str) -> None:
+    repo = f"isaaccorley/{name}"
+    revision = LANDSATBENCH_REVISIONS[name]
+    target = Path(output_dir) / name
+    target.mkdir(parents=True, exist_ok=True)
+    checksums = load_checksums(f"{name.replace('-', '_')}.sha256")
+    logger.info("Downloading %s@%s -> %s", repo, revision, target)
+    fetch_pinned(repo, revision, target, checksums, allow_patterns=list(checksums))
+    for archive_path in sorted(target / f for f in checksums if f.endswith(".tar")):
+        with tarfile.open(archive_path, "r:") as archive:
+            archive.extractall(target, filter="data")
+    logger.info("%s download complete.", name)
+
+
+def download_eurosat_l(output_dir: Path) -> None:
+    """Download the pinned ``isaaccorley/eurosat-l`` release into ``output_dir/eurosat-l``."""
+    _download_landsatbench(output_dir, "eurosat-l")
+
+
+def download_bigearthnet_l(output_dir: Path) -> None:
+    """Download the pinned ``isaaccorley/bigearthnet-l`` release into ``output_dir``."""
+    _download_landsatbench(output_dir, "bigearthnet-l")
+
+
+def download_lc100_l(output_dir: Path) -> None:
+    """Download the pinned ``isaaccorley/lc100-l`` release into ``output_dir/lc100-l``."""
+    _download_landsatbench(output_dir, "lc100-l")
 
 
 def download_infrabench_cls(output_dir: Path) -> None:
@@ -333,7 +404,7 @@ def download_open_cities(output_dir: Path, workers: int = 4) -> None:
     """Download the tier-1 Open Cities scenes and build their masks in ``output_dir/open_cities``.
 
     Imagery (about 34 GB) is kept byte-identical and verified against the packaged
-    checksums. Masks are rasterised on each scene's native grid for the indexed chips only.
+    checksums. Masks are rasterized on each scene's native grid for the indexed chips only.
     """
     target = Path(output_dir) / "open_cities"
     checksums = load_checksums("open_cities.sha256")
@@ -368,7 +439,7 @@ def download_planteur(output_dir: Path) -> None:
     The 8,250 per-patch upstream arrays (17 GB) are deleted once the stacked splits match
     ``checksums/planteur.sha256``.
     """
-    target = Path(output_dir) / "planteur"
+    target = Path(output_dir) / PLANTEUR.data_dir
     upstream = target / "upstream"
     logger.info("Downloading %s@%s -> %s", PLANTEUR_REPO, PLANTEUR_REVISION, upstream)
     fetch_pinned(PLANTEUR_REPO, PLANTEUR_REVISION, upstream, {}, allow_patterns=PLANTEUR_FILES)
@@ -389,13 +460,11 @@ def download_ucmerced(output_dir: Path) -> None:
 
 
 def download_loveda(output_dir: Path) -> None:
-    """Download torchgeo's labelled LoveDA Train and Val releases into ``output_dir/loveda``.
+    """Download torchgeo's labeled LoveDA Train and Val releases into ``output_dir/loveda``.
 
-    The unlabelled Test release is not downloaded; benchmark splits are checked at the end.
+    The unlabeled Test release is not downloaded; benchmark splits are checked at the end.
     """
-    from geo_eval_harness.datasets.loveda import LoveDA as BenchLoveDA
-
-    target = Path(output_dir) / "loveda"
+    target = Path(output_dir) / BenchLoveDA.data_dir
     target.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading torchgeo LoveDA -> %s", target)
     for split in ("train", "val"):
@@ -405,24 +474,9 @@ def download_loveda(output_dir: Path) -> None:
     logger.info("LoveDA download complete.")
 
 
-def download_levir_cd_post(output_dir: Path) -> None:
-    """Download torchgeo's MD5-verified LEVIR-CD archives into ``output_dir/levir-cd-post``."""
-    from geo_eval_harness.datasets.levir_cd_post import LEVIRCDPost
-
-    target = Path(output_dir) / "levir-cd-post"
-    target.mkdir(parents=True, exist_ok=True)
-    logger.info("Downloading torchgeo LEVIR-CD -> %s", target)
-    LEVIRCD(root=str(target), download=True, checksum=True)
-    for split in LEVIRCDPost.image_counts:
-        LEVIRCDPost.split_paths(target, split)
-    logger.info("LEVIR-CD download complete.")
-
-
 def download_oscd_post(output_dir: Path) -> None:
     """Download verified OSCD archives into ``output_dir/oscd-post`` and check the tile splits."""
-    from geo_eval_harness.datasets.oscd_post import OSCDPost
-
-    target = Path(output_dir) / "oscd-post"
+    target = Path(output_dir) / OSCDPost.data_dir
     target.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading torchgeo OSCD -> %s", target)
     for split in ("train", "test"):
@@ -487,8 +541,6 @@ def _verify_sar_archive(path: Path, artifact: SARArchive) -> None:
 
 
 def _extract_sar_archive(path: Path, target: Path, prefixes: tuple[str, ...]) -> None:
-    from geo_eval_harness.datasets.openearthmap_sar import OpenEarthMapSAR
-
     expected = {
         f"{prefix}/{name}"
         for prefix in prefixes
@@ -523,9 +575,7 @@ def _extract_sar_archive(path: Path, target: Path, prefixes: tuple[str, ...]) ->
 
 def download_openearthmap_sar(output_dir: Path) -> None:
     """Install all four checksum-verified releases, repairing from retained ZIPs."""
-    from geo_eval_harness.datasets.openearthmap_sar import OpenEarthMapSAR
-
-    target = Path(output_dir) / "openearthmap-sar"
+    target = Path(output_dir) / OpenEarthMapSAR.data_dir
     target.mkdir(parents=True, exist_ok=True)
     for artifact in SAR_ARCHIVES:
         path = target / artifact.filename
@@ -545,14 +595,9 @@ def download_openearthmap_sar(output_dir: Path) -> None:
     logger.info("OpenEarthMap-SAR download complete.")
 
 
-SEN1FLOODS11_URL = "https://storage.googleapis.com/sen1floods11/v1.1"
-
-
 def download_sen1floods11(output_dir: Path) -> None:
-    """Fetch the checksum-listed split CSVs and hand-labelled chips, skipping verified files."""
-    from geo_eval_harness.datasets.sen1floods11 import Sen1Floods11S1
-
-    target = Path(output_dir) / "sen1floods11"
+    """Fetch the checksum-listed split CSVs and hand-labeled chips, skipping verified files."""
+    target = Path(output_dir) / Sen1Floods11S1.data_dir
 
     def fetch(item: tuple[str, str]) -> None:
         name, digest = item
@@ -585,21 +630,13 @@ def download_bright_post_sar(output_dir: Path) -> None:
     The ZIPs (3.3 GB) are kept, so a rerun reverifies them and only re-extracts missing or
     truncated TIFFs.
     """
-    from geo_eval_harness.datasets.bright_post_sar import BRIGHTPostSAR
-
-    target = Path(output_dir) / "bright-post-sar"
+    target = Path(output_dir) / BRIGHTPostSAR.data_dir
     target.mkdir(parents=True, exist_ok=True)
     checksums = load_checksums("bright_post_sar.sha256")
     logger.info("Downloading %s@%s -> %s", BRIGHT_REPO, BRIGHT_REVISION, target)
     fetch_pinned(BRIGHT_REPO, BRIGHT_REVISION, target, checksums, allow_patterns=list(checksums))
     for name in checksums:
-        with zipfile.ZipFile(target / name) as archive:
-            for member in archive.infolist():
-                path = target / member.filename
-                if member.filename.endswith(".tif") and not (
-                    path.is_file() and path.stat().st_size == member.file_size
-                ):
-                    archive.extract(member, target)
+        _extract_missing_tiffs(target / name)
     for split in BRIGHTPostSAR.split_sizes:
         BRIGHTPostSAR.split_paths(target, split)
     logger.info("BRIGHT post-event SAR download complete.")
@@ -622,7 +659,7 @@ def download_datasets(names: list[str], output_dir: Path = Path("data")) -> None
         download_geobench_v1(output_dir, datasets=[name])
     if v2:
         download_geobench_v2(output_dir, datasets=v2)
-    for name in TORCHGEO_DATASETS + DIRECT_DATASETS:
+    for name in STANDALONE_DATASETS:
         if name in selected:
             # Look up by name at call time so tests can monkeypatch individual downloaders.
             globals()[f"download_{name.replace('-', '_')}"](output_dir)

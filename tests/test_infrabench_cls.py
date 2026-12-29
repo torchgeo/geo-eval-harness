@@ -67,6 +67,7 @@ def test_splits_follow_asset_ids_across_cells(root: Path) -> None:
     train, val, test = (bench.get_dataset(split) for split in ("train", "val", "test"))
     assert (len(train), len(val), len(test)) == (2, 2, 1)
     labels = [int(train[i]["label"]) for i in range(len(train))]
+    assert bench.split_labels(train).tolist() == labels
     assert labels == [
         CLASS_NAMES.index("energy.distribution.other"),
         CLASS_NAMES.index("energy.generation.solar_farm"),
@@ -99,9 +100,9 @@ def test_unknown_asset_type_is_rejected(root: Path) -> None:
         InfraBenchCLS().get_dataset("train")
 
 
-def test_missing_data_names_the_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_data_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(FileNotFoundError, match="download infrabench-cls"):
+    with pytest.raises(FileNotFoundError, match="Infra-Bench CLS not found"):
         InfraBenchCLS().get_dataset("train")
 
 

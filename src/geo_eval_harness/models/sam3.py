@@ -33,14 +33,17 @@ Layer naming for SegmentationProbe:
 
 import logging
 from pathlib import Path
-from typing import cast
+from typing import Any, cast, override
 
 import torch
 from transformers import Sam3Config, Sam3Model, Sam3VisionConfig
 
+from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
+from ._band_mapping import is_ordered_rgb
+from ._image_size import require_input_size
 from ._input_units import InputUnit
 from .interface import BenchModel
 
@@ -87,15 +90,15 @@ class SAM3Encoder(BenchModel):
         *,
         image_size: int | None = None,
         checkpoint_path: str | None = None,
-        **_kwargs,
+        **_kwargs: Any,
     ) -> None:
-        super().__init__(bands=bands, **_kwargs)
-
-        if self.num_channels != 3:
-            raise ValueError(
-                f"SAM3Encoder only supports 3-channel RGB input, got {self.num_channels}. "
-                "Run with --bands red,green,blue or skip this dataset."
+        if not is_ordered_rgb(bands):
+            names = [b.name for b in bands]
+            raise BandCompatibilityError(
+                f"SAM3Encoder only supports 3-channel ordered RGB input, got {names}. "
+                "Run with --bands rgb or skip this dataset."
             )
+        super().__init__(bands=bands, **_kwargs)
         if image_size is None:
             raise ValueError(
                 "SAM3Encoder needs a fixed input size: its RoPE grid is built at "
@@ -131,6 +134,7 @@ class SAM3Encoder(BenchModel):
             param.requires_grad = False
         self.backbone.eval()
 
+    @override
     def _forward_patch_features(
         self,
         images: torch.Tensor,
@@ -154,11 +158,7 @@ class SAM3Encoder(BenchModel):
                 which would otherwise surface as an opaque broadcast error
                 inside attention.
         """
-        if images.shape[-2:] != (self.image_size, self.image_size):
-            raise ValueError(
-                f"SAM3Encoder was built for {self.image_size}x{self.image_size} but got "
-                f"{tuple(images.shape[-2:])}; RoPE is fixed at construction."
-            )
+        require_input_size("SAM3Encoder", images, self.image_size)
         out = self.backbone(pixel_values=images)
         coarsest = out.fpn_hidden_states[-1]  # (B, 256, H', W')
         return coarsest.mean(dim=[-2, -1])  # (B, 256)

@@ -13,14 +13,14 @@ Model code loads via ``torch.hub`` and weights from the HuggingFace Hub
 import functools
 import logging
 from collections.abc import Callable
-from typing import Any, ClassVar, Protocol, Self, cast
+from typing import Any, ClassVar, Protocol, Self, cast, override
 
 import torch
 import torch.nn.functional as F
 
 from geo_eval_harness.datasets.base import BandSpec
 
-from ._band_mapping import S2_WAVELENGTHS_UM, canonical_band_name
+from ._band_mapping import band_wavelength_um
 from ._hub_helpers import (
     check_hub_namespace,
     group_by_sensor,
@@ -85,8 +85,29 @@ _MODALITY_SUBPATCH: dict[str, int] = {
     "hls": 1,
     "alos": 1,
 }
-# Modalities whose channels are named by polarisation codes rather than wavelengths.
+# Modalities whose channels are named by polarization codes rather than wavelengths.
 _SAR_MODALITIES = frozenset({"s1", "alos"})
+
+# UniverSat's patch encoder (UPE) expands every input pixel x band into a
+# 384-d spectral token before patch pooling: 16 x 224^2 x 6 bands needs a
+# single 6.9 GiB tensor and OOMs a 32 GB GPU at batch 16. The UPE is
+# per-sample (no cross-batch ops without masking), so it runs in sample
+# chunks of at most this many pixel x band values; the trunk still sees the
+# full batch.
+UPE_PIXEL_BUDGET = 2**20
+# Past the spectral step the UPE's spatial attention scales with pixels, not
+# bands: one-band 224 px CaFFe at batch 16 needed a single 4.9 GiB RoPE tensor
+# with 8 px patches. Every chunk is also capped at this many pixels.
+UPE_PIXEL_CAP = 2**18
+# When the UPE trains, each checkpointed chunk rebuilds its whole per-pixel
+# graph in backward. Past the spectral step that graph scales with pixels, not
+# bands, so few-band inputs (S1, S2 RGBN) got large chunks and OOMed in full
+# fine-tuning. Training chunks are also capped at this many pixels per chunk.
+UPE_GRAD_PIXEL_BUDGET = 2**17
+
+# SAR bands are polarization codes (not wavelengths) in UniverSat's SAR modalities; the patch
+# encoder holds one learned embedding per code, shared across modalities.
+_SAR_CODES = ("VV", "VH", "Ratio_VV_VH", "HH", "HV", "Ratio_HH_HV")
 
 
 def _patch_pixels(patch_size: float, input_res: float) -> int:
@@ -127,24 +148,6 @@ def _resolve_subpatch(modality: str, patch_pixels: int, override: int | None) ->
             sub,
         )
     return sub
-
-
-# UniverSat's patch encoder (UPE) expands every input pixel x band into a
-# 384-d spectral token before patch pooling: 16 x 224^2 x 6 bands needs a
-# single 6.9 GiB tensor and OOMs a 32 GB GPU at batch 16. The UPE is
-# per-sample (no cross-batch ops without masking), so it runs in sample
-# chunks of at most this many pixel x band values; the trunk still sees the
-# full batch.
-UPE_PIXEL_BUDGET = 2**20
-# Past the spectral step the UPE's spatial attention scales with pixels, not
-# bands: one-band 224 px CaFFe at batch 16 needed a single 4.9 GiB RoPE tensor
-# with 8 px patches. Every chunk is also capped at this many pixels.
-UPE_PIXEL_CAP = 2**18
-# When the UPE trains, each checkpointed chunk rebuilds its whole per-pixel
-# graph in backward. Past the spectral step that graph scales with pixels, not
-# bands, so few-band inputs (S1, S2 RGBN) got large chunks and OOMed in full
-# fine-tuning. Training chunks are also capped at this many pixels per chunk.
-UPE_GRAD_PIXEL_BUDGET = 2**17
 
 
 def _merge_upe_chunks(chunks: list[tuple[Any, ...]]) -> tuple[Any, ...]:
@@ -235,11 +238,6 @@ def _install_block_checkpointing(encoder: object) -> int:
     return len(blocks)
 
 
-# SAR bands are polarisation codes (not wavelengths) in UniverSat's SAR modalities; the patch
-# encoder holds one learned embedding per code, shared across modalities.
-_SAR_CODES = ("VV", "VH", "Ratio_VV_VH", "HH", "HV", "Ratio_HH_HV")
-
-
 def _sar_code(name: str) -> str:
     n = name.lower()
     if "hh_hv" in n or "hv_hh" in n or ("ratio" in n and ("hh" in n or "hv" in n)):
@@ -257,12 +255,12 @@ def _build_sensor_groups(
     modality: str | None = None,
     input_res: float | None = None,
     wavelengths: list[float | str] | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Group channels by sensor and resolve each group's UniverSat modality.
 
     Returns one dict per sensor (first-seen order) with keys ``modality``,
     ``indices`` (channel positions in ``bands``), ``wavelengths`` (floats, or
-    SAR polarisation codes), ``input_res``, and ``subpatch``. ``modality`` and
+    SAR polarization codes), ``input_res``, and ``subpatch``. ``modality`` and
     ``wavelengths`` overrides need a single-sensor input. ``input_res`` applies to every
     sensor: all channels share the resized pixel grid, so they share one GSD.
     """
@@ -275,10 +273,14 @@ def _build_sensor_groups(
             f"channel; got {len(wavelengths)} entries for {len(bands)} channels from {order}."
         )
 
-    groups: list[dict] = []
+    groups: list[dict[str, Any]] = []
     seen: set[str] = set()
     for sensor in order:
-        mod = modality if (modality and single_sensor) else _SENSOR_TO_MODALITY.get(sensor)
+        mod = (
+            modality
+            if (modality is not None and modality and single_sensor)
+            else _SENSOR_TO_MODALITY.get(sensor)
+        )
         if mod is None:
             raise ValueError(
                 f"No UniverSat modality mapping for sensor {sensor!r}. "
@@ -316,14 +318,7 @@ def _group_wavelengths(
         return list(override)
     if modality in _SAR_MODALITIES:
         return [_sar_code(b.name) for b in bands]
-    # Bands without wavelength_um fall back to the Sentinel-2 centre of their canonical
-    # name (red/green/blue/nir/...), as DOFA and Panopticon do.
-    band_wavelengths = [
-        b.wavelength_um
-        if b.wavelength_um is not None
-        else S2_WAVELENGTHS_UM.get(canonical_band_name(b.name))
-        for b in bands
-    ]
+    band_wavelengths = [band_wavelength_um(b) for b in bands]
     missing = [b.name for b, w in zip(bands, band_wavelengths, strict=True) if w is None]
     if missing:
         raise ValueError(
@@ -365,24 +360,24 @@ class UniverSatBenchModel(BenchModel):
         bands: Ordered ``BandSpec`` list describing the input channels.
         modality: Force the UniverSat modality (single-sensor inputs only);
             ``None`` (default) maps from ``BandSpec.sensor``.
-        patch_size: Patch size in metres passed to ``encode`` (default 10, i.e.
+        patch_size: Patch size in meters passed to ``encode`` (default 10, i.e.
             one token per Sentinel-2 pixel -- matches UniverSat's own
             ``scale_base=1`` GeoBench recipe for its one 10 m-GSD S2 dataset,
-            m-brick-kiln; https://github.com/gastruc/UniverSat's other GeoBench
+            m-brick-kiln; UniverSat's other GeoBench
             configs tune this per dataset GSD and have no S2 classification
             entry to match otherwise).
         output_grid: Side ``G`` of the ``GxG`` token grid. ``None`` (default)
             lets UniverSat infer the natural patch grid; tokens are mean-pooled.
         patch_px: Patch size in input pixels. When set it replaces ``patch_size``
-            with ``patch_px`` times the first sensor's ``input_res`` (metres), so
+            with ``patch_px`` times the first sensor's ``input_res`` (meters), so
             a ``H x W`` input gives an ``H/patch_px`` latent grid regardless of
             sensor, and ``output_grid`` defaults to that grid. The segmentation preset sets it per
-            dataset to UniverSat's own recipes (patch size in metres per sensor).
+            dataset to UniverSat's own recipes (patch size in meters per sensor).
         input_res: Physical resolution (m/px) of the pixels the model sees, for every sensor
             (all channels share the resized pixel grid); ``None`` uses the registry value per
             modality.
         wavelengths: Override the per-channel spectral identity, single-sensor only: one
-            centre wavelength (µm) or SAR polarisation code (``VV``, ``VH``, ``HH``, ``HV``,
+            center wavelength (µm) or SAR polarization code (``VV``, ``VH``, ``HH``, ``HV``,
             ``Ratio_VV_VH``, ``Ratio_HH_HV``) per input channel. ``None`` derives them from
             the band specs (wavelengths, or codes from SAR band names).
         subpatch: Sub-patch factor (pixels per sub-patch side) for every sensor, or a
@@ -438,7 +433,9 @@ class UniverSatBenchModel(BenchModel):
         )
 
         self.patch_px = patch_px
-        self.patch_size = patch_px * self._groups[0]["input_res"] if patch_px else patch_size
+        self.patch_size = (
+            patch_px * self._groups[0]["input_res"] if patch_px is not None else patch_size
+        )
         overrides = subpatch if isinstance(subpatch, dict) else {}
         unknown = set(overrides) - {g["modality"] for g in self._groups}
         if unknown:
@@ -447,11 +444,13 @@ class UniverSatBenchModel(BenchModel):
             g["patch_pixels"] = _patch_pixels(self.patch_size, g["input_res"])
             override = overrides.get(g["modality"]) if isinstance(subpatch, dict) else subpatch
             g["subpatch"] = _resolve_subpatch(g["modality"], g["patch_pixels"], override)
-        if patch_px and self._groups[0]["patch_pixels"] != patch_px:
+        if patch_px is not None and self._groups[0]["patch_pixels"] != patch_px:
             raise ValueError(
                 f"patch_px={patch_px} resolves to {self._groups[0]['patch_pixels']} px in UniverSat."
             )
-        if output_scale is not None and (output_scale < 1 or output_px or output_grid):
+        if output_scale is not None and (
+            output_scale < 1 or output_px is not None or output_grid is not None
+        ):
             raise ValueError(
                 "UniverSat output_scale must be >= 1 and excludes output_px and output_grid."
             )
@@ -463,7 +462,11 @@ class UniverSatBenchModel(BenchModel):
         check_hub_namespace("UniverSat")
         source, hub_kwargs = hub_source(repo, repo_ref)
         # The hub entrypoint forwards ``revision`` to ``PyTorchModelHubMixin.from_pretrained``.
-        revision = {"revision": weights_revision} if weights_revision else {}
+        revision = (
+            {"revision": weights_revision}
+            if weights_revision is not None and weights_revision
+            else {}
+        )
         # Single-pass extraction does not amortize torch.compile's max-autotune warmup.
         # Varying dataset shapes can also exhaust its recompile limit.
         self.model = cast(
@@ -493,6 +496,13 @@ class UniverSatBenchModel(BenchModel):
         )
         self._warned_remainder = False
 
+    @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the input extent, less the remainder UniverSat drops."""
+        p = self._groups[0]["patch_pixels"]
+        return input_h // p * p, input_w // p * p
+
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Embed ``(B, C, H, W)`` into ``(B, 768)`` mean-pooled tile features."""
         x, wavelengths, input_res, subpatches = {}, {}, {}, {}
@@ -503,11 +513,11 @@ class UniverSatBenchModel(BenchModel):
             input_res[mod] = g["input_res"]
             subpatches[mod] = g["subpatch"]
         output_grid = self.output_grid
-        if self.output_px:
+        if self.output_px is not None:
             output_grid = images.shape[-1] // self.output_px
-        elif self.output_scale:
+        elif self.output_scale is not None:
             output_grid = images.shape[-1] // self._groups[0]["patch_pixels"] * self.output_scale
-        elif output_grid is None and self.patch_px:
+        elif output_grid is None and self.patch_px is not None:
             output_grid = images.shape[-1] // self.patch_px
         if not self._warned_remainder:
             for g in self._groups:

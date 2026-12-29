@@ -3,9 +3,10 @@
 import json
 import math
 from collections.abc import Mapping
+from typing import Any
 
 
-def decode_metadata(value: object) -> dict:
+def decode_metadata(value: object) -> dict[str, Any]:
     """Decode JSON metadata containing band names and numeric classification labels."""
     if not isinstance(value, (str, bytes)):
         raise TypeError(f"Expected JSON metadata text or bytes, got {type(value).__name__}.")
@@ -32,7 +33,7 @@ def decode_metadata(value: object) -> dict:
     return metadata
 
 
-def read_hdf5_metadata(attrs: Mapping[str, object]) -> dict:
+def read_hdf5_metadata(attrs: Mapping[str, object]) -> dict[str, Any]:
     """Read JSON metadata without interpreting pickle attributes."""
     if "metadata_json" not in attrs:
         raise ValueError(

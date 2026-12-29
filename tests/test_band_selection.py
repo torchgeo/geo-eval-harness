@@ -20,7 +20,7 @@ def test_rgb_uses_dataset_specific_names(bench: BenchDataset) -> None:
 
 def test_all_preserves_original_band_objects_and_order(bench: BenchDataset) -> None:
     selected = bench.resolve_band_specs("all")
-    assert len(selected) == bench.num_channels
+    assert len(selected) == len(bench.bands)
     assert all(actual is expected for actual, expected in zip(selected, bench.bands, strict=True))
 
 

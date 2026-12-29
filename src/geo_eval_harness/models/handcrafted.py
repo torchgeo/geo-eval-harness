@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from copy import deepcopy
+from typing import override
 
 import torch
 
@@ -54,7 +55,9 @@ class HandcraftedBench(BenchModel):
             raise ValueError("HandcraftedBench level must be an integer in {1, 2, 3}.")
         super().__init__(bands=bands, normalization=normalization, **kwargs)
         self.level = level
-        self._maps, self._skipped_indices = build_maps(self.bands)
+        self._maps, self._skipped_indices = build_maps(
+            self.bands, raw_inputs=self.normalization is NormalizationStrategy.IDENTITY
+        )
         self.feature_names: tuple[str, ...] = tuple(
             f"{feature_map.name}.{stat}"
             for names in _LEVEL_NAMES[:level]
@@ -112,6 +115,7 @@ class HandcraftedBench(BenchModel):
             raise ValueError("HandcraftedBench requires finite, real input values.")
 
     @torch.no_grad()
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         """Return float32 features on the input device, without image gradients.
 

@@ -25,12 +25,14 @@ from .loading import (
 )
 
 if TYPE_CHECKING:
+    from .eurosat_sar import EuroSATSAR, EuroSATSARSpatial
     from .open_cities import OpenCities
 
 __all__ = [
     "AID",
     "BENV2",
     "FLAIR2",
+    "LC100L",
     "PASTIS",
     "PLANTEUR",
     "RESISC45",
@@ -38,18 +40,22 @@ __all__ = [
     "BRIGHTPostSARRGB",
     "BandSpec",
     "BenchDataset",
+    "BigEarthNetL",
     "BurnScars",
     "CaFFe",
     "CloudSEN12",
     "DynamicEarthNet",
     "EuroSAT",
+    "EuroSATL",
+    "EuroSATLSpatial",
+    "EuroSATSAR",
+    "EuroSATSARSpatial",
     "EuroSATSpatial",
     "FieldsOfTheWorld",
     "Forestnet",
     "HOTOSMBuildings",
     "InfraBenchCLS",
     "KuroSiwo",
-    "LEVIRCDPost",
     "LoveDA",
     "MBigEarthNet",
     "MBrickKiln",
@@ -80,7 +86,7 @@ __all__ = [
 ]
 
 _LAZY_CLASSES: dict[str, str] = {
-    class_name: module for module, class_name, _ in _REGISTRY_SPEC.values()
+    entry.class_name: entry.module for entry in _REGISTRY_SPEC.values()
 }
 _LAZY_CLASSES["Sen1Floods11Base"] = "sen1floods11"
 

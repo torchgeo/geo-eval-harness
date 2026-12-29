@@ -18,6 +18,10 @@ from geo_eval_harness.models.sam3 import SAM3Encoder
 from geo_eval_harness.models.segmentation_heads import NeckedHead
 from geo_eval_harness.segmentation_probe import SegmentationProbe
 
+_FILES = {
+    name: hashlib.sha256(name.encode()).hexdigest() for name in ("config.json", "model.safetensors")
+}
+
 
 def _bands(n: int) -> list[BandSpec]:
     return [
@@ -47,11 +51,6 @@ def _rgb_bands() -> list[BandSpec]:
         )
         for name in ("red", "green", "blue")
     ]
-
-
-_FILES = {
-    name: hashlib.sha256(name.encode()).hexdigest() for name in ("config.json", "model.safetensors")
-}
 
 
 def _write_checkpoint(directory: Path) -> Path:
@@ -110,9 +109,10 @@ def mock_sam3_pretrained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dic
     return state
 
 
-def test_rgb_only_enforcement() -> None:
-    with pytest.raises(ValueError, match="RGB"):
-        SAM3Encoder(bands=_bands(4), image_size=224)
+@pytest.mark.parametrize("bands", [_bands(4), _rgb_bands()[::-1]], ids=["4-channel", "bgr"])
+def test_rgb_only_enforcement(bands: list[BandSpec]) -> None:
+    with pytest.raises(ValueError, match="ordered RGB"):
+        SAM3Encoder(bands=bands, image_size=224)
 
 
 def test_missing_image_size_raises() -> None:

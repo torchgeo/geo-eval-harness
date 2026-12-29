@@ -26,6 +26,7 @@ import h5py
 import numpy as np
 
 from geo_eval_harness.datasets._metadata import decode_metadata, read_hdf5_metadata
+from geo_eval_harness.datasets._v1_webdataset import index_shards, read_member
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
@@ -82,21 +83,6 @@ def repack(dataset_dir: Path, out_dir: Path, shard_size: int = 1000) -> int:
     return written
 
 
-def index_shards(shard_paths: list[Path]) -> dict[str, dict[str, tuple[Path, int, int]]]:
-    """Index tar members by suffix so sample IDs may contain dots."""
-    index: dict[str, dict[str, tuple[Path, int, int]]] = {}
-    for path in shard_paths:
-        with tarfile.open(path, "r") as t:
-            for m in t.getmembers():
-                for ext in ("bands.npz", "meta.json"):
-                    suffix = "." + ext
-                    if m.name.endswith(suffix):
-                        base = m.name[: -len(suffix)]
-                        index.setdefault(base, {})[ext] = (path, m.offset_data, m.size)
-                        break
-    return index
-
-
 def validate(dataset_dir: Path, out_dir: Path, n_samples: int = 50) -> None:
     """Compare a reproducible sample of images and metadata in the two layouts."""
     import random
@@ -113,22 +99,16 @@ def validate(dataset_dir: Path, out_dir: Path, n_samples: int = 50) -> None:
     logger.info("Validating %d samples against %d shards...", len(targets), len(shard_paths))
     index = index_shards(shard_paths)
 
-    def _read(ref: tuple[Path, int, int]) -> bytes:
-        path, offset, size = ref
-        with open(path, "rb") as stream:
-            stream.seek(offset)
-            return stream.read(size)
-
     found = 0
     for sid in list(targets):
         parts = index.get(sid)
         if not parts:
             continue
-        with np.load(io.BytesIO(_read(parts["bands.npz"])), allow_pickle=False) as archive:
+        with np.load(io.BytesIO(read_member(parts["bands.npz"])), allow_pickle=False) as archive:
             new_bands = {name: archive[name] for name in archive.files}
         if "meta.json" not in parts:
             raise ValueError(f"{sid}: missing '.meta.json' metadata; pickle is not supported.")
-        new_meta = decode_metadata(_read(parts["meta.json"]))
+        new_meta = decode_metadata(read_member(parts["meta.json"]))
 
         ref_bands, ref_meta = _read_sample(targets[sid])
 

@@ -26,6 +26,12 @@ def test_empirical_requires_dataset() -> None:
         RCF(in_channels=3, features=16, mode="empirical", dataset=None)
 
 
+def test_seed_zero_is_deterministic() -> None:
+    first = RCF(in_channels=3, features=16, seed=0)
+    second = RCF(in_channels=3, features=16, seed=0)
+    torch.testing.assert_close(first.weights, second.weights, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("channels", [3, 6])
 @pytest.mark.parametrize("normalization", ["identity", "bandspec_zscore"])
 def test_rcf_bench_normalizes_before_encoding(channels: int, normalization: str) -> None:
@@ -63,7 +69,8 @@ def test_rcf_empirical_forward_runs() -> None:
     assert not torch.equal(model.weights, RCF(in_channels=3, features=16, seed=7).weights)
 
 
-def test_rcf_bench_empirical_mode_uses_dataset() -> None:
+@pytest.mark.parametrize("normalization", ["bandspec_zscore", "identity"])
+def test_rcf_bench_empirical_mode_uses_dataset(normalization: str) -> None:
     dataset = _TinyImageDataset(channels=6)
     original = dataset._images.clone()
     bands = _bands(6)
@@ -73,12 +80,13 @@ def test_rcf_bench_empirical_mode_uses_dataset() -> None:
         mode="empirical",
         dataset=dataset,
         seed=7,
-        normalization="bandspec_zscore",
+        normalization=normalization,
     )
     normalized_dataset = _TinyImageDataset(channels=6)
     mean = torch.tensor([b.mean for b in bands]).view(1, 6, 1, 1)
     std = torch.tensor([b.std for b in bands]).view(1, 6, 1, 1)
-    normalized_dataset._images = (original - mean) / std
+    if normalization == "bandspec_zscore":
+        normalized_dataset._images = (original - mean) / std
     expected = RCF(in_channels=6, features=16, mode="empirical", dataset=normalized_dataset, seed=7)
     torch.testing.assert_close(model.rcf.weights, expected.weights, rtol=0, atol=0)
     torch.testing.assert_close(model(original[:2]), expected(normalized_dataset._images[:2]))

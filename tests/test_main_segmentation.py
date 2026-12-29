@@ -19,6 +19,13 @@ from geo_eval_harness.segmentation_probe import GPUTensorCache, SegmentationProb
 from geo_eval_harness.segmentation_task import SegmentationSolver
 from tests.support.runner import _chainable_model_mock, _compose_cfg, _resume_row
 
+_TINY_VIT = {
+    "name": "tiny-vit",
+    "target": "geo_eval_harness.models.TimmPatchBenchModel",
+    "kwargs": {"model_name": "vit_tiny_patch16_224", "pretrained": False, "auto_resize": True},
+}
+_TINY_VIT_LAYERS = ["blocks.11", "blocks.8", "blocks.5", "blocks.2"]
+
 
 class _SegmentationDataset(Dataset):
     def __init__(self, images: torch.Tensor, masks: torch.Tensor) -> None:
@@ -119,7 +126,7 @@ def test_cached_segmentation_records_probe_batch_size(tmp_path: Path):
     probe, solver = _mock_probe_and_solver()
     cache = mock.Mock()
     probe.extract_segmentation_features.return_value = cache
-    solver.best_epoch, solver.best_val_miou = 4, 0.5
+    solver.best_epoch, solver.best_val_score = 4, 0.5
     solver.evaluate_cached.return_value = (
         {
             "mIoU": 0.42,
@@ -204,14 +211,6 @@ def test_dataset_row_does_not_depend_on_earlier_datasets(
         rows.append(df.loc[df["dataset"] == "caffe", ["metric_value", "ci_lower", "ci_upper"]])
 
     assert rows[0].to_numpy().tolist() == rows[1].to_numpy().tolist()
-
-
-_TINY_VIT = {
-    "name": "tiny-vit",
-    "target": "geo_eval_harness.models.TimmPatchBenchModel",
-    "kwargs": {"model_name": "vit_tiny_patch16_224", "pretrained": False, "auto_resize": True},
-}
-_TINY_VIT_LAYERS = ["blocks.11", "blocks.8", "blocks.5", "blocks.2"]
 
 
 @pytest.mark.parametrize("cache_features", [True, False])

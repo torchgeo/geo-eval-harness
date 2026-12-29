@@ -7,6 +7,7 @@ The released students use the standard post-LN Transformer, without QK normaliza
 """
 
 import math
+from typing import override
 
 import torch
 from torch import nn
@@ -19,6 +20,7 @@ class TemporalPositionalEncoder(nn.Module):
         super().__init__()
         self.d_model = d_model
 
+    @override
     def forward(self, doy: torch.Tensor) -> torch.Tensor:
         """Return temporal positional embeddings."""
         position = doy.unsqueeze(-1).float()
@@ -39,6 +41,7 @@ class AttentionPooling(nn.Module):
         super().__init__()
         self.query = nn.Linear(input_dim, 1)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Reduce observations to one vector per pixel."""
         batch, steps, width = x.shape
@@ -68,6 +71,7 @@ class TransformerEncoder(nn.Module):
         self.transformer_encoder = nn.TransformerEncoder(layer, num_layers=num_layers)
         self.attn_pool = AttentionPooling(width)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Encode bands plus the final raw-DOY channel."""
         embedded = self.embedding(x[:, :, :-1]) + self.temporal_encoder(x[:, :, -1])
@@ -96,6 +100,7 @@ class PixelStudent(nn.Module):
         fused = torch.cat([self.s2_backbone(s2_x), self.s1_backbone(s1_x)], dim=-1)
         return self.dim_reducer(fused)
 
+    @override
     def forward(self, s2_x: torch.Tensor, s1_x: torch.Tensor) -> torch.Tensor:
         """Alias for the released encoder endpoint."""
         return self.encode(s2_x, s1_x)

@@ -23,6 +23,14 @@ _S2 = [
     ("b12", "swir2", 2.19),
 ]
 
+_LAYERS = [
+    "feat_extr.features.6",
+    "feat_extr.features.4",
+    "feat_extr.features.2",
+    "feat_extr.features.0",
+]
+_LORA = r"feat_extr\.features\.\d+\.\d+\.(attn\.(qkv|proj)|mlp\.[03])"
+
 
 def _s2_bands() -> list[BandSpec]:
     return [
@@ -82,20 +90,19 @@ def test_rgb_mode_uses_normalize_hr(stub_backbone: None) -> None:
     assert torchgeo_models._DEO_RGB_MEAN[0] == pytest.approx(0.4182007312774658)
 
 
+def test_rgb_mode_stretches_sentinel2_dn_to_display(stub_backbone: None) -> None:
+    del stub_backbone
+    model = TorchGeoDEOBench(_s2_bands()[:3], mode="rgb")
+    mean = torch.tensor(torchgeo_models._DEO_RGB_MEAN).view(1, 3, 1, 1)
+    out = model.normalize_inputs((mean * 3558).expand(1, 3, 2, 2).clone())
+    torch.testing.assert_close(out, torch.zeros_like(out), atol=1e-4, rtol=0)
+
+
 def test_dataset_zscore_normalization_uses_band_stats(stub_backbone: None) -> None:
     del stub_backbone
     model = TorchGeoDEOBench(_rgb_bands(), mode="rgb", normalization="bandspec_zscore")
     out = model.normalize_inputs(torch.full((1, 3, 2, 2), 150.0))
     torch.testing.assert_close(out, torch.ones_like(out))
-
-
-_LAYERS = [
-    "feat_extr.features.6",
-    "feat_extr.features.4",
-    "feat_extr.features.2",
-    "feat_extr.features.0",
-]
-_LORA = r"feat_extr\.features\.\d+\.\d+\.(attn\.(qkv|proj)|mlp\.[03])"
 
 
 @pytest.mark.parametrize("mode", ["frozen", "lora"])

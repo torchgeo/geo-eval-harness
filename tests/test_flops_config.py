@@ -55,6 +55,7 @@ def test_presets_and_dataset_defaults_respect_explicit_values(
         {
             "name": "example",
             "target": "example.Model",
+            "flops_band_config": "all",
             "kwargs": {"features": 12},
             "input": {"image_size": 256},
             "segmentation": {"layers": ["deep"], "learning_rate": 0.02},
@@ -70,6 +71,7 @@ def test_presets_and_dataset_defaults_respect_explicit_values(
     monkeypatch.setattr("geo_eval_harness.config.flops.load_model_preset", lambda *a, **kw: preset)
     config = FlopsConfig(model=ModelConfig(name="example"))
     resolved, selected = config.resolve()
+    assert resolved.input.band_configs == resolved.segmentation.band_configs == ["all"]
     assert resolved.input.image_size == 384
     assert resolved.input.normalization == "model"
     assert resolved.segmentation.probe.layers == ["dataset"]
@@ -79,12 +81,13 @@ def test_presets_and_dataset_defaults_respect_explicit_values(
     explicit = FlopsConfig.model_validate(
         {
             "model": {"name": "example", "kwargs": {"features": 7}},
-            "input": {"image_size": 32, "normalization": "none"},
+            "input": {"image_size": 32, "normalization": "none", "band_configs": ["rgb"]},
             "segmentation": {"probe": {"layers": [], "temporal_pool": "mean"}},
             "output": {"resume": False},
         }
     )
     resolved, selected = explicit.resolve()
+    assert resolved.input.band_configs == resolved.segmentation.band_configs == ["rgb"]
     assert resolved.input.image_size == 32
     assert resolved.input.normalization == "none"
     assert resolved.segmentation.probe.layers == []
@@ -93,6 +96,27 @@ def test_presets_and_dataset_defaults_respect_explicit_values(
     assert selected.kwargs["features"] == 7
     assert config.segmentation.probe.layers == []
     assert preset.segmentation.layers == ["deep"]
+
+
+def test_sar_band_defaults_and_explicit_overrides() -> None:
+    model = {"name": "torchgeo/resnet50_s1_all_decur"}
+    inferred, _ = FlopsConfig.model_validate({"model": model}).resolve()
+    assert inferred.input.band_source == "kuro_siwo"
+    assert inferred.input.band_configs == inferred.segmentation.band_configs == ["all"]
+    explicit, _ = FlopsConfig.model_validate(
+        {
+            "model": model,
+            "input": {"band_source": "cloudsen12", "band_configs": ["rgb"]},
+            "segmentation": {"band_configs": []},
+        }
+    ).resolve()
+    assert explicit.input.band_source == "cloudsen12"
+    assert explicit.input.band_configs == ["rgb"]
+    assert explicit.segmentation.band_configs == []
+    with pytest.raises(ValueError, match=r"segmentation\.band_configs"):
+        FlopsConfig.model_validate(
+            {"model": model, "segmentation": {"band_configs": ["rgb"]}}
+        ).resolve()
 
 
 def test_explicit_null_target_and_empty_kwargs_preserve_selection() -> None:
@@ -108,21 +132,17 @@ def test_every_packaged_image_preset_resolves_without_construction() -> None:
     for name in list_model_configs():
         config = FlopsConfig(model=ModelConfig(name=name))
         selected = load_model_preset(config.model)
-        if selected.track != "image":
-            with pytest.raises(ValueError, match="coordinate encoder"):
-                config.resolve()
-        else:
-            if selected.supported_datasets is not None:
-                config = config.model_copy(
-                    update={
-                        "input": config.input.model_copy(
-                            update={"band_source": selected.supported_datasets[0]}
-                        )
-                    }
-                )
-            resolved, preset = config.resolve()
-            assert resolved.input.image_size > 0, name
-            assert preset.target, name
+        if selected.supported_datasets is not None:
+            config = config.model_copy(
+                update={
+                    "input": config.input.model_copy(
+                        update={"band_source": selected.supported_datasets[0]}
+                    )
+                }
+            )
+        resolved, preset = config.resolve()
+        assert resolved.input.image_size > 0, name
+        assert preset.target, name
 
 
 def test_custom_constructor_is_not_imported() -> None:
@@ -137,3 +157,12 @@ def test_custom_constructor_is_not_imported() -> None:
     )
     _, preset = config.resolve()
     assert preset.kwargs == config.model.kwargs
+
+
+def test_explicit_image_size_leaves_preset_resize_settings_alone() -> None:
+    # Evaluation runs pass the preset kwargs unchanged, so FLOPs profiles must too.
+    name = "timm/vit/vit_large_patch16_dinov3"
+    _, preset = FlopsConfig.model_validate(
+        {"model": {"name": name}, "input": {"image_size": 512}}
+    ).resolve()
+    assert preset.kwargs == load_model_preset(ModelConfig(name=name), seed=0).kwargs

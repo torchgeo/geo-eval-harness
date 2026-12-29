@@ -19,7 +19,7 @@ evaluation path is taken:
      - Methods
      - Primary metric
    * - Classification (single-label)
-     - ``knn5``, ``linear``
+     - ``knn5``, ``linear``, ``linear-fewshot`` (optional)
      - accuracy
    * - Classification (multi-label)
      - ``knn5``, ``linear``
@@ -28,9 +28,9 @@ evaluation path is taken:
      - ``seg-<head>`` (linear, conv_block, fpn, dpt, patch_linear, upernet, unet)
      - mIoU
 
-Optionally, intrinsic-dimension metrics
-(:doc:`/api/intrinsic_dim`) can be emitted alongside the standard
-classification rows with YAML ``intrinsic_dim: {enabled: true}``.
+For single-label classification, ``--methods few_shot`` fits a linear probe on a fixed number of training examples per class and reports test accuracy for each episode. Episodes do not use the validation split. See the :ref:`few-shot protocol <few-shot-protocol>` for sampling and regularization selection.
+
+An embedding may have hundreds of coordinates even when the data vary along far fewer independent directions. To estimate that number, set ``intrinsic_dim: {enabled: true}`` in the run YAML. See :doc:`/api/intrinsic_dim` for the estimators and where their results are saved.
 
 Feature extraction (classification)
 -----------------------------------
@@ -40,13 +40,10 @@ reused by both KNN and the linear probe.
 
 1. The backbone is placed in ``eval()`` mode and features are extracted under ``torch.inference_mode``.
 2. ``forward_batch`` receives the images and optional day-of-year metadata. Its default implementation calls ``forward_patch_features``, returning embeddings of shape ``(B, K)``.
-3. Dictionary outputs (e.g. DINO-style models) are flattened on the
-   first available key in order: ``"norm"``, ``"global_pool"``,
-   ``"head.global_pool"``.
-4. 3-D outputs ``(B, tokens, K)`` (typical of ViT models) are
+3. 3-D outputs ``(B, tokens, K)`` (typical of ViT models) are
    **mean-pooled** across the token dimension to a single ``(B, K)``
    vector.
-5. Embeddings and labels are concatenated across batches into NumPy
+4. Embeddings and labels are concatenated across batches into NumPy
    arrays for downstream evaluation.
 
 Feature-spectrum diagnostics
@@ -88,24 +85,19 @@ The reported metrics are:
        The ``d_eff <= 1`` convention is 0 because no direction can dominate
        another.
 
-The same deterministic ``max_samples`` cap and seed used for intrinsic
-dimension are applied before centering. Non-finite inputs, fewer than two
-samples, and zero total variance raise an error rather than producing a
-plausible-looking diagnostic.
+The same deterministic ``max_samples`` cap and seed used for intrinsic dimension are applied before centering. Non-finite inputs and fewer than two samples raise an error rather than producing a plausible-looking diagnostic. Features with zero total variance are written as NaN rows with a warning.
 
 KNN (k=5)
 ---------
 
-**Method name:** ``knn5``.  A non-parametric baseline that measures how
-well the feature space clusters by class.
+**Method name:** ``knn<k>`` (``knn5`` by default).  A non-parametric baseline that measures how well the feature space clusters by class.
 
 Procedure
 ^^^^^^^^^
 
 1. Extract train and test embeddings (see above).
-2. Fit a nearest-neighbour classifier (default **k = 5**, configurable with ``classification.knn_k``)
-   (:class:`~geo_eval_harness.knn.KNNClassifier`, backed by FAISS) on the
-   train embeddings.
+2. Fit a nearest-neighbor classifier (default **k = 5**, configurable with ``classification.knn_k``)
+   (:class:`~geo_eval_harness.knn.KNNClassifier`) on the train embeddings.
 3. Predict labels for every test sample.
 4. Compute test-set accuracy (or micro-mAP for multilabel datasets).
 5. Compute **95% bootstrap confidence intervals**
@@ -115,14 +107,11 @@ Procedure
 Key details
 ^^^^^^^^^^^
 
-* The runner uses the requested ``knn_k`` without tuning it.
+* The runner does not tune ``knn_k``. It uses ``min(knn_k, n_train)`` neighbors, where ``n_train`` is the number of training examples. With three training examples and ``knn_k: 5``, all three vote, but the CSV method remains ``knn5``.
 * No validation use — the validation split is extracted but ignored.
-* FAISS is used for efficient L2 nearest-neighbour search and runs on
-  CPU or GPU.
-* Feature vectors are cast to ``float32`` and labels to ``int64`` before
-  indexing.
-* Embeddings are used as-is unless ``classification.feature_standardize``
-  is set (method name ``knn5-std``).
+* Neighbors come from exact brute-force L2 search in PyTorch, which runs on CPU or GPU.
+* Distances are computed in ``float64``, so MPS runs search on CPU.
+* Embeddings are used as-is unless ``classification.feature_standardize`` is set (method name ``knn<k>-std``).
 
 Linear probe (logistic regression)
 ----------------------------------
@@ -154,13 +143,14 @@ implementation matching scikit-learn's objective scaling:
    \mathrm{loss} \;=\; \frac{1}{n}\,\mathrm{CrossEntropy}
                        \;+\; \frac{1}{n}\cdot\frac{1}{2C}\,\|W\|^2
 
+Multi-label datasets fit one sigmoid output per class with binary cross-entropy averaged over samples and classes, and the penalty's ``1/n`` factor becomes ``1/(n × num_classes)``.
+
 * **Architecture:** a single ``nn.Linear(K, num_classes)`` (weight + bias).
 * **Solver (sweep):** L-BFGS with strong-Wolfe line search,
   ``max_iter=2000``, ``tol=1e-6``.
 * **Solver (final):** same, but ``max_iter=4000`` for tighter convergence.
-* **Alternative solver:** mini-batch Adam is available; L-BFGS is the
-  default.
-* **No feature standardisation by default** — embeddings are used as-is.
+* **Solver selection:** ``run`` uses L-BFGS. Only the Python :class:`~geo_eval_harness.linear.LogisticRegression` constructor accepts ``solver="adam"`` for mini-batch optimization. There is no solver option in the run YAML or CLI.
+* **No feature standardization by default** — embeddings are used as-is.
   ``classification.feature_standardize: true`` z-scores each dimension with
   training-split statistics first (method name ``linear-std``).
 * **Float32 matrix multiplication precision** is selected with ``--matmul-precision highest|high|medium`` or YAML ``runtime.matmul_precision``. The default, ``highest``, uses full float32 precision; ``high`` and ``medium`` allow lower internal precision on supported hardware. One setting applies before feature extraction and training, and changing it changes the resume hash.
@@ -175,8 +165,8 @@ Hyperparameters
    * - Parameter
      - Default
      - Description
-   * - ``classification.linear`` range
-     - ``[-6, 4, 40]``
+   * - ``classification.linear.c_log10_start``, ``c_log10_stop``, ``c_count``
+     - ``-6``, ``4``, ``40``
      - log₁₀ start, stop, and number of ``C`` values
    * - ``classification.linear.refit_train_val``
      - ``true``
@@ -188,26 +178,24 @@ Hyperparameters
      - ``false``
      - z-score embeddings with train-split statistics before KNN and the linear probe
 
+Classification calibration
+--------------------------
+
+KNN and linear probes, including few-shot probes, report how closely predicted probabilities match observed frequencies on the test split.
+
+* **Single-label:** group predictions by the probability assigned to the predicted class. Within each bin, compare mean confidence with the fraction of predictions that are correct.
+* **Multilabel:** for each label, bin its predicted probabilities and compare each bin's mean probability with the fraction of positive examples. Compute each calibration error separately per label, then average it equally across labels with both positive and negative test examples. This differs from the micro-averaged primary metric. If no label qualifies, the calibration errors are ``NaN``.
+
+The CSV reports three summaries of the absolute gaps between predicted and observed frequencies: expected calibration error (``ece``), root mean square calibration error (``rms_ce``), and maximum calibration error (``mce``). The first two weight bins by their sample counts. By default, KNN uses the requested ``knn_k + 1`` bins and linear probes use 15.
+
+For the standard linear probe, temperature scaling fits a single temperature on validation logits and reports additional test calibration errors with the ``_ts`` suffix. It requires a held-out validation split. With the default settings, pass ``--temp-scale --no-refit-train-val`` together so the final fit does not reuse the validation examples.
+
 Segmentation probes
 -------------------
 
-All segmentation methods share a common skeleton:
-:class:`~geo_eval_harness.segmentation_probe.SegmentationProbe` registers
-forward hooks on the configured
-:attr:`segmentation.layers <geo_eval_harness.segmentation_probe.SegmentationProbe>`
-to capture intermediate feature maps.  See :doc:`segmentation-layers`
-for verified layer names per timm backbone family.
+:class:`~geo_eval_harness.segmentation_probe.SegmentationProbe` uses forward hooks to collect the outputs of ``segmentation.layers`` in coarse-to-fine order. The probe converts channels-last maps to ``(B, C, H, W)`` and reshapes pooled vectors to ``(B, C, 1, 1)``. For token sequences, it uses the wrapper's ``tokens_to_grid`` method if available. Otherwise, it accounts for prefix tokens before reshaping the patch tokens into a square grid. See :doc:`segmentation-layers` for layer names, layout declarations, and examples.
 
-Each layer's feature map is reshaped into a spatial tensor
-``(B, C, H, W)``:
-
-* 2-D ``(B, C)`` is reshaped to ``(B, C, 1, 1)``.
-* 3-D ViT-style ``(B, L, C)`` is reshaped to ``(B, C, √L, √L)``
-  (assuming a square spatial grid).
-* 4-D ``(B, C, H, W)`` is used directly.
-
-The probe head is then trained end-to-end (backbone frozen) using
-:class:`~geo_eval_harness.segmentation_task.SegmentationSolver`.
+:class:`~geo_eval_harness.segmentation_task.SegmentationSolver` trains the head and optional neck. The backbone stays frozen unless the run enables LoRA or full fine-tuning.
 
 Linear segmentation probe
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -233,8 +221,7 @@ before classification, testing whether the backbone captures
 complementary information at different depths.
 
 1. Per layer: ``Conv2d(C, hidden_dim, 1×1, bias=False) → BatchNorm2d → SiLU``.
-2. Bilinearly upsample all projected maps to the largest spatial
-   resolution among them (minimum 16×16).
+2. Bilinearly upsample all projected maps to the largest spatial resolution among them.
 3. Concatenate along the channel dimension to
    ``(B, hidden_dim × num_layers, H, W)``.
 4. ``Conv2d(hidden_dim × num_layers, num_classes, 1×1)`` to produce
@@ -251,10 +238,9 @@ literature.
 1. Layers must be supplied in **coarse-to-fine** order (deepest /
    lowest-resolution first, e.g. ``["layer4", "layer3", "layer2", "layer1"]``
    for a ResNet).
-2. Each layer is projected to ``hidden_dim`` channels via a lateral 1×1 conv.
-3. **Top-down pathway:** starting from the coarsest scale, each level is
-   upsampled 2× and added to the next finer lateral output.
-4. Each merged level is refined with a 3×3 conv.
+2. Each layer passes through ``BatchNorm2d`` and is projected to ``hidden_dim`` channels via a lateral 1×1 conv.
+3. **Top-down pathway:** starting from the coarsest scale, each level is resized to the next finer level's resolution and added to that lateral output.
+4. Each merged level is refined with ``3×3 conv → BatchNorm2d → ReLU``.
 5. All refined levels are upsampled to the finest spatial resolution,
    concatenated, and passed through a 1×1 conv to per-pixel class logits.
 6. Logits are bilinearly upsampled to the input resolution.
@@ -275,7 +261,7 @@ ViT neck
 ^^^^^^^^
 
 **Method name:** ``seg-<head>``, setup column ``neck: vit`` (YAML ``segmentation: {head: upernet, neck: vit}``; ``linear``, ``fpn``, and ``unet`` also accept it).
-Plain ViTs give every hooked block on one patch grid, so a pyramid head would compute logits at 1/16 (patch 16) of the input and upsample them. The ViT neck (:class:`~geo_eval_harness.models.ViTNeck`, mmsegmentation's ``Feature2Pyramid``) rescales four coarse-to-fine blocks by 1/2, 1, 2, and 4 (max-pool, identity, one 2×2 transposed conv, two 2×2 transposed convs with BatchNorm and GELU), giving strides 32, 16, 8, and 4 like a ConvNeXt or Swin backbone. By default (``neck_norm: layernorm``) each level first passes a learnable per-position LayerNorm over channels, because raw block outputs of some ViTs (for example OlmoEarth) carry outlier channels that the max-pool level would pass into UPerNet's BatchNorm. It is randomly initialised, trains with the head at ``learning_rate``, and works with feature caching and LoRA. Backbones whose layers already differ in resolution are rejected.
+Plain ViTs give every hooked block on one patch grid, so a pyramid head would compute logits at 1/16 (patch 16) of the input and upsample them. The ViT neck (:class:`~geo_eval_harness.models.ViTNeck`, mmsegmentation's ``Feature2Pyramid``) rescales four coarse-to-fine blocks by 1/2, 1, 2, and 4 (max-pool, identity, one 2×2 transposed conv, two 2×2 transposed convs with BatchNorm and GELU), giving strides 32, 16, 8, and 4 like a ConvNeXt or Swin backbone. By default (``neck_norm: layernorm``) each level first passes a learnable per-position LayerNorm over channels, because raw block outputs of some ViTs (for example OlmoEarth) carry outlier channels that the max-pool level would pass into UPerNet's BatchNorm. It is randomly initialized, trains with the head at ``learning_rate``, and works with feature caching and LoRA. Backbones whose layers already differ in resolution are rejected.
 
 ``neck: vit_fine`` (setup column ``neck`` = ``vit_fine``) is for backbones that also produce a finer output map than their trunk, such as UniverSat's block-14 output tokens. The first three layers are trunk blocks on one grid and fill the 1/2, 1, and 2 levels as above; the last layer replaces the two transposed convs as the finest level, bilinearly resized to 4× the trunk grid unless it is already there (UniverSat's ``output_scale: 4``).
 
@@ -285,7 +271,7 @@ LoRA fine-tuning
 ^^^^^^^^^^^^^^^^
 
 **Method name:** ``seg-<head>``, setup column ``adaptation: lora`` (YAML ``segmentation.lora_rank``).
-Any head can train together with low-rank adapters on backbone ``nn.Linear`` layers selected by ``segmentation.lora_target_modules``; all pretrained backbone weights stay frozen. Adapters come from PEFT with its default initialisation (Kaiming-uniform ``A``, zero ``B``, no dropout), so training starts from the pretrained model. torchvision's Swin attention reads its ``qkv`` and ``proj`` weights directly instead of calling those layers, so those two projections receive an equivalent weight parametrization instead of a PEFT adapter. Presets target transformer attention and MLP projections (ConvNeXt: MLP projections only); embedding layers, DOFA's wavelength weight generator, and unused decoders are not adapted. The head trains at ``learning_rate`` and the adapters at ``backbone_learning_rate``. During training the backbone stays in eval mode except for its adapters, so pretrained dropout, stochastic depth, and normalisation statistics behave as at inference. Evaluation follows :ref:`segmentation-model-selection`.
+Any head can train together with low-rank adapters on backbone ``nn.Linear`` layers selected by ``segmentation.lora_target_modules``; all pretrained backbone weights stay frozen. Adapters come from PEFT with its default initialization (Kaiming-uniform ``A``, zero ``B``, no dropout), so training starts from the pretrained model. torchvision's Swin attention reads its ``qkv`` and ``proj`` weights directly instead of calling those layers, so those two projections receive an equivalent weight parametrization instead of a PEFT adapter. Presets target transformer attention and MLP projections (ConvNeXt: MLP projections only); embedding layers, DOFA's wavelength weight generator, and unused decoders are not adapted. The head trains at ``learning_rate`` and the adapters at ``backbone_learning_rate``. During training the backbone stays in eval mode except for its adapters, so pretrained dropout, stochastic depth, and normalization statistics behave as at inference. Evaluation follows :ref:`segmentation-model-selection`.
 
 Training & evaluation (all heads)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -295,10 +281,7 @@ Training & evaluation (all heads)
   are excluded from both loss and metric computation.
 * **Schedule:** cosine decay to 1e-6 by default
   (``segmentation.scheduler``); ``none`` disables.
-* **Metric:** mean Intersection-over-Union (mIoU) via
-  ``torchmetrics.MulticlassJaccardIndex``.  Frequency-weighted IoU plus
-  Boundary IoU and macro precision / recall / F1 are also reported in the result row
-  (see :doc:`results-format`).
+* **Metric:** mean Intersection-over-Union (mIoU) via ``torchmetrics.classification.MulticlassJaccardIndex``.  Frequency-weighted IoU plus Boundary IoU and macro precision / recall / F1 are also reported in the result row (see :doc:`results-format`).
 * **Uncertainty:** 95% bootstrap confidence intervals resample held-out
   images and recompute dataset-level mIoU from their aggregated confusion
   matrices.
@@ -319,15 +302,15 @@ Benchmark runs require a non-empty validation loader before training or feature 
 After fitting, :class:`~geo_eval_harness.segmentation_task.SegmentationSolver` exposes:
 
 * ``best_epoch``: the selected epoch, numbered from one.
-* ``best_val_miou``: the selected validation dataset-level macro mIoU.
+* ``best_val_score``: the selected validation score, the dataset-level macro mIoU for segmentation.
 * ``val_history``: every epoch's validation mIoU in chronological order.
 * ``epoch_history``: one :class:`~geo_eval_harness.segmentation_task.EpochRecord` per epoch with training and validation loss, validation mIoU, learning rates, step counts, wall time, and peak CUDA memory.
 
-Each fit call resets these attributes. Without validation, ``best_epoch`` and ``best_val_miou`` are ``None``, ``val_history`` is empty, and epoch records have no validation values. ``fit`` and ``fit_cached`` accept an ``on_epoch`` callback that receives each record before epoch selection; ``output.epoch_metrics`` uses it to stream curves (see :ref:`segmentation-epoch-metrics`).
+Each fit call resets these attributes. Without validation, ``best_epoch`` and ``best_val_score`` are ``None``, ``val_history`` is empty, and epoch records have no validation values. ``fit`` and ``fit_cached`` accept an ``on_epoch`` callback that receives each record before epoch selection; ``output.epoch_metrics`` uses it to stream curves (see :ref:`segmentation-epoch-metrics`).
 
 The solver keeps one independent CPU snapshot of the selected state: head parameters and buffers, trainable backbone parameters, and backbone buffers. Restoration copies values into the existing model tensors without replacing modules or hooks. Frozen backbone weights are not copied. The snapshot is for evaluation, not for resuming training.
 
-With a probe sweep (``segmentation.sweep_learning_rates``), :class:`~geo_eval_harness.segmentation_task.SweepSegmentationSolver` applies the same rule per head: each head keeps a snapshot of its own best validation epoch, and the head whose best epoch scores highest (ties: first in learning-rate-major grid order) is restored and alone evaluated on test. ``best_epoch`` and ``best_val_miou`` describe that head; ``head_val_history`` holds every head's validation mIoU per epoch; ``val_history`` holds the best head's score per epoch. The decay is a per-epoch cosine to zero (UniverSat ``LP_eval.py``) rather than to 1e-6.
+With a probe sweep (``segmentation.sweep_learning_rates``), :class:`~geo_eval_harness.segmentation_task.SweepSegmentationSolver` applies the same rule per head: each head keeps a snapshot of its own best validation epoch, and the head whose best epoch scores highest (ties: first in learning-rate-major grid order) is restored and alone evaluated on test. ``best_epoch`` and ``best_val_score`` describe that head; ``head_val_history`` holds every head's validation mIoU per epoch, NaN for a head with non-finite logits, which training tolerates unless every head has them; ``val_history`` holds the best head's score per epoch. The decay is a per-epoch cosine to zero (UniverSat ``LP_eval.py``) rather than to 1e-6.
 
 Segmentation knobs
 ------------------
@@ -374,7 +357,7 @@ Training knobs
      - Description
    * - ``layers``
      - *(per model)*
-     - Backbone layer names to hook.  For FPN / DPT, deepest layer first.
+     - Backbone layer names to hook, in coarse-to-fine order for all heads.
    * - ``neck``
      - ``none``
      - ``vit`` adds the ViT neck before a ``linear``, ``fpn``, ``upernet`` or ``unet`` head (four same-resolution layers, or one layer for a single-map pyramid); ``vit_fine`` takes the finest level from a fourth, finer layer.
@@ -402,9 +385,6 @@ Training knobs
    * - ``scheduler``
      - ``cosine``
      - ``cosine`` (CosineAnnealingLR to 1e-6) or ``none`` (constant).
-   * - ``ignore_index``
-     - ``255``
-     - Unlabeled mask value excluded by cross entropy and segmentation metrics. It must not be a class id (``0`` to ``num_classes - 1``).
    * - ``batch_size``
      - ``64``
      - Batch size when training the probe head on cached features.
@@ -449,20 +429,13 @@ Feature caching
      - Description
    * - ``cache_features``
      - ``true``
-     - Pre-extract backbone features once per split into RAM.  Stored
-       layer-first as contiguous ``(N, C, H, W)`` ``float16`` tensors
-       (:class:`~geo_eval_harness.segmentation_probe.CachedFeaturesDataset`).
-       GPU transfer is a single memcpy per layer.  Eliminates backbone
-       re-runs across epochs — the dominant speedup.
+     - Extract frozen backbone features once per split in float32 and cache one contiguous ``(N, C, H, W)`` tensor per layer (:class:`~geo_eval_harness.segmentation_probe.CachedFeaturesDataset`) for reuse across epochs.
    * - ``cache_dtype``
      - ``float16``
-     - Storage dtype for cached features.  ``float16`` halves RAM;
-       autocast upcasts during the head forward pass.
+     - Storage dtype for cached features. ``float16`` uses half the memory of ``float32`` but can overflow when the features are converted for storage.
    * - ``amp``
      - ``fp16``
-     - CUDA float16 autocast for the backbone and head.  ``off`` runs in
-       float32 for backbones that overflow float16 (requires
-       ``cache_dtype: float32`` with cached features).
+     - CUDA float16 autocast applies to the head and, without caching, the backbone. To run in float32, set ``amp: "off"`` and, if caching features, ``cache_dtype: float32``.
 
 Common configuration
 --------------------
@@ -480,8 +453,8 @@ All evaluation paths share these settings:
      - ``0``
      - Random seed. PyTorch's global generator is seeded with it at the start of each dataset, so a result does not depend on the datasets evaluated before it. Bootstrap resampling, subsampling, and ``seed_from_run`` models draw from their own generators created from the same seed; NumPy's global generator is not seeded.
    * - ``runtime.device``
-     - ``cuda:0``
-     - PyTorch device.
+     - ``auto``
+     - Current CUDA device, then MPS, then CPU, in order of preference.
    * - ``runtime.batch_size``
      - ``64``
      - Batch size for data loading.

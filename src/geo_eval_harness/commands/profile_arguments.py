@@ -1,6 +1,7 @@
 """Explicit arguments and YAML loading for standalone profiling."""
 
 import argparse
+from typing import override
 
 from ..config.presets import NORMALIZATIONS
 from ..config.profile import ProfileConfig
@@ -35,6 +36,7 @@ _FLAG_OVERRIDES = (
 class _SingleDatasetAction(argparse.Action):
     """Store one profile dataset, rejecting repeated flags."""
 
+    @override
     def __call__(
         self,
         parser: argparse.ArgumentParser,
@@ -59,7 +61,7 @@ def add_profile_arguments(parser: argparse.ArgumentParser) -> None:
         help="One dataset name (not repeatable)",
     )
     parser.add_argument(
-        "--device", default=argparse.SUPPRESS, help="auto, cpu, cuda, or cuda:<index>"
+        "--device", default=argparse.SUPPRESS, help="auto, cpu, mps, cuda, or cuda:<index>"
     )
     parser.add_argument("--batch-size", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--warmup", type=int, default=argparse.SUPPRESS)

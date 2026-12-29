@@ -20,6 +20,11 @@ from geo_eval_harness.models.universat import (
     _sar_code,
 )
 
+_AERIAL = [
+    BandSpec("aerial", n, n, mean=0, std=1, min=0, max=1, wavelength_um=w)
+    for n, w in [("red", 0.665), ("green", 0.56), ("blue", 0.49)]
+]
+
 
 def _s2_band(name: str, wavelength_um: float) -> BandSpec:
     return BandSpec(
@@ -71,7 +76,7 @@ def test_hls_and_aerialflair_use_their_registry_resolution_and_subpatch() -> Non
     assert _resolve_subpatch("aerialflair", 32, None) == 8
 
 
-def test_wavelengths_override_sends_grey_sar_as_one_coded_channel() -> None:
+def test_wavelengths_override_sends_gray_sar_as_one_coded_channel() -> None:
     gray = BandSpec("aerial", "red", "gray", mean=0, std=1, min=0, max=1)
     (group,) = _build_sensor_groups([gray], modality="s1", input_res=6.0, wavelengths=["VV"])
     assert (group["modality"], group["wavelengths"], group["input_res"]) == ("s1", ["VV"], 6.0)
@@ -247,12 +252,6 @@ def _vhr_encoder(seen: dict[str, Any]) -> Any:
     return _Encoder()
 
 
-_AERIAL = [
-    BandSpec("aerial", n, n, mean=0, std=1, min=0, max=1, wavelength_um=w)
-    for n, w in [("red", 0.665), ("green", 0.56), ("blue", 0.49)]
-]
-
-
 def test_vhr_patch_px_passes_a_tiling_subpatch(monkeypatch: pytest.MonkeyPatch) -> None:
     # The registry's factor 10 does not divide a 16 px patch; upstream would drop 61% of pixels.
     seen: dict[str, Any] = {}
@@ -281,6 +280,10 @@ def test_output_scale_multiplies_the_patch_grid(monkeypatch: pytest.MonkeyPatch)
     assert seen["output_grid"] == 16
     with pytest.raises(ValueError, match="output_scale"):
         UniverSatBenchModel(_AERIAL, output_scale=4, output_px=2, normalization="identity")
+    with pytest.raises(ValueError, match="output_scale"):
+        UniverSatBenchModel(_AERIAL, output_scale=4, output_px=0, normalization="identity")
+    with pytest.raises(ValueError, match="output_scale"):
+        UniverSatBenchModel(_AERIAL, output_scale=4, output_grid=0, normalization="identity")
 
 
 @pytest.mark.parametrize(
@@ -335,7 +338,7 @@ def test_every_vhr_pixel_reaches_the_encoder() -> None:
         assert not torch.allclose(model(x), model(x2))
 
 
-def test_rgb_bands_without_wavelengths_use_standard_centres() -> None:
+def test_rgb_bands_without_wavelengths_use_standard_centers() -> None:
     bands = [
         BandSpec("aerial", name, "gray", mean=0, std=1, min=0, max=1)
         for name in ("red", "green", "blue")

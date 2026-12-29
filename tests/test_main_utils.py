@@ -1,5 +1,6 @@
 """Unit tests for utility helpers in ``geo_eval_harness.main``."""
 
+from pathlib import Path
 from unittest import mock
 
 import pandas as pd
@@ -10,7 +11,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.config.schema import SegmentationConfig
-from geo_eval_harness.main import _expand_dataset_list, evaluate_profile
+from geo_eval_harness.main import evaluate_profile, main
 from geo_eval_harness.resume import (
     _completed_run_keys,
     filter_completed_metric_rows,
@@ -28,10 +29,26 @@ class _ImageOnlyDataset(Dataset):
         return {"image": torch.ones(3, 8, 8)}
 
 
-def test_expand_dataset_list_all(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_expands_all_datasets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    visited: list[str] = []
+
+    def run_dataset(_cfg: RunConfig, name: str, *_args: object, **_kwargs: object) -> tuple:
+        visited.append(name)
+        return ()
+
     monkeypatch.setattr("geo_eval_harness.main.list_datasets", lambda: ["m-eurosat", "benv2"])
-    assert _expand_dataset_list("all") == ["m-eurosat", "benv2"]
-    assert _expand_dataset_list(["all"]) == ["m-eurosat", "benv2"]
+    monkeypatch.setattr("geo_eval_harness.main.run_dataset", run_dataset)
+    main(
+        RunConfig.model_validate(
+            {
+                "model": {"name": "rcf"},
+                "datasets": ["all"],
+                "runtime": {"device": "cpu"},
+                "output": {"file": str(tmp_path / "out.csv")},
+            }
+        )
+    )
+    assert visited == ["m-eurosat", "benv2"]
 
 
 def test_normalize_bands_value_none_and_list() -> None:

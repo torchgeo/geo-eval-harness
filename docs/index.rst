@@ -3,9 +3,9 @@
 geo-eval-harness
 ================
 
-Evaluate geospatial image models and location encoders with classification, segmentation, and coordinate prediction tasks.
+Evaluate geospatial image models with classification and segmentation tasks.
 
-.. grid:: 1 2 2 4
+.. grid:: 1 2 3 3
 
    .. grid-item-card:: Benchmark a model
       :link: user/quickstart
@@ -13,23 +13,22 @@ Evaluate geospatial image models and location encoders with classification, segm
 
       Run frozen-backbone probes, LoRA, or full fine-tuning.
 
-   .. grid-item-card:: Bring your own model
+   .. grid-item-card:: Run your own model
       :link: user/eval_own_model
       :link-type: doc
 
-      Implement ``BenchModel`` and run your pretrained GeoFM against the full suite.
-
-   .. grid-item-card:: Benchmark a location encoder
-      :link: user/coordbench
-      :link-type: doc
-
-      Evaluate coordinate-only encoders on CoordBench.
+      Wrap a PyTorch model, run it on a dataset, and check its results.
 
    .. grid-item-card:: Add a dataset
       :link: user/contribute_dataset
       :link-type: doc
 
       Register a geospatial dataset and evaluate models on it.
+
+   .. grid-item-card:: Compare models
+      :link: https://research.taylorgeospatial.org/satml-leaderboard/
+
+      See model rankings on the SatML leaderboard.
 
 .. toctree::
    :maxdepth: 2

@@ -18,7 +18,6 @@ from geo_eval_harness.segmentation_task import build_seg_probe_and_solver
 from tests.support.data import (
     write_bright_post_sar_files,
     write_caffe_files,
-    write_levir_cd_post_files,
     write_loveda_files,
     write_openearthmap_sar_files,
     write_oscd_post_files,
@@ -34,7 +33,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("isolated_torch_r
 TOY_DATASETS = {
     "openearthmap-sar": ("small_openearthmap_sar", write_openearthmap_sar_files, {"bands": ["sar"]}, True, (8, 3, 2, 2)),
     "loveda": ("small_loveda", write_loveda_files, {"bands": ["red", "green", "blue"]}, True, (7, 2, 1, 2)),
-    "levir-cd-post": ("small_levir_cd_post", write_levir_cd_post_files, {"image_size": 8}, False, (2, 12, 8, 8)),
     "bright-post-sar": ("small_bright_post_sar", write_bright_post_sar_files, {"bands": "rgb"}, True, (4, 3, 2, 2)),
     "bright-post-sar-rgb": ("small_bright_post_sar", write_bright_post_sar_files, {"bands": "rgb"}, True, (4, 3, 2, 2)),
     "oscd-post": ("small_oscd_post", write_oscd_post_files, {"bands": "all", "image_size": 8}, True, (2, 7, 4, 4)),
@@ -128,6 +126,7 @@ def _segmentation_config(output: Path, *, cached: bool) -> RunConfig:
 
 def _segmentation_arguments(output: Path, *, cached: bool) -> list[str]:
     config = _segmentation_config(output, cached=cached)
+    config.output.per_class_iou = True
     path = output.with_suffix(".yaml")
     path.write_text(yaml.safe_dump(config.model_dump_yaml()))
     return ["run", "--config", str(path)]
@@ -153,7 +152,7 @@ def test_real_solver_learns_target_with_consistent_cached_and_uncached_updates(
             bands=get_bench_dataset_class("caffe").bands,
             normalization=NORMALIZATIONS[cfg.input.normalization],
         )
-        probe, solver = build_seg_probe_and_solver(model, 4, cfg.segmentation, torch.device("cpu"))
+        probe, solver = build_seg_probe_and_solver(model, 3, cfg.segmentation, torch.device("cpu"))
         backbone_before = {name: tensor.clone() for name, tensor in model.state_dict().items()}
         head_before = {name: tensor.clone() for name, tensor in probe.head.named_parameters()}
         assert solver.evaluate(test)["mIoU"] < 1
@@ -194,12 +193,13 @@ def test_real_solver_learns_target_with_consistent_cached_and_uncached_updates(
 
 def _assert_segmentation_results(output: Path, *, cached: bool) -> None:
     rows = pd.read_csv(output)
-    assert len(rows) == 1
-    row = rows.iloc[0]
+    row, per_class = rows.iloc[0], rows.iloc[1:]
+    assert per_class["metric_name"].tolist() == [f"IoU_class_{index}" for index in range(3)]
+    assert per_class["metric_value"].mean() == row["metric_value"]
     assert row["dataset"] == "caffe"
     assert row["method"] == "seg-linear"
     assert row["metric_name"] == "mIoU"
-    assert row["num_classes"] == 4
+    assert row["num_classes"] == 3
     assert row["n_train"] == 6
     assert row["n_val"] == 4
     assert row["n_test"] == 4

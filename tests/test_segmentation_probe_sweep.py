@@ -1,6 +1,7 @@
-"""Linear-probe protocol: vectorised lr x wd sweep heads and train-fit feature standardization."""
+"""Linear-probe protocol: vectorized lr x wd sweep heads and train-fit feature standardization."""
 
 import math
+from collections.abc import Callable
 
 import pytest
 import torch
@@ -17,7 +18,6 @@ from geo_eval_harness.models.segmentation_heads import (
 )
 from geo_eval_harness.segmentation_probe import SegmentationProbe
 from geo_eval_harness.segmentation_task import (
-    SweepCrossEntropy,
     SweepSegmentationSolver,
     build_seg_probe_and_solver,
 )
@@ -87,21 +87,6 @@ def test_sweep_head_matches_independent_patch_linear_heads() -> None:
         torch.testing.assert_close(logits[index], single(features, 64, 64), rtol=1e-4, atol=1e-4)
     sweep.selected = 1
     torch.testing.assert_close(sweep(features, 64, 64), logits[1])
-
-
-def test_sweep_cross_entropy_sums_per_head_losses() -> None:
-    logits = torch.randn(3, 2, NUM_CLASSES, 8, 8)
-    masks = torch.randint(0, NUM_CLASSES, (2, 8, 8))
-    masks[0, 0] = 255
-    loss = SweepCrossEntropy(255)(logits, masks)
-    expected = sum(
-        nn.functional.cross_entropy(logits[i], masks, ignore_index=255) for i in range(3)
-    )
-    torch.testing.assert_close(loss, expected)
-    torch.testing.assert_close(
-        SweepCrossEntropy(255)(logits[0], masks),
-        nn.functional.cross_entropy(logits[0], masks, ignore_index=255),
-    )
 
 
 def _solver(
@@ -181,10 +166,49 @@ def test_sweep_trains_from_images_without_a_cache() -> None:
     assert metrics["mIoU"] == pytest.approx(best, abs=1e-6)
 
 
-def test_standardizer_fit_from_cache_and_loader_agree_with_direct_moments() -> None:
+def test_sweep_isolates_a_diverged_head() -> None:
+    images, masks = _data()
+    probe = _probe(2)
+    loader = DataLoader(TensorDataset(images, masks), batch_size=3)
+    cache = probe.extract_segmentation_features(loader, cache_dtype=torch.float32)
+    with torch.no_grad():
+        probe.sweep_head.weight[0].fill_(float("nan"))
+    initial = probe.sweep_head.weight[1].detach().clone()
+    solver = _solver(probe, [1.0, 1e-2], [0.0])
+    # CUDA scalers are disabled on CPU, so swap in live ones to see which head backs off.
+    solver.head_scalers = [torch.amp.GradScaler("cpu") for _ in solver.grid]
+
+    best = solver.fit_cached(cache, val_cache=cache, batch_size=3, epochs=2, verbose=False)
+
+    overflowed, healthy = (scaler.get_scale() for scaler in solver.head_scalers)
+    assert overflowed < healthy
+    assert not torch.equal(probe.sweep_head.weight[1], initial)
+    assert solver.selected_head == 1
+    assert best is not None
+    assert math.isfinite(best)
+    assert all(math.isnan(e[0]) and math.isfinite(e[1]) for e in solver.head_val_history)
+
+    probe.sweep_head.selected = None
+    with torch.no_grad():
+        probe.sweep_head.weight[1].fill_(float("inf"))
+    with pytest.raises(FloatingPointError, match="Every sweep head"):
+        solver.evaluate_cached(cache, batch_size=3)
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "mps",
+            marks=pytest.mark.skipif(not torch.backends.mps.is_available(), reason="requires MPS"),
+        ),
+    ],
+)
+def test_standardizer_fit_from_cache_and_loader_agree_with_direct_moments(device: str) -> None:
     images, masks = _data()
     loader = DataLoader(TensorDataset(images, masks), batch_size=3)
-    probe = _probe(2, standardize=True)
+    probe = _probe(2, standardize=True).to(device)
     cache = probe.extract_segmentation_features(loader, cache_dtype=torch.float32)
     features = cache.layer_tensors[0].double()
     flat = features.transpose(0, 1).reshape(features.shape[1], -1)
@@ -194,12 +218,12 @@ def test_standardizer_fit_from_cache_and_loader_agree_with_direct_moments() -> N
     probe.fit_standardizer(cache, chunk_size=4)
     assert probe.standardizer is not None
     mean, std = probe.standardizer.stats(0)
-    torch.testing.assert_close(mean.double(), expected_mean, rtol=1e-5, atol=1e-5)
-    torch.testing.assert_close(std.double(), expected_std, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(mean.cpu().double(), expected_mean, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(std.cpu().double(), expected_std, rtol=1e-5, atol=1e-5)
 
     probe.fit_standardizer(loader)
-    torch.testing.assert_close(probe.standardizer.stats(0)[0].double(), expected_mean)
-    torch.testing.assert_close(probe.standardizer.stats(0)[1].double(), expected_std)
+    torch.testing.assert_close(probe.standardizer.stats(0)[0].cpu().double(), expected_mean)
+    torch.testing.assert_close(probe.standardizer.stats(0)[1].cpu().double(), expected_std)
 
 
 def test_standardizer_cache_fit_matches_original_chunked_algorithm_bitwise() -> None:
@@ -279,7 +303,8 @@ def test_build_returns_a_sweep_solver_with_the_protocol_config() -> None:
     assert probe.sweep_head is not None
     assert probe.sweep_head.n_heads == 6
     assert [
-        (g["lr"], g["weight_decay"]) for g in solver.optimizer.param_groups
+        (opt.param_groups[0]["lr"], opt.param_groups[0]["weight_decay"])
+        for opt in solver.head_optimizers
     ] == config.sweep_grid
     assert config.method == "seg-patch_linear-std-sweep6"
 
@@ -310,3 +335,22 @@ def test_protocol_config_rejects_orphan_options() -> None:
             feature_standardize=True, full_finetune=True, backbone_learning_rate=1e-4
         )
     assert SegmentationConfig(sweep_weight_decays=[0]).sweep_grid == []
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: PatchLinearHead([8], NUM_CLASSES),
+        lambda: SweepPatchLinearHead([8], NUM_CLASSES, n_heads=2),
+    ],
+)
+def test_patch_heads_reject_unusable_patch_geometry(build: Callable[[], nn.Module]) -> None:
+    head = build()
+    name = type(head).__name__
+    with pytest.raises(ValueError, match=f"{name} requires square patch geometry"):
+        head([torch.zeros(1, 8, 4, 8)], 64, 64)
+    with pytest.raises(ValueError, match="Patch size must be positive, got 0"):
+        head([torch.zeros(1, 8, 64, 64)], 4, 4)
+    head([torch.zeros(1, 8, 4, 4)], 64, 64)
+    with pytest.raises(ValueError, match=f"{name} was initialized for patch_size=16"):
+        head([torch.zeros(1, 8, 8, 8)], 64, 64)

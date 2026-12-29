@@ -26,8 +26,11 @@ Feature extraction
 Bootstrap helpers
 -----------------
 
-.. autofunction:: bootstrap_accuracy
-.. autofunction:: bootstrap_map
+.. autofunction:: geo_eval_harness.results.bootstrap_accuracy
+.. autofunction:: geo_eval_harness.results.bootstrap_map
+.. autofunction:: geo_eval_harness.results.classification_scores
+.. autoclass:: geo_eval_harness.results.ClassificationScores
+   :members:
 
 KNN-5 evaluation
 ----------------
@@ -46,6 +49,17 @@ Linear probing
 .. currentmodule:: geo_eval_harness.linear
 .. autoclass:: LogisticRegression
 
+Few-shot linear probing
+-----------------------
+
+.. currentmodule:: geo_eval_harness.main
+.. autofunction:: evaluate_few_shot
+.. autofunction:: evaluate_few_shot_episode
+.. autofunction:: select_few_shot_c
+
+.. currentmodule:: geo_eval_harness.few_shot
+.. autofunction:: few_shot_indices
+
 Segmentation
 ------------
 
@@ -61,8 +75,13 @@ Segmentation
 .. currentmodule:: geo_eval_harness.segmentation_task
 .. autoclass:: SegmentationSolver
 .. autoclass:: SweepSegmentationSolver
-.. autoclass:: SegMetrics
 .. autoclass:: EpochRecord
+
+.. currentmodule:: None
+
+.. data:: geo_eval_harness.segmentation_task.SegMetrics
+
+   Type alias for ``dict[str, float]`` mapping segmentation metric names to their values.
 
 .. currentmodule:: geo_eval_harness.epoch_metrics
 .. autoclass:: EpochMetricsWriter

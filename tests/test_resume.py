@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from pathlib import Path
 
 import pandas as pd
@@ -13,11 +14,14 @@ from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.results import append_rows_atomic, load_results
 from geo_eval_harness.resume import (
     ResumeState,
+    few_shot_config_hash,
     load_completed,
     plan_dataset_run,
     resume_config_hash,
 )
 from tests.support.runner import _resume_row
+
+_SWINV2_L_512 = {"auto_resize": False, "img_size": 512}
 
 
 def _cfg(**sections) -> RunConfig:
@@ -28,7 +32,10 @@ def _cfg(**sections) -> RunConfig:
 
 def _hash(config: RunConfig, dataset: str = "m-eurosat") -> str:
     resolved, preset = resolve_run_config(config, dataset)
-    return resume_config_hash(resolved, preset, task=get_bench_dataset_class(dataset).task)
+    ds_cls = get_bench_dataset_class(dataset)
+    return resume_config_hash(
+        resolved, preset, task=ds_cls.task, data_revision=ds_cls.data_revision
+    )
 
 
 def _seg_hash(config: RunConfig) -> str:
@@ -70,7 +77,8 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
                 "sweep_learning_rates",
                 "sweep_weight_decays",
             },
-        ),
+        )
+        | {"ignore_index": 255},
         "runtime": config.runtime.model_dump(mode="json", include={"seed", "batch_size"}),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
@@ -80,8 +88,8 @@ def _hash_without_epoch_selection(config: RunConfig, preset: ModelPreset) -> str
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"profile": {"enabled": True, "cpu_throughput": {"enabled": True}}},
-        {"intrinsic_dim": {"enabled": True}},
+        {"profile": {"enabled": True, "n_measure": 7, "cpu_throughput": {"enabled": True}}},
+        {"intrinsic_dim": {"enabled": True, "max_samples": None}},
         {"datasets": ["m-forestnet"]},
         {"output": {"resume": True}},
         {"output": {"epoch_metrics": "curves.jsonl"}},
@@ -172,7 +180,7 @@ def test_lora_settings_change_the_hash_only_when_lora_is_enabled() -> None:
     assert _seg_hash(vit(**lora, lora_last_blocks=6)) != _seg_hash(vit(**lora, lora_last_blocks=3))
 
 
-def test_regularisation_changes_the_hash_only_when_set() -> None:
+def test_regularization_changes_the_hash_only_when_set() -> None:
     def upernet(**segmentation: object) -> RunConfig:
         return _cfg(segmentation={"head": "upernet", **segmentation})
 
@@ -246,10 +254,23 @@ def test_config_hash_includes_resolved_model_target_and_kwargs() -> None:
 
 def test_config_hash_reflects_dataset_resolved_preset_overrides() -> None:
     config = _cfg(model={"name": "torchgeo/scalemae_large_fmow"})
-    assert _hash(config, "m-eurosat") != _hash(config, "forestnet")
+    assert _hash(config, "m-eurosat") != _hash(config, "m-forestnet")
 
 
-_SWINV2_L_512 = {"auto_resize": False, "img_size": 512}
+@pytest.mark.parametrize("clean", [False, True])
+def test_forestnet_resume_requires_matching_data_revision(tmp_path: Path, *, clean: bool) -> None:
+    config, preset = resolve_run_config(
+        _cfg(datasets=["forestnet"], output={"resume": True}), "forestnet"
+    )
+    ds_cls = get_bench_dataset_class("forestnet")
+    metadata = _resume_row(config, method="knn5", metric_name="accuracy")
+    stored_hash = resume_config_hash(
+        config, preset, task=ds_cls.task, data_revision=ds_cls.data_revision if clean else None
+    )
+    path = tmp_path / "results.csv"
+    pd.DataFrame([{**metadata, "config_hash": stored_hash}]).to_csv(path, index=False)
+    completed = ResumeState(*load_completed(str(path)))
+    assert plan_dataset_run(config, ds_cls, metadata, completed).skip_knn is clean
 
 
 @pytest.mark.parametrize(
@@ -355,6 +376,23 @@ def test_segmentation_resume_requires_best_validation_protocol(
     assert plan.skip_dataset is can_resume
 
 
+def test_per_class_iou_resume_requires_every_class_row(tmp_path: Path) -> None:
+    dataset = "burn_scars"
+    config, _ = resolve_run_config(
+        _cfg(datasets=[dataset], output={"resume": True, "per_class_iou": True}), dataset
+    )
+    ds_cls = get_bench_dataset_class(dataset)
+    names = ["mIoU", *(f"IoU_class_{index}" for index in range(ds_cls.num_classes))]
+    method = f"seg-{config.segmentation.head}"
+    rows = [_resume_row(config, method=method, metric_name=name) for name in names]
+    path = tmp_path / "results.csv"
+
+    for stored, can_resume in ((rows[:1], False), (rows, True)):
+        pd.DataFrame(stored).to_csv(path, index=False)
+        completed = ResumeState(*load_completed(str(path)))
+        assert plan_dataset_run(config, ds_cls, rows[0], completed).skip_dataset is can_resume
+
+
 def test_resume_keys_require_the_requested_metric(tmp_path: Path) -> None:
     path = tmp_path / "results.csv"
     pd.DataFrame(
@@ -381,7 +419,7 @@ def test_profile_resume_requires_every_enabled_metric(tmp_path: Path, *, cpu_ena
     if cpu_enabled:
         expected |= {"throughput_samples_per_sec_cpu", "latency_ms_per_batch_p50_cpu"}
     path = tmp_path / "profile.csv"
-    metadata = _resume_row(config, method="profile", metric_name="params_m")
+    metadata = _resume_row(config, method="knn5", metric_name="accuracy")
     rows = [_resume_row(config, method="profile", metric_name=name) for name in sorted(expected)]
     pd.DataFrame(rows).to_csv(path, index=False)
     completed = ResumeState(*load_completed(str(path)))
@@ -425,3 +463,32 @@ def test_numeric_looking_config_hash_is_read_as_text(tmp_path: Path) -> None:
     assert load_results(tmp_path)["config_hash"].tolist() == [config_hash]
     append_rows_atomic(path, [{**row, "bands": "rgb"}])
     assert pd.read_csv(path, dtype=str)["config_hash"].tolist() == [config_hash, config_hash]
+
+
+def test_few_shot_hash_ignores_settings_episodes_do_not_use_and_tracks_c() -> None:
+    def few_shot_hash(**classification: object) -> str:
+        resolved, preset = resolve_run_config(_cfg(classification=classification), "m-eurosat")
+        return few_shot_config_hash(resolved, preset, task="classification")
+
+    expected = few_shot_hash()
+    assert few_shot_hash(knn_k=7) == expected
+    no_refit = {"linear": {"refit_train_val": False}, "calibration": {"temp_scale": True}}
+    assert few_shot_hash(**no_refit) == expected
+    assert few_shot_hash(few_shot={"shots": [2], "episodes": 3}) == expected
+    assert few_shot_hash(few_shot={"c": 0.5}) != expected
+    assert _hash(_cfg(classification={"few_shot": {"c": 0.5, "shots": [2]}})) == _hash(_cfg())
+
+
+def test_few_shot_skips_multilabel_datasets_with_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config, _ = resolve_run_config(_cfg(classification={"methods": ["few_shot"]}), "m-eurosat")
+    multilabel = type("Multilabel", (), {"task": "classification", "multilabel": True})
+    metadata = _resume_row(config, method="linear-fewshot", metric_name="micro_mAP")
+
+    with caplog.at_level(logging.WARNING):
+        plan = plan_dataset_run(config, multilabel, metadata, ResumeState(set(), {}))
+
+    assert plan.few_shot_episodes == frozenset()
+    assert plan.skip_dataset
+    assert "single-label datasets only" in caplog.text

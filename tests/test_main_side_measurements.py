@@ -121,7 +121,7 @@ class TestSideMeasurements:
                         "datasets": ["m-eurosat"],
                         "runtime": {"device": "cpu"},
                         "intrinsic_dim": {
-                            "estimators": [],
+                            "estimators": ["TwoNN", "lPCA"],
                             "splits": ["train", "val"],
                             "max_samples": None,
                         },
@@ -133,6 +133,9 @@ class TestSideMeasurements:
         by_split = {row["metric_name"]: row["metric_value"] for row in rows}
         assert by_split["spectrum_effective_rank_train"] > 0
         assert np.isnan(by_split["spectrum_effective_rank_val"])
+        assert np.isfinite(by_split["id_TwoNN_train"])
+        assert np.isnan(by_split["id_TwoNN_val"])
+        assert by_split["id_lPCA_val"] == 0.0
         assert "degenerate features, writing NaN" in caplog.text
 
     @pytest.mark.parametrize(
@@ -171,6 +174,39 @@ class TestSideMeasurements:
         assert [call.kwargs["estimators"] for call in compute.call_args_list] == rerun
         assert _intrinsic_dim_rows(out) == sorted(
             ["id_TwoNN_train", "id_MLE_train", *SPECTRUM_ROWS]
+        )
+
+    def test_intrinsic_dim_resume_tracks_sample_cap_per_metric(
+        self, tmp_path: Path, runner: RunnerMocks
+    ) -> None:
+        out = tmp_path / "out.csv"
+        cfg = _compose_cfg(
+            out,
+            {
+                "output": {"resume": True},
+                "classification": KNN_ONLY,
+                "intrinsic_dim": _intrinsic_dim(["TwoNN"]),
+            },
+        )
+        with mock.patch(
+            "geo_eval_harness.main.compute_intrinsic_dim", side_effect=_dimension_per_estimator
+        ) as compute:
+            main(cfg)
+            cfg.intrinsic_dim.max_samples = None
+            main(cfg)
+            cfg.intrinsic_dim.estimators = ["TwoNN", "MLE"]
+            cfg.intrinsic_dim.splits = ["train", "test"]
+            cfg.intrinsic_dim.device = "cpu"
+            main(cfg)
+            main(cfg)
+
+        runner.knn.assert_called_once()
+        caps = [call.kwargs["max_samples"] for call in compute.call_args_list]
+        assert caps == [100, None, None, None, None]
+        train = ["id_TwoNN_train", *SPECTRUM_ROWS]
+        test = [name.replace("_train", "_test") for name in train]
+        assert _intrinsic_dim_rows(out) == sorted(
+            [*train, *train, *test, "id_MLE_train", "id_MLE_test"]
         )
 
     @pytest.mark.parametrize(
@@ -214,7 +250,6 @@ class TestSideMeasurements:
                 "geo_eval_harness.main.compute_intrinsic_dim", side_effect=_dimension_per_estimator
             ),
             mock.patch("geo_eval_harness.main.measure_profile", return_value=PROFILE_METRICS),
-            mock.patch("geo_eval_harness.commands._run.find_spec"),
         ):
             cli_main(flags)
 
@@ -315,6 +350,27 @@ class TestSideMeasurements:
         profile_mock.assert_not_called()
         assert [len(pd.read_csv(path)) for path in paths] == rows_after_first
 
+    def test_few_shot_rows_go_to_their_own_file_and_resume_from_it(self, tmp_path: Path) -> None:
+        classification = {"methods": ["knn", "few_shot"], "few_shot": {"shots": [1], "episodes": 2}}
+        cfg = _compose_default_routing_cfg(
+            tmp_path, overrides={"output": {"resume": True}, "classification": classification}
+        )
+        metrics_path, few_shot_path = (
+            model_results_path(tmp_path / directory, "rcf") for directory in ("models", "few_shot")
+        )
+
+        main(cfg)
+        assert set(pd.read_csv(metrics_path)["method"]) == {"knn5"}
+        episodes = pd.read_csv(few_shot_path)[["method", "shots", "episode_seed"]]
+        assert episodes.to_numpy().tolist() == [["linear-fewshot", 1, 0], ["linear-fewshot", 1, 1]]
+
+        with mock.patch("geo_eval_harness.main.evaluate_few_shot_episode") as episode:
+            main(cfg)
+
+        episode.assert_not_called()
+        assert len(pd.read_csv(few_shot_path)) == 2
+        assert "shots" not in pd.read_csv(metrics_path).columns
+
     def test_profile_resume_partial_does_not_skip(self, tmp_path: Path) -> None:
         out = tmp_path / "out.csv"
         cfg = _compose_cfg(
@@ -339,3 +395,45 @@ class TestSideMeasurements:
         profile_df = df[df["method"] == "profile"]
         for name in PROFILE_METRICS:
             assert int((profile_df["metric_name"] == name).sum()) == 1
+
+    @pytest.mark.parametrize(
+        ("device_settings", "cpu_settings"),
+        [
+            ({"n_measure": 3}, {}),
+            ({"n_warmup": 0}, {}),
+            ({}, {"n_measure": 3}),
+            ({}, {"n_warmup": 0}),
+            ({}, {"batch_size": 2}),
+            ({}, {"time_budget_s": 5.0}),
+        ],
+    )
+    def test_profile_resume_tracks_device_and_cpu_settings_separately(
+        self, tmp_path: Path, runner: RunnerMocks, device_settings: dict, cpu_settings: dict
+    ) -> None:
+        out = tmp_path / "out.csv"
+        options = {"output": {"resume": True}, "classification": KNN_ONLY, "profile": PROFILE}
+        cpu = {"enabled": True, "batch_size": 4}
+        cpu_metrics = {"throughput_samples_per_sec_cpu": 2.0, "latency_ms_per_batch_p50_cpu": 4.0}
+        with (
+            mock.patch(
+                "geo_eval_harness.main.measure_profile", return_value=PROFILE_METRICS.copy()
+            ) as device_measure,
+            mock.patch(
+                "geo_eval_harness.main.measure_cpu_throughput", return_value=cpu_metrics
+            ) as cpu_measure,
+        ):
+            main(_compose_cfg(out, options))
+            main(_compose_cfg(out, merge_settings(options, {"profile": {"cpu_throughput": cpu}})))
+            changed = {**device_settings, "cpu_throughput": cpu | cpu_settings}
+            cfg = _compose_cfg(out, merge_settings(options, {"profile": changed}))
+            main(cfg)
+            main(cfg)
+
+        runner.knn.assert_called_once()
+        assert device_measure.call_count == (2 if device_settings else 1)
+        assert cpu_measure.call_count == (2 if cpu_settings else 1)
+        names = pd.read_csv(out)["metric_name"]
+        changed_metrics = PROFILE_METRICS if device_settings else cpu_metrics
+        assert sorted(names) == sorted(
+            ["accuracy", *PROFILE_METRICS, *cpu_metrics, *changed_metrics]
+        )

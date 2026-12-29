@@ -1,0 +1,14 @@
+name: crossearth_sar/vit_l
+target: geo_eval_harness.models.CrossEarthSARBench
+supports_model_normalization: true
+flops_band_config: sar
+kwargs:
+  variant: vit_l
+input:
+  bands: all
+segmentation:
+  # The MoE blocks overflow float16 once LoRA adapts the backbone.
+  amp: "off"
+  cache_dtype: float32
+  lora_target_modules: 'blocks\.\d+\.attn\.(qkv|proj)'
+  layers: ["blocks.23", "blocks.15", "blocks.11", "blocks.7"]

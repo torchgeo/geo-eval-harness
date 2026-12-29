@@ -21,11 +21,6 @@ QUERIES = [
     ("geo_eval_harness.cli", ["flops", "--help"]),
     ("geo_eval_harness.cli", ["flops", "--config-help"]),
     ("geo_eval_harness.cli", ["flops", "--model", "rcf", "--dry-run"]),
-    ("geo_eval_harness.cli", ["coord", "--help"]),
-    (
-        "geo_eval_harness.cli",
-        ["coord", "--model", "sincos", "--dataset", "california_housing", "--dry-run"],
-    ),
     ("geo_eval_harness.config", []),
     ("geo_eval_harness.config.catalog", []),
     ("geo_eval_harness.config.schema", []),
@@ -33,6 +28,15 @@ QUERIES = [
     ("geo_eval_harness.config.profile", []),
     ("geo_eval_harness.config.flops", []),
     ("geo_eval_harness.config.run", []),
+]
+
+METADATA_VALIDATION = [
+    ("rcf", ["--bands", "red,green,blue"], 0),
+    ("rcf", ["--bands", "B99"], 2),
+    ("rcf", ["--normalization", "model"], 2),
+    ("olmoearth_nano", ["--normalization", "model"], 0),
+    ("terratorch/clay_v1", ["--bands", "red,green,blue"], 0),
+    ("terratorch/clay_v1_5", ["--bands", "red,green,blue"], 0),
 ]
 
 
@@ -118,21 +122,11 @@ assert "omegaconf" not in sys.modules
     assert result.stderr == "WARNING: sample message\n"
 
 
-METADATA_VALIDATION = [
-    ("rcf", ["--bands", "red,green,blue"], 0),
-    ("rcf", ["--bands", "B99"], 2),
-    ("rcf", ["--normalization", "model"], 2),
-    ("olmoearth_nano", ["--normalization", "model"], 0),
-    ("terratorch/clay_v1", ["--bands", "red,green,blue"], 0),
-    ("terratorch/clay_v1_5", ["--bands", "red,green,blue"], 0),
-]
-
-
 def test_run_metadata_validation_loads_no_models_or_samples() -> None:
     code = """
 import json
 import sys
-blocked = {'olmoearth_pretrain_minimal', 'terratorch', 'rshf'}
+blocked = {'olmoearth_pretrain_minimal', 'terratorch'}
 class BlockRuntime:
     def find_spec(self, fullname, path=None, target=None):
         if (fullname.split('.')[0] in blocked

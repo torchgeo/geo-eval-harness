@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from _seg_sweep_common import (
+    INPUT_PROTOCOL_ARGS,
     BaseGpuRunner,
     Model,
     RunnerConfig,
@@ -45,28 +46,6 @@ HEADS = ["linear", "conv_block", "fpn", "dpt"]
 BANDS = ["rgb", "all"]
 EPOCHS = 10
 
-
-@dataclass(frozen=True)
-class Job:
-    """One model, dataset, probe-head, and band-selection combination."""
-
-    model: Model
-    dataset: str
-    head: str
-    bands: str
-
-    @property
-    def job_id(self) -> str:
-        """Return a filesystem-safe identifier."""
-        model = self.model.config.replace("/", "__")
-        return f"{model}__{self.dataset}__{self.head}__{self.bands}"
-
-    @property
-    def method(self) -> str:
-        """Return the method label written by geo-eval-harness."""
-        return f"seg-{self.head}"
-
-
 MODELS = [
     Model("timm/resnet50", "resnet50", 32, 16),
     Model("timm/convnext_tiny", "convnext_tiny", 24, 16),
@@ -90,6 +69,27 @@ UNSUPPORTED_INPUTS = {
     ("torchgeo/scalemae_large_fmow", "pastis", "all"),
     ("torchgeo/swinv2b_s2rgb_satlas_mi", "pastis", "all"),
 }
+
+
+@dataclass(frozen=True)
+class Job:
+    """One model, dataset, probe-head, and band-selection combination."""
+
+    model: Model
+    dataset: str
+    head: str
+    bands: str
+
+    @property
+    def job_id(self) -> str:
+        """Return a filesystem-safe identifier."""
+        model = self.model.config.replace("/", "__")
+        return f"{model}__{self.dataset}__{self.head}__{self.bands}"
+
+    @property
+    def method(self) -> str:
+        """Return the method label written by geo-eval-harness."""
+        return f"seg-{self.head}"
 
 
 def build_jobs() -> list[Job]:
@@ -250,6 +250,7 @@ class SweepRunner(BaseGpuRunner):
             job.bands,
             "--image-size",
             str(self.config.image_size),
+            *INPUT_PROTOCOL_ARGS,
             "--batch-size",
             str(loader_batch),
             "--workers",

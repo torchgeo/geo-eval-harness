@@ -10,3 +10,4 @@ kwargs:
   sar_log_scale: true
 input:
   image_size: null
+dataset_overrides_from: olmoearth_base

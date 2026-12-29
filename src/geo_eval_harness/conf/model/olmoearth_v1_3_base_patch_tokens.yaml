@@ -13,3 +13,4 @@ kwargs:
   missing_bands: zero
 input:
   image_size: null
+dataset_overrides_from: olmoearth_base

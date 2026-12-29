@@ -11,11 +11,12 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
-from typing import cast
+from typing import cast, override
 
 import torch
 import torch.nn.functional as F
 from einops import rearrange
+from timm.layers import Mlp
 from torch import nn
 
 #: Band groups in THOR's token order (``_default_input_params["groups"]`` upstream). Bands of a
@@ -104,6 +105,7 @@ class _Attention(nn.Module):
         self.qkv = nn.Linear(dim, dim * 3, bias=True)
         self.proj = nn.Linear(dim, dim)
 
+    @override
     def forward(self, x: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
         """Attend over ``(B, N, D)`` tokens with a ``(1, H, N, N)`` bias."""
         q, k, v = rearrange(
@@ -116,18 +118,6 @@ class _Attention(nn.Module):
         return self.proj(rearrange(out, "batch head token dim -> batch token (head dim)"))
 
 
-class _Mlp(nn.Module):
-    def __init__(self, dim: int, hidden: int) -> None:
-        super().__init__()
-        self.fc1 = nn.Linear(dim, hidden)
-        self.act = nn.GELU()
-        self.fc2 = nn.Linear(hidden, dim)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply the feed-forward transform."""
-        return self.fc2(self.act(self.fc1(x)))
-
-
 class _Block(nn.Module):
     """Pre-norm transformer block with the parameter names of ``timm``'s ``Block``."""
 
@@ -136,8 +126,9 @@ class _Block(nn.Module):
         self.norm1 = nn.LayerNorm(dim, eps=1e-6)
         self.attn = _Attention(dim, num_heads)
         self.norm2 = nn.LayerNorm(dim, eps=1e-6)
-        self.mlp = _Mlp(dim, 4 * dim)
+        self.mlp = Mlp(dim, 4 * dim)
 
+    @override
     def forward(self, x: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
         """Run one residual attention and MLP stage."""
         x = x + self.attn(self.norm1(x), bias)
@@ -157,6 +148,7 @@ class _BandPatchEmbed(nn.Module):
             }
         )
 
+    @override
     def forward(self, channel: str, x: torch.Tensor, patch_size: int) -> torch.Tensor:
         """Embed ``(B, 1, S, S)`` into ``(B, (S / patch_size)², D)``."""
         conv = cast(nn.Conv2d, self.patch_embed[patch_embed_name(channel)])
@@ -219,6 +211,7 @@ class ThorEncoder(nn.Module):
         distances = torch.cdist(coords, coords)
         return (-self.encoder_slopes[:, None, None] * distances)[None]
 
+    @override
     def forward(
         self,
         groups: list[GroupInput],

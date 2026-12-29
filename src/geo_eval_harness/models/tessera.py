@@ -2,17 +2,17 @@
 
 import logging
 from pathlib import Path
-from typing import Literal
+from typing import Literal, override
 
 import torch
 from torch import nn
-from torch.utils.checkpoint import checkpoint
 
 from geo_eval_harness.bands import BandCompatibilityError, BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
 from ._band_mapping import BandMappingPolicy, map_to_model_bands
+from ._hub_helpers import parameters_train, run_in_chunks
 from ._input_units import InputUnit, detect_input_unit, to_s2_dn
 from ._tessera import PixelStudent
 from .interface import BenchModel
@@ -102,6 +102,19 @@ class TesseraBenchModel(BenchModel):
     Inputs are BCHW raw L2A DN or reflectance. Missing S2 channels are filled with
     their pretraining means. Dates are aligned sample DOYs, or ``fallback_doy``.
     The S1 branch receives the upstream missing-modality token, not imagery.
+
+    Args:
+        bands: Ordered :class:`BandSpec` list of Sentinel-2 input channels.
+        variant: Released student size (``"nano"``, ``"small"``, ``"medium"``, or ``"large"``).
+        embedding_dim: Output embedding dimension (``16``, ``32``, ``64``, or ``128``).
+        batch_pixels: Maximum number of pixels encoded per student batch.
+        fallback_doy: Day of year (1..366) used when sample dates are unavailable.
+        normalization: Normalization mode (must be ``"model_native"``).
+        checkpoint_path: Optional local checkpoint file overriding the Hub download.
+        protocol: Snapshot preprocessing protocol identifier (``"s2-snapshot-v1"``).
+        weights_revision: Optional Hub revision verified against the pinned student revision.
+        source_revision: Upstream Tessera source revision identifier.
+        image_size: Must be ``None``; Tessera runs on native spatial grids.
     """
 
     handles_own_normalization = True
@@ -172,6 +185,7 @@ class TesseraBenchModel(BenchModel):
         )
         self._reported_missing = False
 
+    @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Map physical S2 bands and standardize exactly once."""
         if images.ndim != 4 or images.shape[1] != self.num_channels:
@@ -229,31 +243,29 @@ class TesseraBenchModel(BenchModel):
         batch, _, height, width = images.shape
         dates = self._dates(images, doy).repeat_interleave(height * width)
         pixels = images.permute(0, 2, 3, 1).reshape(-1, 10)
-        chunks = []
-        use_checkpoint = torch.is_grad_enabled() and any(
-            p.requires_grad for p in self.backbone.parameters()
-        )
-        for start in range(0, len(pixels), self.batch_pixels):
-            values = pixels[start : start + self.batch_pixels]
-            days = dates[start : start + self.batch_pixels, None]
-            s2 = torch.cat([values, days], dim=1)[:, None, :]
-            encoded = (
-                checkpoint(self._encode_snapshot, s2, use_reentrant=False)
-                if use_checkpoint
-                else self._encode_snapshot(s2)
-            )
-            chunks.append(encoded[:, : self.embedding_dim])
-        dense = torch.cat(chunks).reshape(batch, height, width, self.embedding_dim)
-        del chunks, encoded
+
+        def snapshots(start: int, stop: int) -> tuple[torch.Tensor]:
+            return (torch.cat([pixels[start:stop], dates[start:stop, None]], dim=1)[:, None, :],)
+
+        dense = run_in_chunks(
+            self._encode_snapshot,
+            snapshots,
+            len(pixels),
+            self.batch_pixels,
+            checkpointed=parameters_train(self.backbone.parameters()),
+            merge=lambda chunks: torch.cat([chunk[:, : self.embedding_dim] for chunk in chunks]),
+        ).reshape(batch, height, width, self.embedding_dim)
         features = self.spatial_features(dense.permute(0, 3, 1, 2).contiguous())
         # Pooled levels exist only for forward hooks (UPerNet's pyramid); they are not returned.
         for level in self.pyramid.values():
             level(features)
         return features
 
+    @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
         return self._dense_features(images).mean(dim=(-2, -1))
 
+    @override
     def forward_batch(
         self, images: torch.Tensor, *, doy: torch.Tensor | None = None
     ) -> torch.Tensor:

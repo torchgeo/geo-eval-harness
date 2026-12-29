@@ -51,6 +51,7 @@ torchgeo encoders
 
 .. autoclass:: TorchGeoResNetBench
 .. autoclass:: TorchGeoSwinBench
+.. autoclass:: TorchGeoViTBench
 .. autoclass:: TorchGeoScaleMAEBench
 .. autoclass:: TorchGeoDOFABench
 .. autoclass:: TorchGeoEarthLocBench
@@ -78,15 +79,41 @@ SMARTIES
 
 .. autoclass:: SmartiesBench
 
+SatMAE++
+^^^^^^^^
+
+.. autoclass:: SatMAEPPBench
+.. autoclass:: SatMAEPPSentinelBench
+
+SkySense
+^^^^^^^^
+
+.. autoclass:: SkySenseHRBench
+
+CrossEarth-SAR
+^^^^^^^^^^^^^^
+
+.. autoclass:: CrossEarthSARBench
+
 EoS-FM
 ^^^^^^
 
 .. autoclass:: EoSFMBenchModel
 
+RAMEN
+^^^^^
+
+.. autoclass:: RamenBench
+
 SAM 3
 ^^^^^
 
 .. autoclass:: SAM3Encoder
+
+Remote-sensing CLIP vision encoders
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. autoclass:: CLIPVisionBench
 
 Tessera V2
 ^^^^^^^^^^
@@ -98,6 +125,11 @@ TerraFM
 ^^^^^^^
 
 .. autoclass:: TerraFMBench
+
+MMEarth
+^^^^^^^
+
+.. autoclass:: MMEarthBench
 
 TerraTorch
 ^^^^^^^^^^

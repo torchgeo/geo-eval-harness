@@ -46,9 +46,9 @@ def test_band_selection(release: Path) -> None:
     assert torch.equal(rgb, full[[3, 2, 1]])
 
 
-def test_missing_files_name_the_download_command(release: Path) -> None:
+def test_missing_files_are_reported(release: Path) -> None:
     (release / "data/flood_events/HandLabeled/S2Hand/train_0_S2Hand.tif").unlink()
-    with pytest.raises(FileNotFoundError, match="download sen1floods11-s2"):
+    with pytest.raises(FileNotFoundError, match="Sen1Floods11: missing"):
         Sen1Floods11S2().get_dataset("train")
 
 

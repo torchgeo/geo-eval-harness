@@ -1,17 +1,27 @@
 """Offline tests for the classification runner."""
 
+import logging
 from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
 from torchgeo.datasets import DatasetNotFoundError
 
 from geo_eval_harness.config.presets import resolve_run_config
-from geo_eval_harness.config.run import validate_run_config
-from geo_eval_harness.main import LinearProbeDivergedError, main
+from geo_eval_harness.config.run import RunConfig, validate_run_config
+from geo_eval_harness.few_shot import few_shot_indices
+from geo_eval_harness.main import (
+    LinearProbeDivergedError,
+    evaluate_few_shot_episode,
+    fit_and_score_logistic,
+    main,
+    select_logistic_c,
+)
+from geo_eval_harness.resume import few_shot_config_hash
 from tests.support.runner import (
     RunnerMocks,
     _chainable_model_mock,
@@ -24,6 +34,7 @@ from tests.support.runner import (
 from tests.support.runner import runner as runner
 
 KNN_ONLY = {"methods": ["knn"]}
+FEW_SHOT = {"methods": ["few_shot"], "few_shot": {"shots": [1, 2], "episodes": 2}}
 
 
 class TestClassificationRun:
@@ -84,6 +95,7 @@ class TestClassificationRun:
         assert row["dataset"] == "m-eurosat"
         assert (row["metric_value"], row["ci_lower"], row["ci_upper"]) == (0.5, 0.45, 0.55)
         assert row["ece"] == 0.05
+        assert (row["precision"], row["recall"], row["f1"]) == (0.4, 0.45, 0.42)
         resolved, preset = resolve_run_config(cfg, "m-eurosat")
         assert row["model"] == preset.target
         assert row["name"] == preset.name
@@ -170,7 +182,6 @@ def test_device_resolution_and_resume(
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 1)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
-    monkeypatch.setattr("geo_eval_harness.knn.gpu_faiss_available", lambda: False)
     set_precision = mock.Mock()
     monkeypatch.setattr(torch, "set_float32_matmul_precision", set_precision)
     with (
@@ -183,7 +194,7 @@ def test_device_resolution_and_resume(
         ) as embed,
         mock.patch(
             "geo_eval_harness.main.evaluate_knn",
-            return_value=(0.5, 0.45, 0.55, {"ece": 0.05, "rms_ce": 0.07, "mce": 0.1}, 6),
+            return_value=(0.5, 0.45, 0.55, {"ece": 0.05, "rms_ce": 0.07, "mce": 0.1}, 6, {}),
         ),
     ):
         main(cfg)
@@ -203,23 +214,31 @@ def test_device_resolution_and_resume(
 
 
 class TestDeviceResolution:
-    def test_implicit_gpu_knn_fallback_reaches_evaluator_as_cpu(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: RunnerMocks
+    @pytest.mark.parametrize(
+        ("device", "expected"), [("cuda:0", "cuda:0"), ("mps", "mps:0"), ("auto", "mps:0")]
+    )
+    def test_implicit_knn_device_follows_model_device(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        runner: RunnerMocks,
+        device: str,
+        expected: str,
     ) -> None:
         cfg = _compose_cfg(
             tmp_path / "out.csv",
             overrides={
-                "runtime": {"device": "cuda:0"},
+                "runtime": {"device": device},
                 "classification": KNN_ONLY | {"knn_device": None},
             },
         )
-        monkeypatch.setattr("geo_eval_harness.knn.gpu_faiss_available", lambda: False)
-        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: expected.startswith("cuda"))
         monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
 
         main(cfg)
 
-        assert runner.knn.call_args.kwargs["device"] == "cpu"
+        assert runner.knn.call_args.kwargs["device"] == expected
 
     @pytest.mark.parametrize(
         ("device", "available", "message"),
@@ -255,6 +274,7 @@ class TestDeviceResolution:
         before = output.read_bytes()
         cfg.runtime.device = "auto"
         cfg.output.resume = True
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
         monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
 
         main(cfg)
@@ -263,19 +283,6 @@ class TestDeviceResolution:
         runner.build.assert_not_called()
         assert output.read_bytes() == before
         assert cfg.runtime.device == "auto"
-
-    def test_explicit_gpu_knn_without_gpu_faiss_fails_before_data_loading(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: RunnerMocks
-    ) -> None:
-        cfg = _compose_cfg(
-            tmp_path / "out.csv", overrides={"classification": KNN_ONLY | {"knn_device": "cuda"}}
-        )
-        monkeypatch.setattr("geo_eval_harness.knn.gpu_faiss_available", lambda: False)
-
-        with pytest.raises(RuntimeError, match="explicit KNN device 'cuda'"):
-            main(cfg)
-
-        runner.data.assert_not_called()
 
 
 class TestResume:
@@ -348,6 +355,7 @@ class TestResume:
                 0.1,
                 {"ece": 0.04, "rms_ce": 0.06, "mce": 0.09},
                 {"ece_ts": 0.04, "rms_ce_ts": 0.06, "mce_ts": 0.09, "temperature": 0.8},
+                {"precision": 0.4, "recall": 0.45, "f1": 0.42},
             ),
         ) as linear_mock:
             main(cfg)
@@ -427,3 +435,143 @@ class TestResume:
         assert train.features.std(axis=0) == pytest.approx(1, abs=1e-4)
         assert test.features == pytest.approx((raw_test[0] - mean) / std, abs=1e-4)
         assert list(pd.read_csv(out)["method"]) == ["knn5", "knn5-std"]
+
+
+def _few_shot_hash(cfg: RunConfig) -> str:
+    resolved, preset = resolve_run_config(cfg, cfg.datasets[0])
+    return few_shot_config_hash(resolved, preset, task="classification")
+
+
+def test_few_shot_episodes_skip_the_validation_split_and_resume_one_at_a_time(
+    tmp_path: Path, runner: RunnerMocks, caplog: pytest.LogCaptureFixture
+) -> None:
+    out = tmp_path / "out.csv"
+    with_linear = {
+        **FEW_SHOT,
+        "methods": ["linear", "few_shot"],
+        "linear": {"refit_train_val": False},
+        "calibration": {"temp_scale": True},
+    }
+    cfg = _compose_cfg(out, overrides={"classification": with_linear})
+
+    with (
+        mock.patch("geo_eval_harness.main.select_logistic_c", wraps=select_logistic_c) as sweep,
+        caplog.at_level(logging.WARNING),
+    ):
+        main(cfg)
+
+    # Only the full linear probe sweeps C on the validation split.
+    sweep.assert_called_once()
+    assert runner.data.call_args.kwargs["shuffle_train"] is False
+    # Classes 6-9 have one training example each, so the 2-shot episodes are skipped.
+    assert sum("skipping 2-shot episodes" in r.getMessage() for r in caplog.records) == 1
+    rows = pd.read_csv(out)
+    assert rows[["precision", "recall", "f1"]].notna().all(axis=None)
+    episodes = rows[rows["method"] == "linear-fewshot"]
+    columns = ["shots", "episode_seed", "n_train", "n_val", "merge_val", "best_c"]
+    assert episodes[columns].to_numpy().tolist() == [
+        [1, 0, 10, 0, False, 1.0],
+        [1, 1, 10, 0, False, 1.0],
+    ]
+    assert episodes["temperature"].isna().all()
+    assert set(episodes["config_hash"]) == {_few_shot_hash(cfg)}
+
+    episodes.iloc[[0]].to_csv(out, index=False)
+    resumed = _compose_cfg(out, overrides={"classification": FEW_SHOT, "output": {"resume": True}})
+    with mock.patch(
+        "geo_eval_harness.main.evaluate_few_shot_episode", wraps=evaluate_few_shot_episode
+    ) as episode:
+        main(resumed)
+
+    episode.assert_called_once()
+    assert pd.read_csv(out)["episode_seed"].tolist() == [0, 1]
+
+
+def test_few_shot_only_runs_embed_the_episode_samples_and_match_full_runs(
+    tmp_path: Path, runner: RunnerMocks
+) -> None:
+    full, only = tmp_path / "full.csv", tmp_path / "only.csv"
+    with_knn = {**FEW_SHOT, "methods": ["knn", "few_shot"]}
+    main(_compose_cfg(full, overrides={"classification": with_knn}))
+    runner.embed.reset_mock()
+
+    main(_compose_cfg(only, overrides={"classification": FEW_SHOT}))
+
+    assert [call.kwargs["split"] for call in runner.embed.call_args_list] == ["train", "test"]
+    labels = np.arange(16) % 10
+    drawn = [few_shot_indices(labels, 1, seed, num_classes=10) for seed in (0, 1)]
+    subset = runner.embed.call_args_list[0].args[1].dataset
+    assert subset.indices == np.unique(np.concatenate(drawn)).tolist()
+    only_rows = pd.read_csv(only)
+    full_rows = pd.read_csv(full).query("method == 'linear-fewshot'").reset_index(drop=True)
+    pd.testing.assert_frame_equal(only_rows, full_rows[only_rows.columns], check_dtype=False)
+
+
+def test_few_shot_only_edge_cases(tmp_path: Path, runner: RunnerMocks) -> None:
+    # No valid shots -> nothing is embedded.
+    too_large = {"methods": ["few_shot"], "few_shot": {"shots": [5], "episodes": 1}}
+    main(_compose_cfg(tmp_path / "empty.csv", overrides={"classification": too_large}))
+    runner.embed.assert_not_called()
+
+    # Datasets without split_labels fall back to embedding all three splits.
+    with mock.patch("geo_eval_harness.datasets.m_eurosat.MEurosat.split_labels", return_value=None):
+        main(_compose_cfg(tmp_path / "fallback.csv", overrides={"classification": FEW_SHOT}))
+    assert [call.kwargs["split"] for call in runner.embed.call_args_list] == [
+        "train",
+        "val",
+        "test",
+    ]
+
+    # Disagreement between split_labels and the loaded training labels fails loudly.
+    wrong = (np.arange(16) + 1) % 10
+    with (
+        mock.patch("geo_eval_harness.datasets.m_eurosat.MEurosat.split_labels", return_value=wrong),
+        pytest.raises(ValueError, match="split_labels disagrees"),
+    ):
+        main(_compose_cfg(tmp_path / "mismatch.csv", overrides={"classification": FEW_SHOT}))
+
+
+def test_few_shot_episodes_standardize_with_their_own_training_statistics(
+    tmp_path: Path, runner: RunnerMocks
+) -> None:
+    out = tmp_path / "out.csv"
+    classification = {
+        "methods": ["few_shot"],
+        "few_shot": {"shots": [1], "episodes": 1},
+        "feature_standardize": True,
+    }
+
+    with mock.patch(
+        "geo_eval_harness.main.fit_and_score_logistic", wraps=fit_and_score_logistic
+    ) as fit:
+        main(_compose_cfg(out, overrides={"classification": classification}))
+
+    train = fit.call_args.args[0]
+    assert train.features.mean(dim=0).numpy() == pytest.approx(0, abs=1e-5)
+    assert list(pd.read_csv(out)["method"]) == ["linear-fewshot-std"]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_few_shot_divergence_skips_one_episode_unless_strict(
+    tmp_path: Path, runner: RunnerMocks, *, strict: bool
+) -> None:
+    out = tmp_path / "out.csv"
+    classification = {"methods": ["few_shot"], "few_shot": {"shots": [1], "episodes": 2}}
+    cfg = _compose_cfg(out, overrides={"classification": classification})
+    diverges = iter([True, False])
+
+    def first_episode_diverges(*args: object, **kwargs: object) -> object:
+        if next(diverges):
+            raise LinearProbeDivergedError("no usable C")
+        return evaluate_few_shot_episode(*args, **kwargs)
+
+    with mock.patch(
+        "geo_eval_harness.main.evaluate_few_shot_episode", side_effect=first_episode_diverges
+    ):
+        if strict:
+            with pytest.raises(LinearProbeDivergedError):
+                main(cfg, strict=True)
+            return
+        main(cfg)
+
+    assert pd.read_csv(out)["episode_seed"].tolist() == [1]

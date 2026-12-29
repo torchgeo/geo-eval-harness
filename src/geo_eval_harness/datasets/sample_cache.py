@@ -24,19 +24,30 @@ import shutil
 import socket
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator, Sized
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast, override
 
 import numpy as np
 import torch
 from torch.utils.data import BatchSampler, DataLoader, Dataset, RandomSampler, SequentialSampler
+
+from . import loading
 
 logger = logging.getLogger(__name__)
 
 SampleCacheMode = Literal["none", "disk", "host", "gpu"]
 _FORMAT_VERSION = 1
 _LOCK_STALE_SECONDS = 6 * 3600
+_SOURCE_ATTRS = (
+    "dataset",
+    "_inner",
+    "_chained",
+    "canonicalize",
+    "decode_mask",
+    "transform",
+    "transforms",
+)
 
 
 def _mask_dtype(masks: torch.Tensor) -> np.dtype:
@@ -48,18 +59,37 @@ def _mask_dtype(masks: torch.Tensor) -> np.dtype:
     return np.dtype(np.int64)
 
 
-def _source_digest(dataset: Dataset) -> str:
-    """Hash the code that produces samples: the dataset's module and the loading transforms."""
-    from geo_eval_harness.datasets import loading
+def _source_objects(dataset: Dataset[Any]) -> list[Any]:
+    """Collect the classes and callables that produce or transform samples for ``dataset``."""
+    objects: list[Any] = []
+    seen_ids: set[int] = set()
+    queue: list[object] = [dataset]
+    while queue:
+        obj = queue.pop()
+        if obj is None or id(obj) in seen_ids:
+            continue
+        seen_ids.add(id(obj))
+        if isinstance(obj, (list, tuple)):
+            queue.extend(obj)
+            continue
+        if inspect.isroutine(obj) or isinstance(obj, type):
+            objects.append(obj)
+            owner = getattr(obj, "__self__", None)
+            if owner is not None:
+                objects.append(owner if isinstance(owner, type) else type(owner))
+            continue
+        objects.append(type(obj))
+        queue.extend(
+            child for attr in _SOURCE_ATTRS if (child := getattr(obj, attr, None)) is not None
+        )
+    return objects
 
+
+def _source_digest(dataset: Dataset[Any]) -> str:
+    """Hash the code that produces samples: dataset wrappers, transforms, and loading."""
     digest = hashlib.sha256()
-    objects = [type(dataset)]
-    inner = getattr(dataset, "dataset", None)
-    while isinstance(inner, Dataset):
-        objects.append(type(inner))
-        inner = getattr(inner, "dataset", None)
     seen = set()
-    for obj in [*objects, loading]:
+    for obj in [*_source_objects(dataset), loading]:
         module = inspect.getmodule(obj) or obj
         if module in seen:
             continue
@@ -72,7 +102,7 @@ def _source_digest(dataset: Dataset) -> str:
 
 
 @contextlib.contextmanager
-def _worker_threads() -> Iterator[None]:
+def _worker_threads() -> Generator[None, None, None]:
     """Run Torch ops with one intra-op thread, as ``DataLoader`` workers do.
 
     CPU resizing can round differently with other thread counts, so samples produced in the main
@@ -86,13 +116,13 @@ def _worker_threads() -> Iterator[None]:
         torch.set_num_threads(before)
 
 
-def cache_key(dataset: Dataset, identity: dict[str, object]) -> str:
+def cache_key(dataset: Dataset[Any], identity: dict[str, object]) -> str:
     """Return a key for ``dataset`` from its run identity, code, length, and two sample digests.
 
     The sample digests catch changed data files under an unchanged configuration.
     """
     probe = hashlib.sha256()
-    n = len(dataset)  # type: ignore[arg-type]
+    n = len(cast(Sized, dataset))
     with _worker_threads():
         for index in sorted({0, n - 1}) if n else []:
             sample = dataset[index]
@@ -111,7 +141,7 @@ def cache_key(dataset: Dataset, identity: dict[str, object]) -> str:
     return hashlib.sha256(encoded).hexdigest()[:20]
 
 
-def _iterate(dataset: Dataset, num_workers: int) -> Iterator[dict[str, torch.Tensor]]:
+def _iterate(dataset: Dataset[Any], num_workers: int) -> Iterator[dict[str, torch.Tensor]]:
     # A private generator supplies the loader's base seed, so building leaves the global RNG alone.
     loader = DataLoader(
         dataset,
@@ -143,7 +173,7 @@ def _combine_doys(chunks: list[torch.Tensor], count: int) -> torch.Tensor | None
 
 
 def _materialize(
-    dataset: Dataset, num_workers: int
+    dataset: Dataset[Any], num_workers: int
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     images, masks, dates = [], [], []
     for batch in _iterate(dataset, num_workers):
@@ -158,12 +188,12 @@ def _materialize(
     return combined, torch.cat(masks), _combine_doys(dates, len(combined))
 
 
-def _build_disk(dataset: Dataset, directory: Path, num_workers: int) -> None:
+def _build_disk(dataset: Dataset[Any], directory: Path, num_workers: int) -> None:
     """Write ``images.npy``/``masks.npy`` into a temporary directory, then rename it into place."""
     tmp = directory.with_name(f"{directory.name}.tmp-{os.getpid()}")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
-    n = len(dataset)  # type: ignore[arg-type]
+    n = len(cast(Sized, dataset))
     images_mm = masks_mm = None
     offset = 0
     mask_chunks, date_chunks = [], []
@@ -242,7 +272,7 @@ def _pid_exited(pid: int) -> bool:
 
 
 def _open_disk(
-    dataset: Dataset, directory: Path, num_workers: int
+    dataset: Dataset[Any], directory: Path, num_workers: int
 ) -> tuple[np.ndarray, np.ndarray, torch.Tensor | None]:
     """Return memory maps for ``directory``, building them under a lock if needed."""
     lock = directory.with_name(f"{directory.name}.lock")
@@ -268,7 +298,11 @@ def _open_disk(
         (lock / "owner").write_text(f"{socket.gethostname()} {os.getpid()}\n")
         try:
             if not (directory / "complete").exists():
-                logger.info("Building sample cache %s (%d samples)", directory, len(dataset))  # type: ignore[arg-type]
+                logger.info(
+                    "Building sample cache %s (%d samples)",
+                    directory,
+                    len(cast(Sized, dataset)),
+                )
                 _build_disk(dataset, directory, num_workers)
         finally:
             shutil.rmtree(lock, ignore_errors=True)
@@ -281,10 +315,15 @@ def _open_disk(
     )
 
 
-class CachedSamples(Dataset):
+class CachedSamples(Dataset[dict[str, torch.Tensor]]):
     """Serve ``{"image", "mask"}`` samples from cached arrays or tensors.
 
     Images and masks independently accept NumPy arrays or Torch tensors.
+
+    Args:
+        images: Cached image array or tensor of shape ``(N, ...)``.
+        masks: Cached mask array or tensor of shape ``(N, H, W)``.
+        doys: Optional cached day-of-year tensor aligned with ``images``.
     """
 
     def __init__(
@@ -305,6 +344,7 @@ class CachedSamples(Dataset):
     def __len__(self) -> int:
         return len(self.images)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         image, mask = self.images[index], self.masks[index]
         if isinstance(image, np.ndarray):
@@ -330,6 +370,13 @@ class DeviceBatchLoader:
 
     Mirrors ``DataLoader(shuffle=...)`` RNG use: each epoch first draws the loader's base seed from
     the global generator, then ``RandomSampler`` draws its own seed, so shuffles match exactly.
+
+    Args:
+        images: Device-resident image tensor of shape ``(N, ...)``.
+        masks: Device-resident mask tensor of shape ``(N, H, W)``.
+        batch_size: Number of samples per yielded batch.
+        shuffle: Whether to shuffle sample indices each epoch.
+        doys: Optional device-resident day-of-year tensor aligned with ``images``.
     """
 
     def __init__(
@@ -361,15 +408,18 @@ class DeviceBatchLoader:
             yield sample
 
 
+type BatchLoader = DataLoader[Any] | DeviceBatchLoader
+
+
 def cache_loader(  # noqa: PLR0913 - one entry point for every mode
-    loader: DataLoader,
+    loader: DataLoader[Any],
     *,
     mode: SampleCacheMode,
     identity: dict[str, object],
     cache_dir: Path,
     device: torch.device,
     num_workers: int,
-) -> DataLoader | DeviceBatchLoader:
+) -> BatchLoader:
     """Return a loader that serves the same batches as ``loader`` from a sample cache.
 
     Args:

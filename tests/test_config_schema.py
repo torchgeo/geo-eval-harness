@@ -12,9 +12,8 @@ from pydantic import ValidationError
 from geo_eval_harness.config.flops import FlopsRuntimeConfig
 from geo_eval_harness.config.profile import ProfileRuntimeConfig
 from geo_eval_harness.config.run import RunConfig, load_run_config, validate_run_config
-from geo_eval_harness.coordbench.config import CoordRuntimeConfig
 
-_RUNTIME_SECTIONS = (CoordRuntimeConfig, FlopsRuntimeConfig, ProfileRuntimeConfig)
+_RUNTIME_SECTIONS = (FlopsRuntimeConfig, ProfileRuntimeConfig)
 
 
 def valid_config() -> dict:
@@ -24,7 +23,7 @@ def valid_config() -> dict:
 
 def test_defaults_and_modern_shape() -> None:
     config = validate_run_config(valid_config())
-    assert config.runtime.device == "cuda:0"
+    assert config.runtime.device == "auto"
     assert config.input.normalization == "dataset"
     assert config.classification.linear.c_count == 40
     assert config.output.directory == "results"
@@ -73,10 +72,14 @@ def test_false_and_null_values_are_preserved() -> None:
     assert parsed.input.image_size is None
 
 
-def test_unknown_nested_field_is_rejected() -> None:
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [("runtime", "batc_size", 4), ("segmentation", "ignore_index", 255)],
+)
+def test_unknown_nested_field_is_rejected(section: str, key: str, value: int) -> None:
     config = valid_config()
-    config["runtime"] = {"batch_size": 8, "batc_size": 4}
-    with pytest.raises(ValidationError, match="batc_size"):
+    config[section] = {"batch_size": 8, key: value}
+    with pytest.raises(ValidationError, match=key):
         validate_run_config(config)
 
 
@@ -183,7 +186,7 @@ def test_round_trip_dump_is_valid() -> None:
 @pytest.mark.parametrize(
     "section", [RunConfig.model_fields["runtime"].annotation, *_RUNTIME_SECTIONS]
 )
-@pytest.mark.parametrize("device", ["gpu", "cuda:nope", "mps", " "])
+@pytest.mark.parametrize("device", ["gpu", "cuda:nope", "mps:bad", " "])
 def test_every_runtime_section_validates_its_device(section: type, device: str) -> None:
     with pytest.raises(ValidationError, match="device"):
         section(device=device)
@@ -193,11 +196,8 @@ def test_every_runtime_section_validates_its_device(section: type, device: str) 
     "section", [RunConfig.model_fields["runtime"].annotation, *_RUNTIME_SECTIONS]
 )
 def test_every_runtime_section_accepts_supported_devices(section: type) -> None:
-    assert [section(device=name).device for name in ("cpu", "cuda", "cuda:1")] == [
-        "cpu",
-        "cuda",
-        "cuda:1",
-    ]
+    for device in ("auto", "cpu", "mps", "cuda", "cuda:1"):
+        assert section(device=device).device == device
 
 
 @pytest.mark.parametrize(
@@ -291,3 +291,14 @@ def test_lora_requires_targets_from_the_preset_or_config() -> None:
     config["segmentation"] = {"lora_rank": 8, "backbone_learning_rate": 1e-4}
     with pytest.raises(ValueError, match="does not define LoRA target modules"):
         resolve_run_config(validate_run_config(config), "burn_scars")
+
+
+@pytest.mark.parametrize(
+    "few_shot",
+    [{"shots": [1, 1]}, {"shots": [0]}, {"shots": []}, {"episodes": 0}, {"c": 0.0}],
+)
+def test_invalid_few_shot_settings_are_rejected(few_shot: dict[str, object]) -> None:
+    config = valid_config()
+    config["classification"] = {"few_shot": few_shot}
+    with pytest.raises(ValidationError):
+        validate_run_config(config)

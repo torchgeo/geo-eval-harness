@@ -35,13 +35,11 @@ def test_raw_rgb_remapped_mask_and_band_selection(
     assert torch.equal(selected, sample["image"][[2, 0]])
 
 
-def test_missing_tile_names_download_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_missing_tile_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     directory = write_loveda_files(tmp_path)
     monkeypatch.chdir(tmp_path)
     (directory / "Train/Urban/images_png/2.png").unlink()
-    with pytest.raises(FileNotFoundError, match="geo-eval-harness download loveda"):
+    with pytest.raises(FileNotFoundError, match="tiles are missing"):
         LoveDA().get_dataset("train")
 
 

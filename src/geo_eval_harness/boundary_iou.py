@@ -1,10 +1,14 @@
 """Boundary IoU from Cheng et al. (CVPR 2021), https://arxiv.org/abs/2103.16562."""
 
 import math
+from typing import override
 
 import torch
 import torch.nn.functional as F
 from torchmetrics import Metric
+
+from .datasets.base import IGNORE_INDEX
+from .devices import float64_device
 
 
 def _square_pool(mask: torch.Tensor, width: int, *, erode: bool) -> torch.Tensor:
@@ -38,7 +42,10 @@ class MulticlassBoundaryIoU(Metric):
     union: torch.Tensor
 
     def __init__(
-        self, num_classes: int, ignore_index: int | None = 255, dilation_ratio: float = 0.02
+        self,
+        num_classes: int,
+        ignore_index: int | None = IGNORE_INDEX,
+        dilation_ratio: float = 0.02,
     ) -> None:
         super().__init__()
         if num_classes < 1 or not 0 < dilation_ratio <= 1:
@@ -54,6 +61,7 @@ class MulticlassBoundaryIoU(Metric):
             "union", default=torch.zeros(num_classes, dtype=torch.long), dist_reduce_fx="sum"
         )
 
+    @override
     def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:
         """Accumulate logits or label predictions against ``(N, H, W)`` targets."""
         if preds.ndim == target.ndim + 1:
@@ -76,6 +84,9 @@ class MulticlassBoundaryIoU(Metric):
             self.intersection[label] += (predicted & expected).sum()
             self.union[label] += (predicted | expected).sum()
 
+    @override
     def compute(self) -> torch.Tensor:
         """Return dataset-level mean Boundary IoU, excluding classes with an empty union."""
-        return torch.nanmean(self.intersection.double() / self.union)
+        device = float64_device(self.intersection.device)
+        intersection = self.intersection.to(device).double()
+        return torch.nanmean(intersection / self.union.to(device))

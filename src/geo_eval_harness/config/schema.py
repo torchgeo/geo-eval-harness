@@ -5,8 +5,9 @@
 
 import pathlib
 import re
+from collections.abc import Hashable
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, override
 
 import yaml
 from pydantic import (
@@ -24,15 +25,21 @@ from pydantic import (
 )
 from yaml.constructor import ConstructorError
 
+type Method = Literal["knn", "linear", "few_shot"]
+
+#: Segmentation heads that accept ``neck: vit`` (they fuse a coarse-to-fine pyramid).
+NECK_HEADS = frozenset({"linear", "fpn", "upernet", "unet"})
+
 
 class _UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader that rejects duplicate mapping keys."""
 
+    @override
     def construct_mapping(
         self,
         node: yaml.MappingNode,
-        deep: bool = False,  # noqa: FBT001, FBT002 - PyYAML passes this positionally
-    ) -> dict:
+        deep: bool = False,
+    ) -> dict[Hashable, Any]:
         """Construct a mapping and reject duplicate or unhashable keys."""
         mapping = {}
         for key_node, value_node in node.value:
@@ -83,16 +90,16 @@ class StrictModel(BaseModel):
 
 def _check_device(value: str) -> str:
     """Reject malformed device strings without importing Torch."""
-    if value == "auto" or re.fullmatch(r"(cpu|cuda(?::[0-9]+)?)", value):
+    if value in {"auto", "cpu", "mps", "mps:0"} or re.fullmatch(r"cuda(?::[0-9]+)?", value):
         return value
-    raise ValueError("device must be 'auto', 'cpu', 'cuda', or 'cuda:<index>'")
+    raise ValueError("device must be 'auto', 'cpu', 'mps', 'mps:0', 'cuda', or 'cuda:<index>'")
 
 
 def _check_knn_device(value: str) -> str:
-    """Reject malformed KNN device strings; FAISS has no 'auto' selection."""
-    if value in {"cpu", "cuda"} or re.fullmatch(r"cuda:[0-9]+", value):
-        return value
-    raise ValueError("knn_device must be 'cpu', 'cuda', or 'cuda:<index>'")
+    """Require an explicit device for a KNN override."""
+    if value == "auto":
+        raise ValueError("knn_device requires an explicit device")
+    return value
 
 
 def _check_methods(value: list["Method"]) -> list["Method"]:
@@ -116,9 +123,8 @@ def _check_output_path(value: str) -> str:
     return value
 
 
-type Method = Literal["knn", "linear"]
 type Device = Annotated[StrictStr, AfterValidator(_check_device)]
-type KnnDevice = Annotated[StrictStr, AfterValidator(_check_knn_device)]
+type KnnDevice = Annotated[Device, AfterValidator(_check_knn_device)]
 type Methods = Annotated[list[Method], AfterValidator(_check_methods)]
 type SchemaVersion = Annotated[Literal[1], BeforeValidator(_check_schema_version)]
 type OutputPath = Annotated[StrictStr, AfterValidator(_check_output_path)]
@@ -143,7 +149,7 @@ def resolve_output_path(
 
 
 def default_methods() -> list[Method]:
-    """Return the default probe selection, shared by image and coordinate runs."""
+    """Return the default probe selection."""
     return ["knn", "linear"]
 
 
@@ -220,6 +226,25 @@ class LinearConfig(StrictModel):
         return self
 
 
+class FewShotConfig(StrictModel):
+    """Few-shot linear probe episodes drawn from the training split."""
+
+    shots: list[Annotated[StrictInt, Field(gt=0)]] = Field(
+        default_factory=lambda: [1, 5, 10, 20], min_length=1
+    )
+    episodes: StrictInt = Field(default=5, gt=0)
+    #: C for one-shot episodes, which have no example to hold out.
+    c: StrictFloat = Field(default=1.0, gt=0)
+
+    @field_validator("shots")
+    @classmethod
+    def validate_shots(cls, value: list[int]) -> list[int]:
+        """Reject repeated shot counts."""
+        if len(set(value)) != len(value):
+            raise ValueError("few_shot.shots must not contain duplicates")
+        return value
+
+
 class CalibrationConfig(StrictModel):
     """Classification calibration metrics."""
 
@@ -236,6 +261,7 @@ class ClassificationConfig(StrictModel):
     knn_device: KnnDevice | None = None
     linear: LinearConfig = Field(default_factory=LinearConfig)
     calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)
+    few_shot: FewShotConfig = Field(default_factory=FewShotConfig)
     bootstrap_samples: StrictInt = Field(default=200, gt=0)
     feature_standardize: StrictBool = False
 
@@ -250,6 +276,11 @@ class ClassificationConfig(StrictModel):
         return f"linear{self._method_suffix}"
 
     @property
+    def few_shot_method(self) -> str:
+        """Return ``linear-fewshot``, with ``-std`` when features are standardized."""
+        return f"linear-fewshot{self._method_suffix}"
+
+    @property
     def _method_suffix(self) -> str:
         return "-std" if self.feature_standardize else ""
 
@@ -261,10 +292,6 @@ class ClassificationConfig(StrictModel):
         ):
             raise ValueError("temp_scale requires linear selected and refit_train_val=false")
         return self
-
-
-#: Segmentation heads that accept ``neck: vit`` (they fuse a coarse-to-fine pyramid).
-NECK_HEADS = frozenset({"linear", "fpn", "upernet", "unet"})
 
 
 class Adaptation(StrEnum):
@@ -291,7 +318,6 @@ class SegmentationConfig(StrictModel):
     batch_size: StrictInt = Field(default=64, gt=0)
     temporal_pool: Literal["mean", "max"] = "mean"
     scheduler: Literal["cosine", "none"] = "cosine"
-    ignore_index: StrictInt = 255
     cache_features: StrictBool = True
     cache_dtype: Literal["float16", "float32"] = "float16"
     amp: Literal["fp16", "off"] = "fp16"
@@ -349,7 +375,7 @@ class SegmentationConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_precision(self) -> "SegmentationConfig":
-        """Reject ``amp: off`` with a float16 feature cache, which would still overflow."""
+        """Reject ``amp: "off"`` with a float16 feature cache, which can still overflow."""
         if self.amp == "off" and self.uses_feature_cache and self.cache_dtype == "float16":
             raise ValueError(
                 "amp 'off' with cached frozen features requires cache_dtype 'float32'; a float16 "
@@ -410,7 +436,7 @@ class SegmentationConfig(StrictModel):
 class RuntimeConfig(StrictModel):
     """Execution settings."""
 
-    device: Device = "cuda:0"
+    device: Device = "auto"
     batch_size: StrictInt = Field(default=64, gt=0)
     workers: StrictInt = Field(default=4, ge=0)
     seed: StrictInt = 0

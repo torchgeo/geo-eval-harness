@@ -34,6 +34,9 @@ requires_olmoearth = pytest.mark.skipif(
     reason="olmoearth-pretrain-minimal not installed (pip install 'geo-eval-harness[olmoearth]')",
 )
 
+# Embedding widths from the released Hugging Face model configs.
+EXPECTED_DIM = {"nano": 128, "tiny": 192, "small": 384, "base": 768, "large": 1024}
+
 
 def _rgb_bands() -> list[BandSpec]:
     return [
@@ -336,7 +339,7 @@ def test_landsat_dataset_scaling_is_unclipped_and_precedes_imputation(
     images = torch.tensor([0.0, 40.0, 80.0, 120.0, 160.0, 200.0]).view(1, 6, 1, 1)
     group = model._sensor_groups[0]
     actual = model.normalize_sensor_group(images, group)
-    # B8 and B1 copy B3 and B2, B9 copies B6; the thermal bands have no neighbour.
+    # B8 and B1 copy B3 and B2, B9 copies B6; the thermal bands have no neighbor.
     expected = np.array([0, -0.5, -0.5, 0, 0.5, 1, 1.5, 2, 1.5, 0, 0])
     np.testing.assert_allclose(actual, expected.reshape(1, 1, 1, 1, 11))
 
@@ -420,6 +423,72 @@ def test_missing_bands_reach_the_upstream_normalizer_as_nan(
     assert tiny_olmoearth["model_type"] == model_type
 
 
+def test_landsat_scale_presets_scale_only_landsat_through_the_pretrained_normalizer(
+    tiny_olmoearth: dict[str, Any],
+) -> None:
+    from geo_eval_harness.config.presets import load_model_preset
+    from geo_eval_harness.config.schema import ModelConfig
+
+    landsat = ("blue", "green", "red", "nir", "swir_1", "swir_2")
+    bands = [BandSpec("landsat", name, name, 80.0, 20.0, 0.0, 255.0) for name in landsat]
+    bands += [BandSpec("s1", name, name, 0.0, 1.0, -1.0, 1.0) for name in ("vv", "vh")]
+    preset = load_model_preset(ModelConfig(name="olmoearth_nano_landsat_10m_x150"))
+    model = build_model(preset, bands=bands, normalization="identity")
+
+    model(torch.full((1, 8, 8, 8), 100.0))
+
+    assert list(tiny_olmoearth["normalizer_inputs"]) == ["landsat"]
+    received = tiny_olmoearth["normalizer_inputs"]["landsat"]
+    expected = 100.0 * (10000.0 / 255.0) * 3.825
+    np.testing.assert_allclose(received[..., 2:8], expected, rtol=1e-5)
+
+
+def test_min_image_size_upsample_scales_input_res(tiny_olmoearth: dict[str, Any]) -> None:
+    model = OlmoEarthBenchModel(
+        _rgb_bands(),
+        model_size="nano",
+        version="v1_2",
+        patch_size=8,
+        min_image_size=64,
+        normalization="identity",
+    )
+    model(torch.full((1, 3, 32, 32), 1500.0))
+    assert tiny_olmoearth["encoder_kwargs"]["input_res"] == pytest.approx(5.0)
+
+    model(torch.full((1, 3, 64, 64), 1500.0))
+    assert tiny_olmoearth["encoder_kwargs"]["input_res"] == pytest.approx(10.0)
+
+    with pytest.raises(ValueError, match="one ground resolution"):
+        model(torch.full((1, 3, 32, 64), 1500.0))
+
+
+def test_sensor_remap_preserves_native_sensor_input_res(tiny_olmoearth: dict[str, Any]) -> None:
+    from geo_eval_harness.config.presets import load_model_preset
+    from geo_eval_harness.config.schema import ModelConfig
+
+    bands = [BandSpec("landsat", name, name, 80.0, 20.0, 0.0, 255.0) for name in ("red", "nir")]
+    preset = load_model_preset(ModelConfig(name="olmoearth_v1_2_base_landsat_as_s2"))
+    assert build_model(preset, bands=bands, normalization="identity").input_res == 30
+
+
+@pytest.mark.parametrize(
+    ("name", "dataset"),
+    [
+        ("olmoearth_v1_2_base_landsat_as_s2", "forestnet"),
+        ("olmoearth_nano_landsat_x150", "m-forestnet"),
+    ],
+)
+def test_forestnet_presets_use_15_m_pixels(
+    tiny_olmoearth: dict[str, Any], name: str, dataset: str
+) -> None:
+    from geo_eval_harness.config.presets import load_model_preset
+    from geo_eval_harness.config.schema import ModelConfig
+
+    bands = get_bench_dataset_class(dataset).resolve_band_specs("all")
+    preset = load_model_preset(ModelConfig(name=name)).for_dataset(dataset)
+    assert build_model(preset, bands=bands, normalization="identity").input_res == 15
+
+
 class _WeightFreeEncoder(torch.nn.Module):
     collapse_and_combine_hwtc = None
 
@@ -498,10 +567,6 @@ def test_every_released_checkpoint_is_pinned() -> None:
     assert all(re.fullmatch(r"[0-9a-f]{40}", r) for r in olmoearth.CHECKPOINT_REVISIONS.values())
     assert set(checksums) == {f"{n}/{f}" for n in names for f in ("config.json", "weights.pth")}
     assert all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in checksums.values())
-
-
-# Embedding widths from the released Hugging Face model configs.
-EXPECTED_DIM = {"nano": 128, "tiny": 192, "small": 384, "base": 768, "large": 1024}
 
 
 @requires_olmoearth

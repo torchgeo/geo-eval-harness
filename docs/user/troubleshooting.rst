@@ -19,8 +19,8 @@ Reduce the loader batch size or use CPU:
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --batch-size 32
-   $ geo-eval-harness run --model rcf --dataset m-eurosat --device cpu
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --batch-size 32
+   $ geo-eval-harness run --model rcf --dataset eurosat-spatial --device cpu
 
 For segmentation, ``runtime.batch_size`` controls image loading and uncached training; ``segmentation.batch_size`` controls training on cached features. Reduce the setting for the path you use.
 
@@ -36,7 +36,7 @@ If the feature cache exceeds system RAM, disable it in a file passed through ``-
 GPU startup errors
 ------------------
 
-Image runs default to ``runtime.device: cuda:0``. An explicit CUDA request fails when CUDA is unavailable or the device index is invalid. Use ``--device auto`` to select CUDA when available and CPU otherwise, or ``--device cpu`` to require CPU.
+An explicit CUDA request fails when CUDA is unavailable or the device index is invalid. With ``--device auto`` (the default), image runs prefer the current CUDA device, then MPS, then CPU.
 
 ``RuntimeError: The NVIDIA driver on your system is too old`` means the installed PyTorch build requires a newer driver. ``CUDA error: no kernel image is available for execution on the device`` means that build lacks kernels for the GPU architecture. Install a PyTorch build supported by both the GPU and driver, keeping the project's dependency requirements satisfied. ``uv sync --frozen`` installs the versions in :file:`uv.lock`.
 
@@ -48,13 +48,7 @@ Missing EuroSAT spatial splits
 Missing V1 JSON metadata
 ------------------------
 
-V1 tar shards require ``.meta.json`` metadata; custom HDF5 samples require the ``metadata_json`` attribute. Download a verified subset with:
-
-.. code-block:: console
-
-   $ geo-eval-harness download geobench_v1 --datasets m-eurosat
-
-Omit ``--datasets`` to download the full V1 collection. Downloads use :file:`data/classification_v1.0_wds/`. See :doc:`datasets` for the JSON schema.
+V1 tar shards require ``.meta.json`` metadata; custom HDF5 samples require the ``metadata_json`` attribute. If the metadata is missing, use the dataset's download command to get the verified shards under :file:`data/classification_v1.0_wds/`. See :doc:`datasets` for the file format and download options.
 
 Documentation network warnings
 ------------------------------

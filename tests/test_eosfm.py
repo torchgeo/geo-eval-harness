@@ -332,6 +332,17 @@ def test_sar_and_optical_specialists_get_their_own_sensor(dataset: str) -> None:
     assert routes["caffe"] == ["vv"] * 3
 
 
+def test_orbit_suffixed_sar_bands_reach_the_sar_specialists() -> None:
+    routes = _routes(get_bench_dataset_class("pastis").resolve_band_specs("all"))
+    assert routes["sen12ms-s1"] == ["vv_asc", "vh_asc", ("-", "vv_asc", "vh_asc")]
+
+
+def test_bands_upstream_does_not_name_are_matched_by_wavelength() -> None:
+    routes = _routes(get_bench_dataset_class("spacenet2").resolve_band_specs("all"))
+    # B1 (443 nm) and B5 (705 nm) have no exact namesake among the WorldView bands.
+    assert [routes["sen12ms-s2"][i] for i in (0, 4)] == ["coastal", "red_edge"]
+
+
 def test_unnamed_sar_channels_are_reached_only_by_the_fallback() -> None:
     bands = get_bench_dataset_class("m-so2sat").resolve_band_specs("all")
     routes = _routes(bands)

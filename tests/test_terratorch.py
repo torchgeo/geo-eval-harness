@@ -1,6 +1,7 @@
 """Unit tests for TerraTorch model wrappers with mocked registry backbones."""
 
 import sys
+import types
 from importlib.util import find_spec
 from typing import Any
 
@@ -10,12 +11,12 @@ import torch.nn as nn
 
 from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.datasets.base import BandSpec
+from geo_eval_harness.models._input_units import sar_db_converter
 from geo_eval_harness.models.terratorch_models import (
     TerraTorchClayBench,
     TerraTorchPrithviBench,
     TerraTorchTerraMindBench,
     _build_backbone,
-    _sar_to_db,
 )
 
 terratorch_available = find_spec("terratorch") is not None
@@ -23,6 +24,21 @@ requires_terratorch = pytest.mark.skipif(
     not terratorch_available,
     reason="terratorch not installed",
 )
+
+_S2L2A_FULL = [
+    "coastal",
+    "blue",
+    "green",
+    "red",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "watervapor",
+    "swir1",
+    "swir2",
+]
 
 
 def _bands(names: list[str], sensor: str = "s2") -> list[BandSpec]:
@@ -118,6 +134,22 @@ def test_prithvi_feeds_landsat_nir_to_its_narrow_nir_slot(mock_registry: dict[st
     torch.testing.assert_close(model.backbone.last_forward_input, images)
 
 
+@pytest.mark.parametrize(
+    ("wrapper", "kwargs"),
+    [
+        (TerraTorchPrithviBench, {}),
+        (TerraTorchClayBench, {}),
+        (TerraTorchTerraMindBench, {"modality": "RGB"}),
+    ],
+)
+def test_wrong_channel_count_is_rejected(
+    mock_registry: dict[str, Any], wrapper: type, kwargs: dict[str, str]
+) -> None:
+    model = wrapper(bands=_bands(["red", "green", "blue"]), normalization="identity", **kwargs)
+    with pytest.raises(ValueError, match="received 4 channels for 3 bands"):
+        model.forward_patch_features(torch.zeros(1, 4, 224, 224))
+
+
 def test_prithvi_rejects_dataset_with_no_matching_band(mock_registry: dict[str, Any]) -> None:
     bands = _bands(["vv", "vh"], sensor="sar")
     with pytest.raises(ValueError, match="none of the target bands"):
@@ -197,26 +229,10 @@ def test_clay_wavelengths_come_from_clay_table_not_bandspec(mock_registry: dict[
 
 
 def test_clay_without_any_clay_band_raises(mock_registry: dict[str, Any]) -> None:
-    """Reject SAR-only inputs before fetching a checkpoint because Clay has no matching bands."""
+    """Reject inputs with neither optical nor VV/VH bands before fetching a checkpoint."""
     with pytest.raises(ValueError, match="none of the target bands"):
-        TerraTorchClayBench(bands=_bands(["vv", "vh"], sensor="sar"), normalization="identity")
+        TerraTorchClayBench(bands=_bands(["dem"], sensor="dem"), normalization="identity")
     assert mock_registry["build_calls"] == []
-
-
-_S2L2A_FULL = [
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-]
 
 
 def test_terramind_full_s2l2a_no_band_selection(mock_registry: dict[str, Any]) -> None:
@@ -294,6 +310,39 @@ def test_terramind_duplicate_canonical_names_prefer_s2(mock_registry: dict[str, 
     assert torch.equal(payload, x[:, [4, 5, 6, 7]])
 
 
+def _fake_terramind_stats(
+    monkeypatch: pytest.MonkeyPatch, key: str, mean: list[float], std: list[float]
+) -> None:
+    """Provide TerraMind's pretraining statistics module without installing TerraTorch."""
+    name = "terratorch.models.backbones.terramind.model.terramind_register"
+    register: Any = types.ModuleType(name)
+    register.v1_pretraining_mean = {key: mean}
+    register.v1_pretraining_std = {key: std}
+    parts = name.split(".")
+    for end in range(1, len(parts)):
+        package = ".".join(parts[:end])
+        monkeypatch.setitem(sys.modules, package, types.ModuleType(package))
+    monkeypatch.setitem(sys.modules, name, register)
+
+
+def test_terratorch_model_native_ignores_unselected_sensor_units(
+    mock_registry: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s2 = [
+        BandSpec("s2", n, n.upper(), mean=1000.0, std=500.0, min=0.0, max=10000.0)
+        for n in ("blue", "green", "red", "nir", "nir_narrow", "swir1", "swir2")
+    ]
+    sar = [
+        BandSpec("s1", n, n.upper(), mean=-12.0, std=5.0, min=-50.0, max=10.0, unit="db")
+        for n in ("vv", "vh")
+    ]
+    _fake_terramind_stats(monkeypatch, "untok_sen2l2a@224", [1000.0] * 12, [500.0] * 12)
+    x = torch.full((1, len(s2 + sar), 4, 4), 1000.0)
+    for cls in (TerraTorchPrithviBench, TerraTorchClayBench, TerraTorchTerraMindBench):
+        out = cls(bands=s2 + sar, normalization="model_native").normalize_inputs(x)
+        assert torch.isfinite(out).all()
+
+
 @requires_terratorch
 def test_terramind_model_native_rgb_applies_pretraining_stats(
     mock_registry: dict[str, Any],
@@ -308,6 +357,22 @@ def test_terramind_model_native_rgb_applies_pretraining_stats(
     # TerraMind v1 RGB pretraining stats: RED (87.271, 58.767), BLUE (66.667, 42.631)
     assert torch.allclose(out[:, 0], torch.full((1, 4, 4), (100.0 - 87.271) / 58.767), atol=1e-4)
     assert torch.allclose(out[:, 2], torch.full((1, 4, 4), (100.0 - 66.667) / 42.631), atol=1e-4)
+
+
+def test_terramind_model_native_rgb_stretches_s2_dn_to_tci(
+    mock_registry: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mean, std = [87.271, 80.931, 66.667], [58.767, 47.663, 42.631]
+    _fake_terramind_stats(monkeypatch, "untok_sen2rgb@224", mean, std)
+    bands = [
+        BandSpec(sensor="s2", name=n, source_name=n, mean=1200.0, std=500.0, min=0.0, max=10000.0)
+        for n in ["red", "green", "blue"]
+    ]
+    model = TerraTorchTerraMindBench(bands=bands, normalization="model_native", modality="RGB")
+    # 1779 DN is half of ESA's 3558 TCI saturation -> 127.5 in TCI [0, 255] space.
+    out = model.normalize_inputs(torch.full((1, 3, 4, 4), 1779.0))
+    assert torch.allclose(out[:, 0], torch.full((1, 4, 4), (127.5 - 87.271) / 58.767), atol=1e-4)
+    assert torch.allclose(out[:, 2], torch.full((1, 4, 4), (127.5 - 66.667) / 42.631), atol=1e-4)
 
 
 @requires_terratorch
@@ -383,7 +448,7 @@ def test_terramind_s1_skips_non_sar_bands(mock_registry: dict[str, Any]) -> None
     assert torch.equal(payload, x[:, [0, 1]])
 
 
-def test_terramind_s1_single_polarisation_uses_band_selection(
+def test_terramind_s1_single_polarization_uses_band_selection(
     mock_registry: dict[str, Any],
 ) -> None:
     TerraTorchTerraMindBench(bands=_sar(["vv"], "db"), normalization="identity", modality="S1GRD")
@@ -404,7 +469,7 @@ def test_terramind_sar_to_db_converts_only_selected_linear_channels() -> None:
     images = torch.tensor([7.0, -20.0, 0.1]).view(1, 3, 1, 1)
     original = images.clone()
 
-    actual = _sar_to_db(bands, [2, 1])(images)
+    actual = sar_db_converter(bands, [2, 1])(images)
 
     torch.testing.assert_close(actual, torch.tensor([7.0, -20.0, -10.0]).view_as(images))
     torch.testing.assert_close(images, original)
@@ -497,3 +562,214 @@ def test_clay_forward_backpropagates_into_backbone(
     model.forward_patch_features(torch.rand(2, 3, 64, 64)).sum().backward()
 
     assert all(p.grad is not None for p in trainable.values())
+
+
+def test_clay_v15_uses_all_ten_sentinel2_bands_with_clay_wavelengths(
+    mock_registry: dict[str, Any],
+) -> None:
+    names = ["b02", "b03", "b04", "b05", "b06", "b07", "b08", "b8a", "b11", "b12"]
+    model = TerraTorchClayBench(
+        bands=_bands(names), normalization="identity", backbone_name="clay_v1_5_large"
+    )
+    assert model.model_bands == [
+        "blue", "green", "red", "rededge1", "rededge2", "rededge3",
+        "nir", "nir_narrow", "swir1", "swir2",
+    ]  # fmt: skip
+    model.forward_patch_features(torch.zeros(1, 10, 256, 256))
+    waves = mock_registry["instances"][-1].last_forward_kwargs["waves"]
+    torch.testing.assert_close(
+        waves,
+        torch.tensor([0.493, 0.560, 0.665, 0.704, 0.740, 0.783, 0.842, 0.865, 1.610, 2.190]),
+    )
+
+
+def test_clay_v15_feeds_a_datasets_b8a_as_its_0865_um_band(mock_registry: dict[str, Any]) -> None:
+    """HLS-style datasets carry B8A but not B08; Clay must still receive a NIR band."""
+    names = ["b02", "b03", "b04", "b8a", "b11", "b12"]
+    model = TerraTorchClayBench(
+        bands=_bands(names), normalization="identity", backbone_name="clay_v1_5_large"
+    )
+    assert model.model_bands == ["blue", "green", "red", "nir_narrow", "swir1", "swir2"]
+    x = torch.arange(6.0).view(1, 6, 1, 1).expand(1, 6, 256, 256)
+    model.forward_patch_features(x)
+    instance = mock_registry["instances"][-1]
+    assert float(instance.last_forward_kwargs["waves"][3]) == pytest.approx(0.865)
+    torch.testing.assert_close(instance.last_forward_input, x)
+
+
+def test_clay_v15_pretrain_stats_follow_clay_metadata(mock_registry: dict[str, Any]) -> None:
+    bands = _bands(["b8a", "b05"])
+    model = TerraTorchClayBench(bands=bands, backbone_name="clay_v1_5_large")
+    assert model.pretrain_mean == [2785.0, 1887.0]
+    assert model.pretrain_std == [1648.0, 1870.0]
+
+
+def test_clay_core6_band_set_is_still_available(mock_registry: dict[str, Any]) -> None:
+    names = ["b02", "b05", "b8a", "b11"]
+    model = TerraTorchClayBench(
+        bands=_bands(names),
+        normalization="identity",
+        backbone_name="clay_v1_5_large",
+        band_set="core6",
+    )
+    assert model.model_bands == ["blue", "swir1"]
+    with pytest.raises(ValueError, match="band_set"):
+        TerraTorchClayBench(bands=_bands(["b02"]), band_set="s2_20")
+
+
+@pytest.mark.parametrize(
+    ("sensor", "names", "expected"),
+    [
+        ("s2", ["b02", "b03", "b04"], 10.0),
+        ("landsat", ["blue", "green", "red"], 30.0),
+        ("aerial", ["red", "green", "blue"], 1.0),
+        ("worldview", ["red", "green", "blue"], 1.0),
+    ],
+)
+def test_clay_gsd_follows_the_datasets_sensor(
+    mock_registry: dict[str, Any], sensor: str, names: list[str], expected: float
+) -> None:
+    model = TerraTorchClayBench(bands=_bands(names, sensor=sensor), normalization="identity")
+    model.forward_patch_features(torch.zeros(1, 3, 256, 256))
+    assert float(mock_registry["instances"][-1].last_forward_kwargs["gsd"]) == expected
+
+
+def test_clay_gsd_accounts_for_the_pipelines_resize(mock_registry: dict[str, Any]) -> None:
+    """A 64 px Sentinel-2 tile resized to 256 px has 2.5 m pixels; an explicit gsd is scaled too."""
+    bands = _bands(["b02", "b03", "b04"])
+    model = TerraTorchClayBench(bands=bands, normalization="identity", gsd_scale=64 / 256)
+    assert model.gsd == pytest.approx(2.5)
+    explicit = TerraTorchClayBench(
+        bands=bands, normalization="identity", gsd=0.3, gsd_scale=512 / 224
+    )
+    assert explicit.gsd == pytest.approx(0.3 * 512 / 224)
+    assert TerraTorchClayBench.wants_gsd_scale
+
+
+def test_clay_gsd_accounts_for_internal_target_size_resize(mock_registry: dict[str, Any]) -> None:
+    bands = _bands(["b02", "b03", "b04"])
+    model = TerraTorchClayBench(
+        bands=bands, normalization="identity", target_size=256, gsd_scale=64 / 224
+    )
+    model.forward_patch_features(torch.zeros(1, 3, 224, 224))
+    assert float(mock_registry["instances"][-1].last_forward_kwargs["gsd"]) == pytest.approx(2.5)
+
+    unresized = TerraTorchClayBench(bands=bands, normalization="identity", target_size=256)
+    unresized.forward_patch_features(torch.zeros(1, 3, 64, 64))
+    assert float(mock_registry["instances"][-1].last_forward_kwargs["gsd"]) == pytest.approx(2.5)
+
+    with pytest.raises(ValueError, match="one ground resolution"):
+        unresized.forward_patch_features(torch.zeros(1, 3, 64, 128))
+
+
+def test_clay_preset_receives_gsd_scale_from_the_resize(mock_registry: dict[str, Any]) -> None:
+    from geo_eval_harness.config.presets import build_model, load_model_preset
+    from geo_eval_harness.config.schema import ModelConfig
+
+    preset = load_model_preset(ModelConfig(name="terratorch/clay_v1_5"))
+    model = build_model(
+        preset, bands=_bands(["b02", "b03", "b04"]), normalization="identity", resized_from=(64, 64)
+    )
+    assert model.gsd == pytest.approx(2.5)
+
+
+def test_clay_v15_preset_uses_native_gsd_of_sub_metre_datasets(
+    mock_registry: dict[str, Any],
+) -> None:
+    """LoVEDA is 0.3 m at 1024 px, so its 512 px input has 0.6 m pixels; an explicit gsd wins."""
+    from geo_eval_harness.config.presets import build_model, resolve_run_config
+    from geo_eval_harness.config.run import validate_run_config
+
+    def gsd(kwargs: dict[str, Any]) -> float:
+        config = validate_run_config(
+            {
+                "model": {"name": "terratorch/clay_v1_5", "kwargs": kwargs},
+                "datasets": ["loveda"],
+                "input": {"image_size": 512},
+            }
+        )
+        _, preset = resolve_run_config(config, "loveda")
+        bands = _bands(["red", "green", "blue"], sensor="aerial")
+        model = build_model(
+            preset, bands=bands, normalization="identity", resized_from=(1024, 1024)
+        )
+        return model.gsd
+
+    assert gsd({}) == pytest.approx(0.6)
+    assert gsd({"gsd": 1.0}) == pytest.approx(2.0)
+
+
+def _sar_bands(unit: str | None, sensor: str = "s1") -> list[BandSpec]:
+    return [
+        BandSpec(sensor, name, name.upper(), mean=-12.0, std=4.0, min=-60.0, max=20.0, unit=unit)
+        for name in ("vv", "vh")
+    ]
+
+
+def test_clay_v15_takes_sentinel1_vv_vh_with_clay_pseudo_wavelengths(
+    mock_registry: dict[str, Any],
+) -> None:
+    model = TerraTorchClayBench(
+        bands=_sar_bands("db"), normalization="bandspec_zscore", backbone_name="clay_v1_5_large"
+    )
+    assert model.model_bands == ["vv", "vh"]
+    assert model.gsd == 10.0
+    model.forward_patch_features(torch.zeros(1, 2, 256, 256))
+    waves = mock_registry["instances"][-1].last_forward_kwargs["waves"]
+    torch.testing.assert_close(waves, torch.tensor([3.5, 4.0]))
+
+
+def test_clay_v15_sentinel1_model_native_converts_power_to_db_then_uses_clay_stats(
+    mock_registry: dict[str, Any],
+) -> None:
+    model = TerraTorchClayBench(
+        bands=_sar_bands("linear_power", sensor="sar"),
+        normalization="model_native",
+        backbone_name="clay_v1_5_large",
+    )
+    x = torch.full((1, 2, 4, 4), 0.1)  # -10 dB
+    out = model.normalize_inputs(x)
+    expected = (-10.0 - torch.tensor([-12.113, -18.673])) / torch.tensor([8.314, 8.017])
+    torch.testing.assert_close(out[0, :, 0, 0], expected)
+
+
+def test_clay_v15_sentinel1_rejects_unusable_units(mock_registry: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="use --normalization model"):
+        TerraTorchClayBench(
+            bands=_sar_bands("linear_power"),
+            normalization="bandspec_zscore",
+            backbone_name="clay_v1_5_large",
+        )
+    with pytest.raises(ValueError, match="declare no unit"):
+        TerraTorchClayBench(
+            bands=_sar_bands(None), normalization="model_native", backbone_name="clay_v1_5_large"
+        )
+    with pytest.raises(ValueError, match="declare unit"):
+        TerraTorchClayBench(
+            bands=[*_sar_bands("db")[:1], *_sar_bands(None)[1:]],
+            normalization="bandspec_zscore",
+            backbone_name="clay_v1_5_large",
+        )
+    assert mock_registry["build_calls"] == []
+
+
+def test_clay_v15_takes_unitless_vv_vh_aliases_with_dataset_statistics(
+    mock_registry: dict[str, Any],
+) -> None:
+    """One SAR channel fed through ``vv``/``vh`` aliases (openearthmap-sar, bright-post-sar)."""
+    model = TerraTorchClayBench(
+        bands=_sar_bands(None, sensor="sar"),
+        normalization="bandspec_zscore",
+        backbone_name="clay_v1_5_large",
+        gsd=1.0,
+    )
+    assert model.model_bands == ["vv", "vh"]
+    assert model.gsd == 1.0
+    model.forward_patch_features(torch.zeros(1, 2, 256, 256))
+    waves = mock_registry["instances"][-1].last_forward_kwargs["waves"]
+    torch.testing.assert_close(waves, torch.tensor([3.5, 4.0]))
+
+
+def test_clay_v1_still_rejects_sar(mock_registry: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="none of the target bands"):
+        TerraTorchClayBench(bands=_sar_bands("db"), normalization="bandspec_zscore")

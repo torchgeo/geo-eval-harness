@@ -3,7 +3,7 @@
 import warnings
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 import numpy as np
 import rasterio
@@ -13,7 +13,7 @@ from rasterio.windows import Window
 from torch.utils.data import Dataset
 from torchgeo.datasets.utils import Sample
 
-from .base import BandSpec, BenchDataset
+from .base import IGNORE_INDEX, BandSpec, BenchDataset
 
 RELEASE = "Onera Satellite Change Detection dataset"
 #: Official OSCD training cities, in the order of the release's ``train.txt``.
@@ -44,8 +44,15 @@ def _tile_starts(length: int, size: int) -> list[tuple[int, int]]:
     return [(start, max(min(start, length - size), 0)) for start in range(0, length, size)]
 
 
-class OSCDTileDataset(Dataset):
-    """Read one post-image tile and its change mask per index."""
+class OSCDTileDataset(Dataset[Sample]):
+    """Read one post-image tile and its change mask per index.
+
+    Args:
+        root: Dataset root directory containing city imagery and labels.
+        tiles: Tile specs ``(city, top, left, overlap_rows, overlap_cols)``.
+        bands: Ordered Sentinel-2 band names to read per tile.
+        transform: Optional callable applied to each sample dict.
+    """
 
     def __init__(
         self,
@@ -62,6 +69,7 @@ class OSCDTileDataset(Dataset):
     def __len__(self) -> int:
         return len(self.tiles)
 
+    @override
     def __getitem__(self, index: int) -> Sample:
         city, top, left, overlap_rows, overlap_cols = self.tiles[index]
         size = OSCDPost.tile_size
@@ -77,10 +85,10 @@ class OSCDTileDataset(Dataset):
         if native.max() > 2:
             raise ValueError(f"OSCD: native labels outside {{1, 2}} in {label_path}")
         # Native 1/2 are no change/change; 0 only appears as padding.
-        mask = np.where(native == 0, 255, native.astype(np.int64) - 1)
+        mask = np.where(native == 0, IGNORE_INDEX, native.astype(np.int64) - 1)
         # Pixels already covered by the previous tile in the row or column are ignored.
-        mask[:overlap_rows] = 255
-        mask[:, :overlap_cols] = 255
+        mask[:overlap_rows] = IGNORE_INDEX
+        mask[:, :overlap_cols] = IGNORE_INDEX
         sample = {
             "image": torch.from_numpy(image.astype(np.float32)),
             "mask": torch.from_numpy(mask),
@@ -113,10 +121,9 @@ class OSCDPost(BenchDataset):
     """
 
     name = "oscd-post"
+    data_dir = "oscd-post"
     task = "segmentation"
     num_classes = 2
-    multilabel = False
-    supports_partitions = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     tile_size: ClassVar[int] = 256
     split_cities: ClassVar[dict[str, tuple[str, ...]]] = {
@@ -146,11 +153,6 @@ class OSCDPost(BenchDataset):
     ]
     # fmt: on
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return the torchgeo ``OSCD`` root."""
-        return Path("data") / "oscd-post"
-
     @staticmethod
     def image_dir(root: Path, city: str) -> Path:
         """Return the directory holding a city's 10 m post-image bands."""
@@ -170,9 +172,7 @@ class OSCDPost(BenchDataset):
             paths = [cls.label_path(root, city)]
             paths += [cls.image_dir(root, city) / f"{b.source_name}.tif" for b in cls.bands]
             if missing := [path for path in paths if not path.is_file()]:
-                raise FileNotFoundError(
-                    f"OSCD: missing {missing[0]}. Run: geo-eval-harness download oscd-post"
-                )
+                raise FileNotFoundError(f"OSCD: missing {missing[0]}")
             height, width = read_window(paths[0]).shape
             size = cls.tile_size
             tiles += [
@@ -186,6 +186,7 @@ class OSCDPost(BenchDataset):
             )
         return tiles
 
+    @override
     def get_dataset(
         self,
         split: str,
@@ -193,7 +194,7 @@ class OSCDPost(BenchDataset):
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
         transform: Callable[[Sample], Sample] | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Sample]:
         """Load raw L1C DN tiles as float32 and change masks as int64 (255 = ignore)."""
         if partition != "default":
             raise ValueError("OSCD supports only the default partition")

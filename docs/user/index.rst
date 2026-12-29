@@ -9,6 +9,7 @@ Install ``geo-eval-harness``, run a benchmark, and inspect its results. The guid
 
    installation
    quickstart
+   eval_own_model
 
 .. toctree::
    :caption: User Guide
@@ -16,11 +17,8 @@ Install ``geo-eval-harness``, run a benchmark, and inspect its results. The guid
 
    datasets
    models
-   coordbench
    configuration
    results-format
-   results-explorer
-   ranking_explorer
    methodology
    segmentation-layers
 
@@ -28,7 +26,6 @@ Install ``geo-eval-harness``, run a benchmark, and inspect its results. The guid
    :caption: Contributing
    :maxdepth: 2
 
-   eval_own_model
    contribute_model
    contribute_dataset
    contributing
@@ -37,6 +34,6 @@ Install ``geo-eval-harness``, run a benchmark, and inspect its results. The guid
    :caption: Reference
    :maxdepth: 2
 
-   glossary
    troubleshooting
    changelog
+   cite

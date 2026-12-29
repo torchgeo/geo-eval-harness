@@ -62,7 +62,7 @@ def converted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return target
 
 
-def test_conversion_keeps_split_order_labels_and_centres(converted: Path) -> None:
+def test_conversion_keeps_split_order_labels_and_centers(converted: Path) -> None:
     train = PLANTEUR().get_dataset("train", bands=("b02",))
     assert [len(PLANTEUR().get_dataset(split)) for split in SIZES] == list(SIZES.values())
     for index, patch_id in enumerate(SPLIT_IDS["train"]):
@@ -138,9 +138,9 @@ def test_pickled_split_reopens_its_arrays(converted: Path) -> None:
     torch.testing.assert_close(restored[0]["image"], expected)
 
 
-def test_missing_split_points_to_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_split_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(FileNotFoundError, match="geo-eval-harness download planteur"):
+    with pytest.raises(FileNotFoundError, match="PLANTEUR split not found"):
         PLANTEUR().get_dataset("train")
 
 
@@ -169,7 +169,6 @@ def test_download_verifies_stacked_splits(
         revision=download.PLANTEUR_REVISION,
         local_dir=root / "upstream",
         allow_patterns=download.PLANTEUR_FILES,
-        cache_dir=None,
     )
     assert (root / "upstream").exists() != digest_matches
     assert (root / "test_s1.npy").is_file()

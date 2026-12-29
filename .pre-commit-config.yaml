@@ -1,19 +1,10 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.10
+    rev: v0.17.6
     hooks:
       - id: ruff
         args: ["--fix", "--show-fixes"]
       - id: ruff-format
-
-  - repo: https://github.com/facebook/pyrefly-pre-commit
-    rev: 1.4.1
-    hooks:
-      - id: pyrefly-check
-        language: system
-        entry: uv run pyrefly check
-        pass_filenames: false
-        always_run: true
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -22,24 +13,27 @@ repos:
       - id: check-json
       - id: sort-simple-yaml
       - id: pretty-format-json
-        exclude: ^(docs/_static/_results_snapshots/|src/geo_eval_harness/_static/_dataset_geography/)
+        exclude: ^src/geo_eval_harness/_static/_dataset_geography/
       - id: debug-statements
       - id: check-added-large-files
         args: ["--maxkb=2000"]
-        # The results explorer and its snapshots are generated artifacts that
-        # inline every result row; they are legitimately tens of MB.
-        exclude: ^docs/_static/(_results_snapshots/.*\.json|results-explorer\.html)$
       - id: check-merge-conflict
       - id: trailing-whitespace
       - id: requirements-txt-fixer
 
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.21.0
+    rev: v2.31.6
     hooks:
       - id: pyproject-fmt
 
   - repo: local
     hooks:
+      - id: ty-check
+        name: Check types (ty)
+        entry: uv run --no-sync ty check
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: vulture
         name: Check for dead code (vulture)
         entry: uv run --no-sync python scripts/check_dead_code.py

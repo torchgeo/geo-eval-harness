@@ -1,10 +1,10 @@
 """GeoBench V2 adapters with raw sensor values and shared wrapper defaults."""
 
-import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sized
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal, NamedTuple, cast, override
 
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
@@ -12,53 +12,55 @@ from torch.utils.data import Dataset
 from ..hub import load_checksums
 from .base import BenchDataset
 
-logger = logging.getLogger(__name__)
-
 V2_ROOT = Path("data/geobenchv2")
 
 
-_V2_REGISTRY: dict[str, str] = {
-    "benv2": "GeoBenchBENV2",
-    "burn_scars": "GeoBenchBurnScars",
-    "caffe": "GeoBenchCaFFe",
-    "cloudsen12": "GeoBenchCloudSen12",
-    "dynamic_earthnet": "GeoBenchDynamicEarthNet",
-    "flair2": "GeoBenchFLAIR2",
-    "forestnet": "GeoBenchForestnet",
-    "fotw": "GeoBenchFieldsOfTheWorld",
-    "kuro_siwo": "GeoBenchKuroSiwo",
-    "pastis": "GeoBenchPASTIS",
-    "so2sat": "GeoBenchSo2Sat",
-    "spacenet2": "GeoBenchSpaceNet2",
-    "spacenet7": "GeoBenchSpaceNet7",
-    "treesatai": "GeoBenchTreeSatAI",
-}
+class _V2Source(NamedTuple):
+    """Upstream origin of one GeoBench V2 dataset.
 
-# Pinned ``aialliance/<name>`` commits; archive digests are in checksums/geobench_v2.sha256.
-V2_REVISIONS: dict[str, str] = {
-    "benv2": "20ac91314d2959d585faef744e07a2beb219759d",
-    "burn_scars": "a31f44bd17e4889c33777576068a14461c9e436a",
-    "caffe": "9c8b0e8886cbb9a91c4ef90d8676df9462d9afbd",
-    "cloudsen12": "7b72e755b787231c2263ad70c9d04eba38bdbb93",
-    "dynamic_earthnet": "b5374f7ad00aeedf8436029aab09d23362e319cd",
-    "flair2": "e81a78d922f6e60953e5bab6404b1fc21896fdd1",
-    "forestnet": "06c344cebeba8cc176688dceb48ff1a0b98327d4",
-    "fotw": "53840eaa234c6e9dee8a21776b872b208998a946",
-    "kuro_siwo": "25997dc683df721de44fe6f68a4ce1b36f4562eb",
-    "pastis": "b4918975bf6650250715a0f922fd496266737a96",
-    "so2sat": "dcaca83bf7acb78d92e5161499a1bb5d09716536",
-    "spacenet2": "6e31423205fe0f4d11f7c3f29b2ab9590d0f97c1",
-    "spacenet7": "fd2305b12db018e365c0d9831041e4a9e395d4bf",
-    "treesatai": "f3305edc75e6bb4679129f068f877dbff04e6e43",
-}
+    Attributes:
+        upstream_class: Loader class in ``geobench_v2.datasets``.
+        revision: Pinned Hugging Face commit; archive digests are in checksums/geobench_v2.sha256.
+        val_split: Name the loader gives the validation split.
+        repo_id: Hugging Face repository when it differs from ``aialliance/<name>``.
+    """
 
-# KuroSiwo expects "val"; the other upstream loaders expect "validation".
-_V2_VAL_AS_VAL: frozenset[str] = frozenset({"kuro_siwo"})
+    upstream_class: str
+    revision: str
+    val_split: str = "validation"
+    repo_id: str | None = None
+
+
+# fmt: off
+_V2_SOURCES: dict[str, _V2Source] = {
+    "benv2": _V2Source("GeoBenchBENV2", "20ac91314d2959d585faef744e07a2beb219759d"),
+    "burn_scars": _V2Source("GeoBenchBurnScars", "a31f44bd17e4889c33777576068a14461c9e436a"),
+    "caffe": _V2Source("GeoBenchCaFFe", "9c8b0e8886cbb9a91c4ef90d8676df9462d9afbd"),
+    "cloudsen12": _V2Source("GeoBenchCloudSen12", "7b72e755b787231c2263ad70c9d04eba38bdbb93"),
+    "dynamic_earthnet": _V2Source("GeoBenchDynamicEarthNet", "b5374f7ad00aeedf8436029aab09d23362e319cd"),
+    "flair2": _V2Source("GeoBenchFLAIR2", "e81a78d922f6e60953e5bab6404b1fc21896fdd1"),
+    "forestnet": _V2Source("GeoBenchForestnet", "507f0628f8530a72a03a9d2b3771f3f9eefc934b", repo_id="blumenstiel/geobench2-forestnet-clean"),
+    "fotw": _V2Source("GeoBenchFieldsOfTheWorld", "53840eaa234c6e9dee8a21776b872b208998a946"),
+    "kuro_siwo": _V2Source("GeoBenchKuroSiwo", "25997dc683df721de44fe6f68a4ce1b36f4562eb", val_split="val"),
+    "pastis": _V2Source("GeoBenchPASTIS", "b4918975bf6650250715a0f922fd496266737a96"),
+    "so2sat": _V2Source("GeoBenchSo2Sat", "dcaca83bf7acb78d92e5161499a1bb5d09716536"),
+    "spacenet2": _V2Source("GeoBenchSpaceNet2", "6e31423205fe0f4d11f7c3f29b2ab9590d0f97c1"),
+    "spacenet7": _V2Source("GeoBenchSpaceNet7", "fd2305b12db018e365c0d9831041e4a9e395d4bf"),
+    "treesatai": _V2Source("GeoBenchTreeSatAI", "f3305edc75e6bb4679129f068f877dbff04e6e43"),
+}
+# fmt: on
+
+V2_REVISIONS: dict[str, str] = {name: source.revision for name, source in _V2_SOURCES.items()}
 
 
 def list_v2_datasets() -> list[str]:
     """Return the sorted set of dataset names handled by the V2 adapter."""
-    return sorted(_V2_REGISTRY)
+    return sorted(_V2_SOURCES)
+
+
+def v2_repo_id(dataset: str) -> str:
+    """Return the Hugging Face dataset repository for a V2 dataset."""
+    return _V2_SOURCES[dataset].repo_id or f"aialliance/{dataset}"
 
 
 def v2_checksums(dataset: str) -> dict[str, str]:
@@ -74,16 +76,25 @@ def v2_checksums(dataset: str) -> dict[str, str]:
 class _ChainedTransform:
     """Canonicalize an upstream V2 sample, then apply the framework transform."""
 
-    def __init__(self, canonicalize: Callable[[dict], dict], transform: Callable | None) -> None:
+    def __init__(
+        self,
+        canonicalize: Callable[[dict[str, Any]], dict[str, Any]],
+        transform: Callable[..., Any] | None,
+    ) -> None:
         self.canonicalize = canonicalize
         self.transform = transform
+        #: ``resized_from`` of the latest sample. Upstream loaders that stack sensors rebuild
+        #: the sample after the transform and drop extra keys, so the dataset re-attaches it.
+        self.last_resized_from: tuple[int, int] | None = None
 
-    def __call__(self, sample: dict) -> dict:
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
         sample = self.canonicalize(sample)
         if self.transform is None:
             return sample
         if "image" in sample:
-            return self.transform(sample)
+            sample = self.transform(sample)
+            self.last_resized_from = sample.get("resized_from")
+            return sample
         image_keys = [k for k in sample if k.startswith("image_")]
         for index, key in enumerate(image_keys):
             wrapped = {"image": sample[key]}
@@ -91,12 +102,14 @@ class _ChainedTransform:
                 wrapped["mask"] = sample["mask"]
             wrapped = self.transform(wrapped)
             sample[key] = wrapped["image"]
+            if index == 0:
+                self.last_resized_from = wrapped.get("resized_from")
             if "mask" in wrapped:
                 sample["mask"] = wrapped["mask"]
         return sample
 
 
-class GeoBenchv2(Dataset):
+class GeoBenchv2(Dataset[dict[str, Any]]):
     """Load a GeoBench V2 dataset through its upstream class.
 
     Args:
@@ -117,49 +130,52 @@ class GeoBenchv2(Dataset):
         dataset_name: str,
         split: str,
         *,
-        band_order: object | None = None,
-        transforms: Callable | None = None,
-        **kwargs,
+        band_order: object,
+        transforms: Callable[..., Any] | None = None,
+        **kwargs: Any,
     ) -> None:
         super().__init__()
-        if dataset_name not in _V2_REGISTRY:
-            raise KeyError(
-                f"Unknown GeoBench V2 dataset '{dataset_name}'. "
-                f"Available: {', '.join(list_v2_datasets())}"
-            )
         # Import GeoBench V2 only when needed to keep CLI startup fast.
         import geobench_v2.datasets as _gb_v2
 
-        cls: type[Dataset] = getattr(_gb_v2, _V2_REGISTRY[dataset_name])
-        upstream_split = (
-            "val"
-            if split == "val" and dataset_name in _V2_VAL_AS_VAL
-            else "validation"
-            if split == "val"
-            else split
-        )
+        source = _V2_SOURCES[dataset_name]
+        cls: type[Dataset[Any]] = getattr(_gb_v2, source.upstream_class)
+        upstream_split = source.val_split if split == "val" else split
 
         forward: dict[str, object] = {
             "root": Path(root) / dataset_name,
             "split": upstream_split,
             "transforms": transforms,
+            "band_order": band_order,
         }
-        if band_order is not None:
-            forward["band_order"] = band_order
         forward.update(kwargs)
 
-        self._inner: Dataset = cls(**forward)
-        self.dataset_name = dataset_name
-        self.split = split
+        self._inner: Dataset[Any] = cls(**forward)
+        self._chained = transforms if isinstance(transforms, _ChainedTransform) else None
 
     def __len__(self) -> int:
-        return len(self._inner)  # type: ignore[arg-type]
+        return len(cast(Sized, self._inner))
 
-    def __getitem__(self, index: int) -> dict:
-        return self._inner[index]
+    @override
+    def __getitem__(self, index: int) -> dict[str, Any]:
+        sample = self._inner[index]
+        if (
+            self._chained is not None
+            and self._chained.last_resized_from is not None
+            and "resized_from" not in sample
+        ):
+            # Models that scale their GSD by the resize read this from the sample.
+            sample["resized_from"] = self._chained.last_resized_from
+        return sample
+
+    def labels(self) -> np.ndarray:
+        """Return every sample's class index from the upstream metadata table, reading no images."""
+        inner: Any = self._inner
+        index = {name: i for i, name in enumerate(inner.classes)}
+        return np.array([index[name] for name in inner.data_df["labels"]], dtype=np.int64)
 
 
-class _TimeFirstDataset(Dataset):
+class _TimeFirstDataset(Dataset[dict[str, Any]]):
     """Return upstream ``(C, T, H, W)`` time series as ``(T, C, H, W)``."""
 
     def __init__(self, dataset: GeoBenchv2) -> None:
@@ -168,7 +184,8 @@ class _TimeFirstDataset(Dataset):
     def __len__(self) -> int:
         return len(self.dataset)
 
-    def __getitem__(self, index: int) -> dict:
+    @override
+    def __getitem__(self, index: int) -> dict[str, Any]:
         sample = self.dataset[index]
         sample["image"] = sample["image"].movedim(0, 1)
         return sample
@@ -193,6 +210,7 @@ class _V2Dataset(BenchDataset):
     multi_temporal: ClassVar[bool] = False
 
     @classmethod
+    @override
     def data_root(cls) -> Path:
         return V2_ROOT
 
@@ -211,22 +229,23 @@ class _V2Dataset(BenchDataset):
             return grouped
         return [spec.source_name for spec in specs]
 
-    def canonicalize_sample(self, sample: dict) -> dict:
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Adapt an upstream sample to ``image`` and ``label``/``mask`` keys.
 
         The default is a no-op; override for image pairs or temporal stacks.
         """
         return sample
 
+    @override
     def get_dataset(
         self,
         split: str,
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
+        transform: Callable[..., Any] | None = None,
         time_steps: int | None = None,
-    ) -> Dataset:
+    ) -> Dataset[Any]:
         """Return raw sensor values for a split.
 
         Use ``nn.Identity`` upstream; ``BenchModel`` owns per-channel normalization.
@@ -259,6 +278,13 @@ class _V2Dataset(BenchDataset):
         )
         return dataset if time_steps in (None, 1) else _TimeFirstDataset(dataset)
 
+    @override
+    def split_labels(self, dataset: Dataset[Any]) -> np.ndarray | None:
+        """Return each sample's class index for single-label classification, else ``None``."""
+        if self.task != "classification" or self.multilabel:
+            return None
+        return cast(GeoBenchv2, dataset).labels()
+
 
 class _OffsetMaskV2Dataset(_V2Dataset):
     """Restore SpaceNet's native two-class building masks.
@@ -270,7 +296,8 @@ class _OffsetMaskV2Dataset(_V2Dataset):
     See the SpaceNet2/7 loaders in https://github.com/The-AI-Alliance/GEO-Bench-2.
     """
 
-    def canonicalize_sample(self, sample: dict) -> dict:
+    @override
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Reverse GeoBench's ``+1`` offset: mask ``1 -> 0``, ``2 -> 1``.
 
         Clamp reserved class 0 to no-building, avoiding negative labels before resizing.

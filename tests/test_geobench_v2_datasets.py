@@ -40,6 +40,8 @@ class MockV2Dataset:
         else:
             self.c = 3
         self.h, self.w = 32, 32
+        self.classes = ("a", "b")
+        self.data_df = pd.DataFrame({"labels": [self.classes[i % 2] for i in range(10)]})
 
     def __len__(self) -> int:
         return 10
@@ -58,7 +60,11 @@ class MockV2Dataset:
 @pytest.fixture
 def mock_v2_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
     upstream = {}
-    for dataset, name in {"benv2": "GeoBenchBENV2", "burn_scars": "GeoBenchBurnScars"}.items():
+    for dataset, name in {
+        "benv2": "GeoBenchBENV2",
+        "burn_scars": "GeoBenchBurnScars",
+        "so2sat": "GeoBenchSo2Sat",
+    }.items():
         upstream[dataset] = MagicMock(side_effect=MockV2Dataset)
         monkeypatch.setattr(f"geobench_v2.datasets.{name}", upstream[dataset])
     return upstream
@@ -69,6 +75,7 @@ class TestV2Loading:
         ("dataset_name", "download"),
         [
             ("m-eurosat", "geobench_v1 --datasets m-eurosat"),
+            ("forestnet", "geobench_v2 --datasets forestnet"),
             ("burn_scars", "geobench_v2 --datasets burn_scars"),
             ("eurosat", "eurosat"),
             ("resisc45", "resisc45"),
@@ -105,6 +112,7 @@ class TestV2Loading:
         assert isinstance(train_dl, DataLoader)
         assert len(ds) == 10
         assert get_bench_dataset_class("benv2").task == "classification"
+        assert get_bench_dataset_class("benv2")().split_labels(ds) is None
 
         batch = next(iter(train_dl))
         assert batch["image"].shape == (4, 3, 32, 32)
@@ -115,7 +123,7 @@ class TestV2Loading:
         )
 
     def test_burn_scars_segmentation(self, mock_v2_env: dict[str, MagicMock]) -> None:
-        _, train_dl, _ = get_datasets(
+        ds, train_dl, _ = get_datasets(
             dataset_name="burn_scars",
             batch_size=2,
             return_val=False,
@@ -123,10 +131,16 @@ class TestV2Loading:
         )
 
         assert get_bench_dataset_class("burn_scars").task == "segmentation"
+        assert get_bench_dataset_class("burn_scars")().split_labels(ds) is None
         batch = next(iter(train_dl))
         assert batch["image"].shape == (2, 3, 32, 32)
         assert batch["mask"].shape == (2, 32, 32)
         assert batch["mask"].dtype == torch.long
+
+    def test_so2sat_split_labels(self, mock_v2_env: dict[str, MagicMock]) -> None:
+        bench = get_bench_dataset_class("so2sat")()
+        ds = bench.get_dataset("train", bands=("b04", "b03", "b02"))
+        assert bench.split_labels(ds).tolist() == [i % 2 for i in range(10)]
 
     def test_unsupported_partition_is_rejected(self, mock_v2_env: dict[str, MagicMock]) -> None:
         with pytest.raises(ValueError, match="supports only the default partition"):
@@ -242,7 +256,8 @@ class MockKuroSiwo:
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         sample: dict[str, torch.Tensor] = {
             "invalid_data": torch.ones(1, self.h, self.w, dtype=torch.long),
-            "mask": torch.zeros(self.h, self.w, dtype=torch.long),
+            # Upstream class indices: 0 no data, 1 no water, 2 permanent water, 3 flood.
+            "mask": torch.arange(self.h * self.w).reshape(self.h, self.w) % 4,
         }
         if "sar" in self.band_order:
             sar_c = len(self.band_order["sar"])
@@ -258,10 +273,28 @@ class MockKuroSiwo:
 
 
 def test_forestnet_declares_the_landsat_bands_of_m_forestnet() -> None:
-    """GeoBench V2 ForestNet repackages the m-forestnet Landsat-8 chips."""
+    """The V1 and V2 Forestnet datasets use the same Landsat-8 bands."""
     v1, v2 = get_bench_dataset_class("m-forestnet"), get_bench_dataset_class("forestnet")
     assert [(b.sensor, b.name) for b in v2.bands] == [(b.sensor, b.name) for b in v1.bands]
     assert v2.rgb_bands == v1.rgb_bands
+
+
+@pytest.mark.parametrize("size", [746, 989])
+def test_forestnet_requires_the_clean_split(size: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    class ForestnetMetadata(MockV2Dataset):
+        def __len__(self) -> int:
+            return size
+
+        def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+            pytest.fail("Forestnet split verification must not read images")
+
+    monkeypatch.setattr("geobench_v2.datasets.GeoBenchForestnet", ForestnetMetadata)
+    bench = get_bench_dataset_class("forestnet")()
+    if size == 746:
+        assert len(bench.get_dataset("val")) == 746
+    else:
+        with pytest.raises(ValueError, match=r"redownload.*--datasets forestnet"):
+            bench.get_dataset("val")
 
 
 class TestKuroSiwoCanonicalization:
@@ -303,6 +336,12 @@ class TestKuroSiwoCanonicalization:
         mocked_kuro_siwo.assert_called_once()
         assert mocked_kuro_siwo.call_args.kwargs["time_step"] == ["post"]
         assert mocked_kuro_siwo.call_args.kwargs["return_stacked_image"] is False
+
+    @pytest.mark.usefixtures("mocked_kuro_siwo")
+    def test_no_data_is_ignored_and_classes_shift(self) -> None:
+        mask = get_bench_dataset_class("kuro_siwo")().get_dataset("train")[0]["mask"]
+        expected = torch.tensor([255, 0, 1, 2]).repeat(64).reshape(16, 16)
+        torch.testing.assert_close(mask, expected)
 
     def test_resize_runs_after_canonicalization(self, mocked_kuro_siwo: MagicMock) -> None:
         """Resize needs a single image tensor, not separate modality keys."""
@@ -400,6 +439,7 @@ class MockPASTIS:
     def __getitem__(self, idx):
         del idx
         sample: dict[str, torch.Tensor] = {"mask": torch.zeros(self.h, self.w, dtype=torch.long)}
+        sample["mask"][0, :2] = torch.tensor([18, 19])
         for sensor, bands in self.band_order.items():
             sample[f"image_{sensor}"] = torch.full(
                 (*self.time, len(bands), self.h, self.w), self.sensor_values[sensor]
@@ -435,6 +475,7 @@ class TestPASTISSampleConstruction:
         sample = bench.get_dataset("train", bands=bands)[0]
         assert "image" in sample
         assert sample["image"].shape == (expected_channels, 16, 16)
+        assert sample["mask"][0, :3].tolist() == [18, 255, 0]
         assert sample["doy"].item() == 260
         assert not [k for k in sample if k.startswith("image_")]
         assert mocked_pastis.called
@@ -504,3 +545,31 @@ def test_dynamic_earthnet_requires_a_planet_band() -> None:
     bench = get_bench_dataset_class("dynamic_earthnet")()
     with pytest.raises(ValueError, match="Planet band"):
         bench.build_band_order(("b04", "b03", "b02"))
+
+
+def test_stacking_loader_still_reports_resized_from() -> None:
+    """Loaders that stack sensors after the transform drop extra keys (PASTIS); re-attach it."""
+    from geo_eval_harness.datasets.geobench_v2 import GeoBenchv2, _ChainedTransform
+    from geo_eval_harness.datasets.loading import _ResizeTransform
+
+    chained = _ChainedTransform(lambda s: s, _ResizeTransform(224, "bilinear"))
+
+    class _Stacking:
+        def __len__(self) -> int:
+            return 1
+
+        def __getitem__(self, index: int) -> dict:
+            raw = {
+                "image_s2": torch.zeros(3, 128, 128),
+                "image_s1": torch.zeros(2, 128, 128),
+                "mask": torch.zeros(128, 128),
+            }
+            out = chained(raw)
+            return {"image": torch.cat([out["image_s2"], out["image_s1"]]), "mask": out["mask"]}
+
+    dataset = object.__new__(GeoBenchv2)
+    dataset._inner = _Stacking()
+    dataset._chained = chained
+    sample = dataset[0]
+    assert sample["resized_from"] == (128, 128)
+    assert sample["image"].shape == (5, 224, 224)

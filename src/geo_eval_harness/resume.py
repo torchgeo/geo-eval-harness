@@ -4,14 +4,19 @@ import hashlib
 import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
 from geo_eval_harness.config.presets import ModelPreset
-from geo_eval_harness.config.run import FeatureProfileConfig, RunConfig
-from geo_eval_harness.config.schema import Adaptation, SegmentationConfig
+from geo_eval_harness.config.run import RunConfig
+from geo_eval_harness.config.schema import Adaptation, ClassificationConfig, SegmentationConfig
+from geo_eval_harness.datasets.base import IGNORE_INDEX
 from geo_eval_harness.intrinsic_dim import FEATURE_SPECTRUM_METRICS
+
+if TYPE_CHECKING:
+    from geo_eval_harness.datasets.base import BenchDataset
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +38,15 @@ KEY_COLS = (
     "config_hash",
 )
 
+#: Extra key columns of few-shot rows.
+EPISODE_COLS = ("shots", "episode_seed")
+FEW_SHOT_KEY_COLS = (*KEY_COLS, *EPISODE_COLS)
+
+DEVICE_PROFILE_METRICS = frozenset(
+    {"throughput_samples_per_sec", "latency_ms_per_batch_p50", "params_m"}
+)
+CPU_PROFILE_METRICS = frozenset({"throughput_samples_per_sec_cpu", "latency_ms_per_batch_p50_cpu"})
+
 _LORA_FIELDS = {
     "lora_rank",
     "lora_target_modules",
@@ -47,12 +61,25 @@ _UNHASHED_ADAPTATION_FIELDS = {
     Adaptation.FULL: _LORA_FIELDS - {"backbone_learning_rate"},
 }
 
+#: Segmentation options hashed only when set (truthy), so rows stored without them still match.
+_OPTIONAL_SEGMENTATION_FIELDS = (
+    "weight_decay",
+    "head_dropout",
+    "early_stopping_patience",
+    "lora_last_blocks",
+    "feature_standardize",
+    "gradient_checkpointing",
+)
 
-def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) -> str:
+
+def resume_config_hash(
+    config: RunConfig, model_cfg: ModelPreset, *, task: str, data_revision: str | None = None
+) -> str:
     """Fingerprint result-affecting settings for one resolved image run.
 
-    Excludes the model and KNN devices and worker count, which only control execution. Includes
-    batch size because it can change floating-point results. LoRA settings count only when
+    Excludes the model and KNN devices and worker count, which only control execution, and the
+    probe selection (``methods``, ``few_shot``); few-shot rows use :func:`few_shot_config_hash`.
+    Includes batch size because it can change floating-point results. LoRA settings count only when
     ``lora_rank`` enables LoRA, so preset LoRA targets do not change frozen-probe hashes.
     ``neck``, ``upsampler``,
     ``weight_decay``, ``head_dropout``, ``lora_last_blocks``, ``full_finetune`` (with its
@@ -60,12 +87,12 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     ``gradient_checkpointing`` and the probe sweep count only when set, ``amp`` only when not
     ``fp16``, ``runtime.matmul_precision`` only when not ``highest``, and ``neck_norm`` only when
     a neck uses it, so a run that leaves them unset matches rows stored without them.
-    ``task`` comes from the resolved dataset class. Only segmentation hashes cover the
-    ``segmentation`` section and the best-validation model-selection protocol, so segmentation
-    settings such as a preset's ``segmentation.layers`` never change the hash of classification,
-    profile, or intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
+    ``task`` and any ``data_revision`` come from the resolved dataset class. Only segmentation
+    hashes cover the ``segmentation`` section and the best-validation model-selection protocol.
+    Segmentation settings therefore never change the hash of classification, profile, or
+    intrinsic-dimension rows. Segmentation hashes also cover ``classification``.
     """
-    classification_exclude = {"methods"}
+    classification_exclude = {"methods", "few_shot"}
     if not config.classification.feature_standardize:
         classification_exclude.add("feature_standardize")
     runtime_fields = {"seed", "batch_size"}
@@ -86,24 +113,60 @@ def resume_config_hash(config: RunConfig, model_cfg: ModelPreset, *, task: str) 
     }
     # Stored hashes include a null KNN device, so the key stays in the payload.
     payload["classification"]["knn_device"] = None
+    if data_revision is not None:
+        payload["data_revision"] = data_revision
     if task == "segmentation":
         segmentation = config.segmentation
         payload["segmentation"] = segmentation.model_dump(
             mode="json", exclude=_unset_segmentation_fields(segmentation)
-        ) | {"selection_protocol": "best-validation-miou"}
+        ) | {"ignore_index": IGNORE_INDEX, "selection_protocol": "best-validation-miou"}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
 
-#: Segmentation options hashed only when set (truthy), so rows stored without them still match.
-_OPTIONAL_SEGMENTATION_FIELDS = (
-    "weight_decay",
-    "head_dropout",
-    "early_stopping_patience",
-    "lora_last_blocks",
-    "feature_standardize",
-    "gradient_checkpointing",
-)
+def measurement_config_hash(config: RunConfig, base: str, method: str, metric_name: str) -> str:
+    """Extend the classification hash with the settings used by one optional measurement."""
+    if method == "intrinsic_dim":
+        settings = {"max_samples": config.intrinsic_dim.max_samples}
+    elif method == "profile" and metric_name in CPU_PROFILE_METRICS:
+        settings = config.profile.cpu_throughput.model_dump(exclude={"enabled"})
+    elif method == "profile":
+        settings = config.profile.model_dump(include={"n_warmup", "n_measure"})
+    else:
+        return base
+    encoded = json.dumps({"config_hash": base, method: settings}, sort_keys=True)
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
+
+
+def few_shot_config_hash(
+    config: RunConfig, model_cfg: ModelPreset, *, task: str, data_revision: str | None = None
+) -> str:
+    """Fingerprint few-shot rows like :func:`resume_config_hash`, minus settings they never use.
+
+    ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and
+    ``calibration.temp_scale`` are fixed; ``few_shot.c`` counts only when it is not the default.
+    """
+    classification = config.classification
+    defaults = ClassificationConfig()
+    as_run = classification.model_copy(
+        update={
+            "knn_k": defaults.knn_k,
+            "linear": classification.linear.model_copy(update={"refit_train_val": False}),
+            "calibration": classification.calibration.model_copy(
+                update={"temp_scale": False, "n_bins_knn": defaults.calibration.n_bins_knn}
+            ),
+        }
+    )
+    base = resume_config_hash(
+        config.model_copy(update={"classification": as_run}),
+        model_cfg,
+        task=task,
+        data_revision=data_revision,
+    )
+    if classification.few_shot.c == defaults.few_shot.c:
+        return base
+    encoded = json.dumps({"config_hash": base, "few_shot_c": classification.few_shot.c})
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
 
 
 def _unset_segmentation_fields(segmentation: SegmentationConfig) -> set[str]:
@@ -174,17 +237,17 @@ def _completed_run_keys(
     return {tuple(_canonical_key_cell(cell) for cell in row) for row in rows}
 
 
-def _row_key(row: dict, key_cols: Sequence[str]) -> tuple[str, ...]:
+def _row_key(row: dict[str, Any], key_cols: Sequence[str]) -> tuple[str, ...]:
     return tuple(_canonical_key_cell(row.get(col, "")) for col in key_cols)
 
 
 def filter_completed_metric_rows(
-    rows: list[dict],
+    rows: list[dict[str, Any]],
     completed_metrics: dict[str, set[tuple[str, ...]]],
     key_cols: Sequence[str],
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Drop rows whose (metric_name, resume-key) already exists in the output CSV."""
-    filtered: list[dict] = []
+    filtered: list[dict[str, Any]] = []
     for row in rows:
         metric_name = str(row.get("metric_name", ""))
         key = _row_key(row, key_cols)
@@ -192,18 +255,6 @@ def filter_completed_metric_rows(
             continue
         filtered.append(row)
     return filtered
-
-
-def _profile_metric_names(profile_cfg: FeatureProfileConfig | None) -> list[str]:
-    """Return the required profile metrics for resume completeness checks."""
-    names = [
-        "throughput_samples_per_sec",
-        "latency_ms_per_batch_p50",
-        "params_m",
-    ]
-    if profile_cfg is not None and profile_cfg.cpu_throughput.enabled:
-        names.extend(["throughput_samples_per_sec_cpu", "latency_ms_per_batch_p50_cpu"])
-    return names
 
 
 def load_completed(
@@ -230,6 +281,7 @@ class ResumeState:
 
     completed_runs: set[tuple[str, ...]]
     completed_metrics: dict[str, set[tuple[str, ...]]]
+    completed_few_shot: set[tuple[str, ...]] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -243,14 +295,25 @@ class DatasetRunPlan:
     skip_id: bool
     skip_profile: bool
     id_missing_metrics: frozenset[str] = frozenset()
-    knn_device: str | None = None
+    profile_missing_metrics: frozenset[str] = frozenset()
+    few_shot_episodes: frozenset[tuple[int, int]] = frozenset()
+    few_shot_hash: str = ""
+
+    @property
+    def only_few_shot(self) -> bool:
+        """Whether few-shot episodes are the only pending work."""
+        return bool(self.few_shot_episodes) and all(
+            (self.skip_knn, self.skip_linear, self.skip_id, self.skip_profile)
+        )
 
 
 def plan_dataset_run(
     cfg: RunConfig,
-    ds_cls: type,
+    ds_cls: "type[BenchDataset]",
     common_meta: Mapping[str, object],
     completed: ResumeState,
+    *,
+    few_shot_hash: str | None = None,
 ) -> DatasetRunPlan:
     """Plan which work remains for a dataset before loading data or a model."""
     ds_name = common_meta["dataset"]
@@ -259,9 +322,14 @@ def plan_dataset_run(
 
     if ds_cls.task == "segmentation":
         seg_key = (ds_name, cfg.segmentation.method, *model_key)
+        class_rows = ds_cls.num_classes if cfg.output.per_class_iou else 0
+        done = seg_key in completed_runs and all(
+            seg_key in completed_metrics.get(f"IoU_class_{index}", ())
+            for index in range(class_rows)
+        )
         return DatasetRunPlan(
             metric_name="mIoU",
-            skip_dataset=bool(cfg.output.resume and seg_key in completed_runs),
+            skip_dataset=bool(cfg.output.resume and done),
             skip_knn=True,
             skip_linear=True,
             skip_id=True,
@@ -270,9 +338,6 @@ def plan_dataset_run(
 
     knn_key = (ds_name, cfg.classification.knn_method, *model_key)
     linear_key = (ds_name, cfg.classification.linear_method, *model_key)
-    id_key = (ds_name, "intrinsic_dim", *model_key)
-    profile_key = (ds_name, "profile", *model_key)
-
     skip_knn = bool(
         "knn" not in cfg.classification.methods or (cfg.output.resume and knn_key in completed_runs)
     )
@@ -280,41 +345,88 @@ def plan_dataset_run(
         (cfg.output.resume and linear_key in completed_runs)
         or "linear" not in cfg.classification.methods
     )
+    base_hash = str(common_meta["config_hash"])
+    few_shot_hash = base_hash if few_shot_hash is None else few_shot_hash
+    few_shot_meta = {**common_meta, "config_hash": few_shot_hash}
+    few_shot_episodes = _missing_few_shot_episodes(
+        cfg, ds_cls, few_shot_meta, completed.completed_few_shot
+    )
+
+    def missing_metrics(method: str, names: Iterable[str]) -> frozenset[str]:
+        if not cfg.output.resume:
+            return frozenset(names)
+        missing = set()
+        for name in names:
+            config_hash = measurement_config_hash(cfg, base_hash, method, name)
+            key = _row_key({**common_meta, "method": method, "config_hash": config_hash}, KEY_COLS)
+            if key not in completed_metrics.get(name, set()):
+                missing.add(name)
+        return frozenset(missing)
 
     id_cfg = cfg.intrinsic_dim
-    id_enabled = id_cfg.enabled
     id_metric_names = []
-    if id_enabled:
+    if id_cfg.enabled:
         for split in id_cfg.splits:
             id_metric_names.extend(f"id_{est}_{split}" for est in id_cfg.estimators)
             id_metric_names.extend(
                 f"spectrum_{metric}_{split}" for metric in FEATURE_SPECTRUM_METRICS
             )
     # Track individual metrics so missing spectrum rows do not force expensive estimators to rerun.
-    id_missing_metrics = frozenset(
-        metric
-        for metric in id_metric_names
-        if not (cfg.output.resume and id_key in completed_metrics.get(metric, set()))
-    )
-    skip_id = (not id_enabled) or bool(id_metric_names and not id_missing_metrics)
+    id_missing_metrics = missing_metrics("intrinsic_dim", id_metric_names)
+    skip_id = not id_missing_metrics
 
-    profile_cfg = cfg.profile
-    profile_enabled = profile_cfg.enabled
-    profile_metric_names = _profile_metric_names(profile_cfg) if profile_enabled else []
-    skip_profile = (not profile_enabled) or bool(
-        cfg.output.resume
-        and profile_metric_names
-        and all(
-            profile_key in completed_metrics.get(metric, set()) for metric in profile_metric_names
-        )
-    )
+    profile_metric_names = frozenset()
+    if cfg.profile.enabled:
+        profile_metric_names = DEVICE_PROFILE_METRICS
+        if cfg.profile.cpu_throughput.enabled:
+            profile_metric_names |= CPU_PROFILE_METRICS
+    profile_missing_metrics = missing_metrics("profile", profile_metric_names)
+    skip_profile = not profile_missing_metrics
 
     return DatasetRunPlan(
         metric_name="micro_mAP" if ds_cls.multilabel else "accuracy",
-        skip_dataset=skip_knn and skip_linear and skip_id and skip_profile,
+        skip_dataset=(
+            skip_knn and skip_linear and not few_shot_episodes and skip_id and skip_profile
+        ),
         skip_knn=skip_knn,
         skip_linear=skip_linear,
         skip_id=skip_id,
         skip_profile=skip_profile,
         id_missing_metrics=id_missing_metrics,
+        profile_missing_metrics=profile_missing_metrics,
+        few_shot_episodes=few_shot_episodes,
+        few_shot_hash=few_shot_hash,
+    )
+
+
+def _missing_few_shot_episodes(
+    cfg: RunConfig,
+    ds_cls: "type[BenchDataset]",
+    common_meta: Mapping[str, object],
+    completed_few_shot: set[tuple[str, ...]],
+) -> frozenset[tuple[int, int]]:
+    """Return the requested ``(shots, episode_seed)`` pairs that have no few-shot row yet."""
+    classification = cfg.classification
+    if "few_shot" not in classification.methods:
+        return frozenset()
+    if ds_cls.multilabel:
+        logger.warning(
+            "[%s] Skipping few-shot probes: they support single-label datasets only.",
+            common_meta["dataset"],
+        )
+        return frozenset()
+    meta = {**common_meta, "method": classification.few_shot_method}
+    requested = (
+        (shots, episode)
+        for shots in classification.few_shot.shots
+        for episode in range(classification.few_shot.episodes)
+    )
+    return frozenset(
+        (shots, episode)
+        for shots, episode in requested
+        if not (
+            cfg.output.resume
+            and _row_key(meta | {"shots": shots, "episode_seed": episode}, FEW_SHOT_KEY_COLS)
+            in completed_few_shot
+        )
     )

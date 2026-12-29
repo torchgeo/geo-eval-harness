@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar, cast, override
 
 import numpy as np
 import pandas as pd
@@ -41,10 +41,18 @@ ASSET_TYPE_LABELS: dict[str, int] = {name: i for i, name in enumerate(CLASS_NAME
 }
 
 
-class InfraBenchSplit(Dataset):
-    """Tiles of one split, resized to ``TILE_SIZE`` so batches stack."""
+class InfraBenchSplit(Dataset[dict[str, torch.Tensor]]):
+    """Tiles of one split, resized to ``TILE_SIZE`` so batches stack.
 
-    def __init__(self, paths: list[Path], labels: list[int], transform: Callable | None) -> None:
+    Args:
+        paths: Paths to ``.npy`` tile files in the split.
+        labels: Integer class labels aligned with ``paths``.
+        transform: Optional callable applied to each sample dict.
+    """
+
+    def __init__(
+        self, paths: list[Path], labels: list[int], transform: Callable[..., Any] | None
+    ) -> None:
         self.paths = paths
         self.labels = labels
         self.transform = transform
@@ -52,6 +60,7 @@ class InfraBenchSplit(Dataset):
     def __len__(self) -> int:
         return len(self.paths)
 
+    @override
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         image = torch.from_numpy(np.load(self.paths[index]).astype(np.float32))
         if image.shape[-2:] != (TILE_SIZE, TILE_SIZE):
@@ -75,13 +84,12 @@ class InfraBenchCLS(BenchDataset):
     """
 
     name = "infrabench-cls"
+    data_dir = "infrabench_cls"
     task = "classification"
     num_classes = len(CLASS_NAMES)
     class_names = CLASS_NAMES
-    multilabel = False
     rgb_bands: ClassVar[list[str]] = ["b04", "b03", "b02"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 13087, "val": 2856, "test": 2813}
-    supports_partitions = False
 
     # Train-split statistics in stored units; see scripts/compute_band_statistics.py.
     # fmt: off
@@ -98,31 +106,23 @@ class InfraBenchCLS(BenchDataset):
     ]
     # fmt: on
 
-    @classmethod
-    def data_root(cls) -> Path:
-        """Return ``Path("data/infrabench_cls")``, holding the cells and split file."""
-        return Path("data/infrabench_cls")
-
+    @override
     def get_dataset(
         self,
         split: str,
         *,
         partition: str = "default",
         bands: tuple[str, ...] | None = None,
-        transform: Callable | None = None,
-    ) -> Dataset:
+        transform: Callable[..., Any] | None = None,
+    ) -> Dataset[Any]:
         """Return the tiles the paper's split assigns to *split*."""
         del partition
-        if split not in ("train", "val", "test"):
-            raise ValueError(f"Unknown split {split!r}. Expected train, val, or test.")
+        self.check_split(split)
         root = self.data_root()
         split_file = root / SPLIT_FILE
         cells = sorted(p for p in root.glob(CELL_GLOB) if p.is_dir())
         if not split_file.is_file() or not cells:
-            raise FileNotFoundError(
-                f"Infra-Bench CLS not found under {root}. "
-                "Run `geo-eval-harness download infrabench-cls` first."
-            )
+            raise FileNotFoundError(f"Infra-Bench CLS not found under {root}")
         table = pd.read_parquet(split_file, columns=["asset_id", "split"])
         assigned = dict(zip(table["asset_id"].astype(str), table["split"], strict=True))
 
@@ -140,6 +140,10 @@ class InfraBenchCLS(BenchDataset):
                 paths.append(cell / "images" / record["image_file"])
                 labels.append(ASSET_TYPE_LABELS[record["asset_type"]])
 
-        specs = self.select_band_specs(bands)
-        indices = [self.bands.index(spec) for spec in specs]
+        indices = self.band_indices(bands)
         return InfraBenchSplit(paths, labels, select_bands(indices, len(self.bands), transform))
+
+    @override
+    def split_labels(self, dataset: Dataset[Any]) -> np.ndarray:
+        """Return the asset-type label of every tile in the split."""
+        return np.array(cast(InfraBenchSplit, dataset).labels, dtype=np.int64)

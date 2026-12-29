@@ -1,0 +1,19 @@
+name: tgeo_croma_large_s1
+target: geo_eval_harness.models.TorchGeoCromaBench
+flops_band_config: sar
+kwargs:
+  factory: croma_large
+  weights_class: CROMALarge_Weights
+  weights_member: CROMA_VIT
+  auto_resize: true
+  target_size: 120
+  modality: sar
+input:
+  bands: [vv, vh]
+segmentation:
+  lora_target_modules: 's1_encoder\.transformer\.layers\.\d+\.\d+\.(to_qkv|to_out|net\.[03])'
+  layers:
+    - s1_encoder.transformer.layers.11.1
+    - s1_encoder.transformer.layers.8.1
+    - s1_encoder.transformer.layers.5.1
+    - s1_encoder.transformer.layers.2.1

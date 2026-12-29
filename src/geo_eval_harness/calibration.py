@@ -40,12 +40,11 @@ def compute_calibration_metrics(
         Multi-label values are macro-averaged over labels with both positive and negative examples.
     """
     probs = torch.as_tensor(y_proba, dtype=torch.float32)
+    targets = torch.as_tensor(y_true, dtype=torch.long)
 
     if multi_label:
-        targets = torch.as_tensor(y_true, dtype=torch.long)
-        n_classes = probs.shape[1]
         per_class: dict[str, list[float]] = {key: [] for key in _KEYS.values()}
-        for c in range(n_classes):
+        for c in range(probs.shape[1]):
             t_c = targets[:, c]
             if t_c.min() == t_c.max():
                 continue
@@ -57,7 +56,6 @@ def compute_calibration_metrics(
             key: (float(np.mean(vals)) if vals else float("nan")) for key, vals in per_class.items()
         }
 
-    targets = torch.as_tensor(y_true, dtype=torch.long)
     # Float32 rounding can leave probability rows slightly off a sum of one.
     probs = probs / probs.sum(dim=1, keepdim=True).clamp_min(1e-12)
     confidence, predictions = probs.max(dim=1)
@@ -107,13 +105,7 @@ def fit_temperature(
 
     if multi_label:
         y = torch.as_tensor(y_true, dtype=torch.float64)
-        loss_fn = torch.nn.BCEWithLogitsLoss()
-
-        def closure() -> torch.Tensor:
-            optimizer.zero_grad()
-            loss = loss_fn(z / log_T.exp(), y)
-            loss.backward()
-            return loss
+        loss_fn: torch.nn.Module = torch.nn.BCEWithLogitsLoss()
     else:
         y = torch.as_tensor(y_true, dtype=torch.long)
         if class_labels is not None:
@@ -128,11 +120,11 @@ def fit_temperature(
             y = matches.long().argmax(dim=1)
         loss_fn = torch.nn.CrossEntropyLoss()
 
-        def closure() -> torch.Tensor:
-            optimizer.zero_grad()
-            loss = loss_fn(z / log_T.exp(), y)
-            loss.backward()
-            return loss
+    def closure() -> torch.Tensor:
+        optimizer.zero_grad()
+        loss = loss_fn(z / log_T.exp(), y)
+        loss.backward()
+        return loss
 
     optimizer.step(closure)
     return float(log_T.exp().item())

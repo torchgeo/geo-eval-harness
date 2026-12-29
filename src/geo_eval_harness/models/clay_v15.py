@@ -1,7 +1,7 @@
 """Clay v1.5 Large encoder."""
 
 from pathlib import Path
-from typing import cast
+from typing import cast, override
 
 import torch
 from torch import nn
@@ -83,6 +83,7 @@ class ClayV15Backbone(nn.Module):
             raise ValueError(f"No Clay v1.5 encoder weights with prefix {prefix!r} in {path}.")
         self.clay_encoder.load_state_dict(weights, strict=True)
 
+    @override
     def forward(self, x: torch.Tensor, *, waves: torch.Tensor, gsd: float) -> torch.Tensor:
         """Return ordered CLS and patch tokens, conditioned on wavelengths and GSD."""
         if x.ndim != 4 or x.shape[-2] != x.shape[-1] or x.shape[-1] % self.patch_size:

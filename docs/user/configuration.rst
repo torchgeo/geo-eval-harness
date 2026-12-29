@@ -5,14 +5,14 @@ All commands use explicit flags and strict Pydantic-validated YAML.
 ``geo-eval-harness``, ``python -m geo_eval_harness``, and
 ``python -m geo_eval_harness.cli`` expose the same interface.
 
-Commands that use ``docs/examples/`` paths run from the repository root. With an installed package, save the example YAML locally and pass that path to ``--config``.
+Commands that use ``docs/examples/`` paths run from the repository root. With an installed package, download :download:`image-run.yaml </examples/image-run.yaml>`, :download:`profile.yaml </examples/profile.yaml>` or :download:`flops.yaml </examples/flops.yaml>` and pass the local path to ``--config``.
 
 For example:
 
 .. code-block:: console
 
-   $ geo-eval-harness run --model timm/resnet50 --dataset m-eurosat \
-       --methods knn --bootstrap-samples 100 --device cpu
+   $ geo-eval-harness run --model timm/resnet50 --dataset eurosat-spatial \
+       --methods knn --bootstrap-samples 100 --device cpu --output-dir outputs/quickstart
    $ geo-eval-harness run --config docs/examples/image-run.yaml --methods linear --dry-run
    $ geo-eval-harness run --config-help
 
@@ -36,8 +36,13 @@ Omitting a field is different from explicitly setting its default. For
 example, omitting ``segmentation.layers`` keeps the preset's layers, while
 ``layers: []`` replaces them with an empty selection. ``image_size: null``
 disables resizing, and ``cache_features: false`` disables feature caching.
-Neither is silently replaced by a preset value. Mappings merge recursively;
-lists and scalar values replace earlier values.
+Neither is silently replaced by a preset value. By default, mappings merge recursively, while lists and scalar values replace earlier values.
+
+.. important::
+
+   To keep the model settings from your YAML file, pass ``--config`` without ``--model``. For ``run``, ``profile``, and ``flops``, specifying ``--model`` replaces the **entire** YAML ``model`` section, including ``target`` and ``kwargs``, even if you repeat the same model name.
+
+   For example, the :download:`LoveDA configuration </examples/loveda-run.yaml>` selects ``timm/resnet18`` with ``pretrained: false``. Adding ``--model timm/resnet18`` discards that setting, so the preset's ``pretrained: true`` takes effect and the run may download weights.
 
 YAML must be a mapping with unique keys and known fields. Types are strict:
 write ``false``, not ``"false"``, and numeric values without quotes.
@@ -45,7 +50,7 @@ Scientific notation such as ``1e-3`` is supported. Constructor options inside
 ``model.kwargs`` are passed to the selected constructor; they are not
 additional benchmark configuration fields.
 
-All four command configurations use integer ``schema_version: 1`` by default. If supplied, the version must be the integer ``1``; ``1.0``, booleans, strings, and other versions are rejected.
+Every command configuration uses integer ``schema_version: 1`` by default. If supplied, the version must be the integer ``1``; ``1.0``, booleans, strings, and other versions are rejected.
 
 Image runs
 ----------
@@ -56,21 +61,19 @@ A minimal run file selects a model and one or more datasets:
 
    model:
      name: timm/resnet50
-   datasets: [m-eurosat]
+   datasets: [eurosat-spatial]
 
-Run it with ``geo-eval-harness run --config my-run.yaml``. A model selection is
+Run it with ``geo-eval-harness run --config my-run.yaml --output-dir outputs/quickstart``. A model selection is
 a mapping with a ``name`` field.
 Use ``datasets: [all]`` to select the image dataset catalog. On the CLI,
-``--dataset`` is repeatable:
+``--dataset`` is repeatable (here combining classification on ``eurosat-spatial`` with 13-class aerial segmentation on ``flair2``):
 
 .. code-block:: console
 
    $ geo-eval-harness run --model timm/resnet50 \
-       --dataset m-eurosat --dataset m-pv4ger --device cpu
+       --dataset eurosat-spatial --dataset flair2 --output-dir outputs/quickstart
 
-The complete field example is :file:`docs/examples/image-run.yaml`. It explicitly
-sets defaults for illustration; remove fields that should inherit preset
-settings.
+The :download:`image run example </examples/image-run.yaml>` omits ``segmentation.layers`` to inherit the model preset's spatial layers. Omit other fields to inherit their preset settings too.
 
 Input and runtime
 ^^^^^^^^^^^^^^^^^
@@ -85,60 +88,61 @@ Input and runtime
      interpolation: bilinear
      normalization: dataset
    runtime:
-     device: cuda:0
+     device: auto
      batch_size: 64
      workers: 4
      seed: 0
      verbose: false
      sample_cache: none
      sample_cache_dir: ~/.cache/geo_eval_harness/samples
+     matmul_precision: highest
 
 ``bands`` accepts ``rgb``, ``all``, or an ordered YAML list of dataset band
 names. The equivalent flag accepts comma-separated names, for example
 ``--bands red,green,blue``. Band names differ by dataset; see :doc:`datasets`.
 ``time_steps`` selects a positive temporal length where supported.
 ``image_size: null`` (``--image-size none``) retains native dimensions.
-Interpolation is ``area``, ``bilinear``, ``bicubic``, or ``nearest`` and applies to images; segmentation masks are always resized with ``nearest-exact``, which samples each output pixel at its centre like ``bilinear`` and ``bicubic`` do.
+Interpolation is ``area``, ``bilinear``, ``bicubic``, or ``nearest`` and applies to images; segmentation masks are always resized with ``nearest-exact``, which samples each output pixel at its center like ``bilinear`` and ``bicubic`` do.
 
 ``runtime.sample_cache`` serves segmentation splits from a copy of the preprocessed samples (after band selection and resizing), so each sample is decoded once instead of once per epoch. ``disk`` writes ``.npy`` memory maps under ``sample_cache_dir`` (built once per dataset, split, bands, size, interpolation, and code/data fingerprint; concurrent runs share them through the OS page cache), ``host`` keeps them in process memory, and ``gpu`` on the training device. Images stay float32 and batch order matches the uncached loader exactly, so the setting does not change results or ``config_hash``. ``disk`` needs free disk space and benefits from free RAM; ``host`` and ``gpu`` need the whole split in RAM or device memory.
 
 For ``run`` and ``profile``, ``--image-size`` accepts a positive integer or case-insensitive ``none``. FLOPs measurements require a concrete positive image size.
 
-Normalization choices map to the model interface as follows:
+Torch execution uses one device policy across image runs, profiling, synthetic compute measurements, and intrinsic-dimension estimation. ``cpu`` uses CPU without checking CUDA. Image runs default to ``auto``, which prefers the current CUDA device, then MPS, then CPU. Explicit ``cuda`` selects the current CUDA device; ``cuda:N`` selects index N. Explicit ``mps`` resolves to ``mps:0`` on supported Macs. Explicit CUDA requests raise an error when CUDA is unavailable or the index is invalid.
+
+Runtime flags are ``--device``, ``--batch-size``, ``--workers``, ``--seed``, ``--matmul-precision``, and ``--verbose`` / ``--no-verbose``. Input flags are ``--bands``, ``--partition``, ``--time-steps``, ``--image-size``, ``--interpolation``, and ``--normalization``.
+
+.. _input-normalization:
+
+Input normalization
+^^^^^^^^^^^^^^^^^^^
+
+Datasets return raw ``float32`` pixel values. The built-in default for ``input.normalization`` is ``dataset``, though a model preset or its per-dataset override may default to another choice.
 
 .. list-table::
    :header-rows: 1
-   :widths: 25 25 50
+   :widths: 18 22 60
 
    * - YAML / flag
-     - Model strategy
-     - Meaning
+     - CSV / internal name
+     - Behavior
    * - ``dataset``
      - ``bandspec_zscore``
-     - Per-band dataset statistics.
+     - Standardizes each channel using the dataset's train-split ``BandSpec`` ``mean`` and ``std`` (with a ``1e-8`` floor on ``std``). Held-out splits and individual images are not guaranteed to have zero mean, unit variance, or a Gaussian distribution.
    * - ``model``
      - ``model_native``
-     - Model-declared input units and pretraining statistics.
+     - Selects the wrapper's pretraining normalization policy. The shared converter supports ``S2_DN``, ``REFLECTANCE_0_1``, and ``UINT8``. It infers source units for optical bands only and rejects SAR and elevation bands. For ``UINT8``, it divides byte inputs by 255 before applying the pretraining statistics; values converted from sensor counts can exceed 1. Other target scales and SAR conversions need a wrapper that handles them.
    * - ``minmax``
      - ``minmax``
-     - Per-band scaling using dataset ``BandSpec.min`` and ``BandSpec.max``.
+     - Maps each channel's train-split ``BandSpec.min`` and ``BandSpec.max`` to ``0`` and ``1`` with no clipping, so held-out values outside the training range fall outside ``[0, 1]``.
    * - ``minmax_zscore``
      - ``minmax_zscore``
-     - Min-max scaling followed by z-scoring with the scaled dataset statistics.
+     - Applies ``minmax`` scaling and then standardizes with the correspondingly scaled train-split ``mean`` and ``std``. This ordinarily matches ``dataset`` except for floating-point rounding and ``1e-8`` denominator floors.
    * - ``none``
      - ``identity``
-     - No normalization.
+     - Disables the shared ``BenchModel`` preprocessing. It does not disable normalization implemented inside a wrapper and is not required for wrappers that own their preprocessing.
 
-``model`` requires a wrapper that declares its expected units; it is not an
-automatic substitute for dataset normalization. Wrappers that own their
-normalization retain their documented behavior.
-
-Torch execution uses one device policy across image runs, profiling, synthetic compute measurements, coordinate encoders/probes, and intrinsic-dimension estimation. ``cpu`` uses CPU without checking CUDA. ``auto`` selects the current CUDA device when available, otherwise CPU. Explicit ``cuda`` selects the current CUDA device; ``cuda:N`` selects index N. Explicit CUDA requests raise an error when CUDA is unavailable or the index is invalid. Use ``auto`` to allow CPU fallback. The image default is ``cuda:0``.
-
-Runtime flags are ``--device``, ``--batch-size``, ``--workers``,
-``--seed``, and ``--verbose`` / ``--no-verbose``. Input flags are ``--bands``,
-``--partition``, ``--time-steps``, ``--image-size``, ``--interpolation``, and
-``--normalization``.
+Selecting ``model`` requires a wrapper that supports it. An unsupported or incomplete policy can raise ``UnsupportedNormalizationError`` during config resolution, model construction, or the first forward pass. Wrappers with fixed preprocessing, such as OlmoEarth, apply it regardless of the requested setting. Their ``fixed_normalization`` label is used for CSV rows and resume lookups, but changing ``input.normalization`` can still trigger a rerun because it changes ``config_hash``. For custom wrappers, see :ref:`eval-normalization`.
 
 Classification
 ^^^^^^^^^^^^^^
@@ -160,12 +164,15 @@ Classification
        n_bins_knn: null
        n_bins_linear: 15
        temp_scale: false
+     few_shot:
+       shots: [1, 5, 10, 20]
+       episodes: 5
+       c: 1.0
 
-Select ``--methods knn``, ``--methods linear``, or ``--methods knn linear``.
+Select any of ``knn``, ``linear``, and ``few_shot`` with ``--methods``, for example ``--methods knn linear``.
 Linear-only runs do not require a KNN result. ``--knn-k``,
 ``--knn-device``, and ``--bootstrap-samples`` override the corresponding
-fields. A null KNN device inherits the feature-extraction device; the backend
-logs a CPU fallback if GPU KNN is unavailable.
+fields. A null KNN device inherits the feature-extraction device. On Apple Silicon, use ``run --device mps`` for feature extraction and KNN, or ``--knn-device mps`` to select MPS for KNN independently.
 
 The linear probe selects regularization on validation data from ``c_count`` log-spaced values between the two log10 endpoints. All packaged image-model presets use 40 values from 10⁻⁶ to 10⁴; an explicit ``classification.linear`` section in the run YAML can override this grid for a study. The probe then optionally refits on train plus validation. ``--refit-train-val`` / ``--no-refit-train-val`` control that final refit. Temperature scaling
 (``--temp-scale`` / ``--no-temp-scale``) requires linear probing and
@@ -173,6 +180,14 @@ The linear probe selects regularization on validation data from ``c_count`` log-
 ``n_bins_knn: null`` uses ``knn_k + 1`` calibration bins.
 
 ``feature_standardize: true`` z-scores every embedding dimension with a mean and standard deviation fit on the training split, ``(x - mean) / sqrt(var + 1e-6)``, before KNN and the linear probe. Results are written under the methods ``knn<k>-std`` and ``linear-std``. Intrinsic-dimension and spectrum measurements use the unscaled embeddings.
+
+.. _few-shot-protocol:
+
+``few_shot`` trains the linear probe on balanced subsets of the training split (single-label datasets only). For each ``k`` in ``few_shot.shots`` and each episode seed below ``few_shot.episodes``, it draws ``k`` examples of every class and scores the test split. Episodes never use the validation split. With ``k >= 2``, C is chosen from the linear probe's grid by stratified ``min(k, 5)``-fold cross-validation inside the episode, with accuracy ties going to the smallest C; one-shot episodes use ``few_shot.c``.
+
+Features are divided by their root mean squared distance from their mean so C has the same meaning for every model. That scale, and the ``feature_standardize`` statistics, are fit on the training rows of each probe, including each cross-validation fold. Classification runs read the training split in dataset order, so every model draws the same episodes, and for one seed a smaller ``k`` selects a subset of a larger one. A ``k`` above the smallest training class size is skipped with a warning and stays pending, so ``--resume`` reloads the dataset until it is removed from ``few_shot.shots``.
+
+When few-shot episodes are the only pending work and the dataset lists its training labels without reading images (``BenchDataset.split_labels``), the run embeds only the training samples the episodes draw and the test split. Rows go to ``results/few_shot/<model name>.csv`` as ``linear-fewshot`` (``linear-fewshot-std`` with ``feature_standardize``) with ``shots`` and ``episode_seed`` columns. Their ``config_hash`` ignores ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and ``calibration.temp_scale``.
 
 Segmentation
 ^^^^^^^^^^^^
@@ -186,14 +201,13 @@ Segmentation
      upsampler: none
      weight_decay: 0.0
      head_dropout: 0.0
-     layers: []
+     # Omit layers to inherit the model preset's spatial layers.
      learning_rate: 1e-3
      epochs: 10
      early_stopping_patience: null
      batch_size: 64
      temporal_pool: mean
      scheduler: cosine
-     ignore_index: 255
      cache_features: true
      cache_dtype: float16
      amp: fp16
@@ -216,30 +230,31 @@ backbone. ``unet`` (:class:`~geo_eval_harness.models.UNetHead`) is a U-Net decod
 feature layers. See
 :doc:`segmentation-layers` for verified layer paths.
 
-``runtime.batch_size`` controls image loading, feature extraction, and uncached training. ``segmentation.batch_size`` controls training on cached features. ``temporal_pool`` is
-``mean`` or ``max``, ``scheduler`` is ``cosine`` or ``none``, and the cache
-dtype is ``float16`` or ``float32``. The loss is cross entropy with the
-configured ``ignore_index``; there is no constructor-style criterion block.
+``runtime.batch_size`` controls image loading, feature extraction, and uncached training. ``segmentation.batch_size`` controls training on cached features. ``temporal_pool`` is ``mean`` or ``max``, ``scheduler`` is ``cosine`` or ``none``, and the cache dtype is ``float16`` or ``float32``.
+
+Dataset wrappers map each dataset's unlabeled pixels to ``255``, which the cross-entropy loss and segmentation metrics ignore. This value is fixed. If you saved a copy of an older example, remove ``ignore_index`` from the ``segmentation`` section. The configuration validator rejects that key even when its value is ``255``.
 
 Feature caches stay on the training device when they fit in available CUDA memory with 6 GiB reserved for decoder activations. Larger caches stay in host memory and transfer one batch at a time, preserving the configured precision.
 
-``amp: fp16`` (default) trains and evaluates under CUDA float16 autocast with gradient scaling,
-runs a frozen backbone under autocast, and keeps device feature caches in float16. Backbones
-whose activations exceed the float16 range (about 65,504) overflow to ``inf``; ``amp: off`` runs
-all of this in float32 at the cost of speed and memory. With cached frozen features it requires
-``cache_dtype: float32``. Whatever the precision, a training
-batch whose backbone features are not finite is skipped before the head runs, so head
-BatchNorm statistics stay finite, and counted as ``nonfinite_batches`` in the epoch record; an
-epoch that skips more than 5% of its batches fails. ``feature_standardize`` leaves such samples
-out of its statistics under the same limit. Non-finite features or logits during evaluation fail
-the run instead of scoring a constant prediction.
+On CUDA, ``amp: fp16`` (default) uses float16 autocast for the head during training and evaluation, with gradient scaling during training. Without feature caching, autocast also applies to the backbone. With caching, the harness extracts frozen backbone features in float32 and converts them to ``cache_dtype`` (default ``float16``) for storage.
+
+If activations exceed the float16 range (maximum finite value 65,504), run in float32 at the cost of speed and memory. Quote ``"off"`` because the YAML loader reads unquoted ``off`` as a boolean. With cached features, also set ``cache_dtype: float32`` to prevent overflow during storage:
+
+.. code-block:: yaml
+
+   segmentation:
+     amp: "off"
+     cache_dtype: float32
+
+At either precision, the harness skips training batches with non-finite backbone features before they reach the head's BatchNorm layers. It records the count in ``nonfinite_batches`` and fails the epoch if it skips more than 5% of batches for this reason. ``feature_standardize`` excludes samples with non-finite features from its statistics and applies the same 5% limit to samples. Non-finite features or logits during evaluation fail the run instead of scoring a constant prediction.
+
 Segmentation confidence intervals use ``classification.bootstrap_samples``.
 
 See :ref:`segmentation-model-selection` for the validation requirements, model-selection policy, and optional ``early_stopping_patience``.
 
 Set ``lora_rank`` and ``backbone_learning_rate`` to fine-tune with LoRA adapters; this requires the ``lora`` extra. ``lora_target_modules`` is a regular expression that fully matches the adapted ``nn.Linear`` module names in the same namespace as ``layers``. Presets that support LoRA define the targets. Adapter updates are scaled by ``lora_alpha / lora_rank``.
 
-``lora_last_blocks: k`` restricts adapters to the last ``k`` blocks. A block is the module path through its last numeric index, such as ``blocks.11`` or ``stages.3.blocks.26``. Earlier blocks stay frozen and skip the backward pass.
+``lora_last_blocks: k`` restricts adapters to the last ``k`` blocks. A block is the module path through its last numeric index, such as ``blocks.11`` or ``stages.3.blocks.26``; the attention and feed-forward halves of a Clay or CROMA ``transformer.layers.<k>`` pair count as one block. Earlier blocks stay frozen and skip the backward pass.
 
 ``full_finetune: true`` trains every backbone weight at ``backbone_learning_rate``. Both fine-tuning modes keep pretrained dropout and normalization statistics in eval mode. Result rows record ``adaptation: lora`` or ``adaptation: full``. Without LoRA, keep ``lora_alpha`` at its default and leave ``lora_last_blocks`` unset; set ``backbone_learning_rate`` only for a trainable backbone.
 
@@ -256,7 +271,7 @@ Fine-tuning reads images each epoch, so ``cache_features`` does not apply and ``
 
 ``feature_standardize: true`` z-scores every hooked feature channel with a mean and standard deviation fit on the training split, ``(x - mean) / sqrt(var + 1e-6)``, before the head (method suffix ``-std``). The statistics use every training position, from the feature cache or, with ``cache_features: false``, from one extra backbone pass over the training split. It requires a frozen backbone.
 
-``sweep_learning_rates`` (with ``head: patch_linear``, no neck, frozen backbone) trains one LayerNorm + linear ``patch_linear`` probe per (learning rate, weight decay) cell of ``sweep_learning_rates`` x ``sweep_weight_decays`` in one vectorised pass, each with its own AdamW group and a cosine decay to zero. Every head keeps its best validation epoch; the head with the highest best-epoch validation mIoU is restored and alone scored on test. ``learning_rate`` and ``weight_decay`` are ignored; the selected values are written to ``best_lr`` and the ``selected`` epoch-metrics event. The method gains ``-sweep<n>`` with ``n`` cells. Together they reproduce UniverSat's ``LP_eval.py`` segmentation probe:
+``sweep_learning_rates`` (with ``head: patch_linear``, no neck, frozen backbone) trains one LayerNorm + linear ``patch_linear`` probe per (learning rate, weight decay) cell of ``sweep_learning_rates`` x ``sweep_weight_decays`` in one vectorized pass, each with its own AdamW optimizer, gradient scaler, and cosine decay to zero. Every head keeps its best validation epoch; the head with the highest best-epoch validation mIoU is restored and alone scored on test. ``learning_rate`` and ``weight_decay`` are ignored; the selected values are written to ``best_lr`` and the ``selected`` epoch-metrics event. The method gains ``-sweep<n>`` with ``n`` cells. Together they reproduce UniverSat's ``LP_eval.py`` segmentation probe:
 
 .. code-block:: yaml
 
@@ -270,6 +285,8 @@ Fine-tuning reads images each epoch, so ``cache_features`` does not apply and ``
 
 Optional image measurements
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+During ``run``, ``profile`` and ``intrinsic_dim`` apply only to classification datasets. The runner skips both for segmentation datasets even when enabled. The standalone ``profile`` command is separate.
 
 .. code-block:: yaml
 
@@ -290,7 +307,9 @@ Optional image measurements
      max_samples: 10000
      device: null
 
-These are additive passes within an image run, not the standalone ``profile`` command. ``estimators`` accepts ``lPCA``, ``TwoNN``, ``MLE``, ``CorrInt``, ``MiND_ML``, ``KNN``, ``DANCo``, and ``FisherS``. They require the ``id`` extra (Python ≥ 3.13); without it, an enabled pass that selects any estimator is a configuration error, so ``--dry-run`` reports it. ``estimators: []`` requests only the dependency-free feature-spectrum diagnostics. ``splits`` accepts ``train``, ``val``, and ``test``. ``max_samples`` must be at least 2; ``null`` removes the sample cap.
+``profile`` measures the model on a batch from each classification dataset's training split. ``intrinsic_dim`` estimates intrinsic dimension and computes feature-spectrum diagnostics separately for each selected split (``train``, ``val``, or ``test``). ``max_samples`` caps the number of embeddings per split and must be at least 2; ``null`` removes the cap.
+
+``estimators`` accepts the ``torchid`` estimators ``lPCA``, ``TwoNN``, ``MLE``, ``CorrInt``, ``MiND_ML``, ``KNN``, ``DANCo``, and ``FisherS``. ``estimators: []`` requests only the feature-spectrum diagnostics.
 
 Results and resume
 ^^^^^^^^^^^^^^^^^^
@@ -302,8 +321,9 @@ Results and resume
      file: null
      resume: false
      epoch_metrics: null
+     per_class_iou: false
 
-``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, and intrinsic-dimension CSVs under ``intrinsic_dim/``. Filenames remain ``<model name>.csv``.
+``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, intrinsic-dimension CSVs under ``intrinsic_dim/``, and few-shot CSVs under ``few_shot/``. Filenames remain ``<model name>.csv``.
 
 To keep every output from an image run outside the tracked reference results:
 
@@ -312,17 +332,15 @@ To keep every output from an image run outside the tracked reference results:
    geo-eval-harness run --config docs/examples/image-run.yaml \
      --output-dir outputs/my-run
 
-The same flags apply to ``flops``, ``coord``, and standalone ``profile``. Beneath the root, they write ``compute_cost.csv``, ``coordbench_results.csv``, and ``profile.json``, respectively. The CSV commands default to the ``results`` root; standalone profiling defaults to stdout when neither destination is supplied.
+The same flags apply to ``flops`` and standalone ``profile``. Beneath the root, they write ``compute_cost.csv`` and ``profile.json``, respectively. The CSV commands default to the ``results`` root; standalone profiling defaults to stdout when neither destination is supplied.
 
 ``--output`` / ``output.file`` selects an exact path, relative to the working directory or absolute. ``--output`` takes precedence over any directory, regardless of flag order, and a YAML ``output.file`` takes precedence over a YAML ``output.directory``. ``--output-dir`` without ``--output`` writes beneath that directory even when the YAML sets ``output.file``. For image runs, the explicit file combines all selected measurement kinds in one CSV.
 
 ``output.epoch_metrics`` names a JSON Lines file for per-epoch segmentation training records. It is unset by default and has no CLI flag; see :ref:`segmentation-epoch-metrics`.
 
-``--resume`` / ``--no-resume`` control skipping completed measurements.
-Resume compares method/config keys and metric completeness; additive profile
-or intrinsic-dimension selections do not invalidate otherwise equivalent
-classification rows. Completed evaluations are appended atomically before
-later evaluations run. See :doc:`results-format` for stored columns and keys.
+``output.per_class_iou`` adds a row with each class's IoU next to each segmentation ``mIoU`` row. It is off by default and has no CLI flag; see :ref:`segmentation-per-class-iou`.
+
+``--resume`` skips completed measurements. Enabling ``profile`` or ``intrinsic_dim`` does not invalidate existing classification scores. If you change timing settings or the sample cap, use a fresh ``--output-dir`` or ``--no-resume`` to remeasure, since resume checks metric names but not those settings. Completed evaluations are appended atomically before later evaluations run. See :doc:`results-format` for stored columns and keys.
 
 Model presets and custom models
 --------------------------------
@@ -336,7 +354,6 @@ subdirectories. They are validated separately from run files:
 
    name: my-model
    target: my_package.MyBenchModel
-   track: image
    seed_from_run: false
    kwargs:
      feature_dim: 256
@@ -352,10 +369,13 @@ subdirectories. They are validated separately from run files:
        input:
          image_size: 128
 
-Only ``kwargs`` are constructor options. ``name``, ``target``, ``track``,
+Only ``kwargs`` are constructor options. ``name``, ``target``,
 ``seed_from_run``, preprocessing/evaluation defaults, and dataset overrides
 are preset metadata. ``seed_from_run: true`` explicitly injects the run seed
 for constructors that support it, without interpolation.
+
+A packaged preset may set ``dataset_overrides_from: <preset name>`` to share
+that preset's ``dataset_overrides``; its own entries are merged on top.
 
 For a one-off custom model, a run file can instead contain:
 
@@ -366,7 +386,7 @@ For a one-off custom model, a run file can instead contain:
      target: my_package.MyBenchModel
      kwargs:
        feature_dim: 256
-   datasets: [m-eurosat]
+   datasets: [eurosat-spatial]
 
 The target must be importable in the active Python environment. There is no
 recursive instantiation inside ``kwargs``. Runtime ``BandSpec`` objects and
@@ -383,10 +403,10 @@ Profiling preserves acquisition dates supplied by the dataset, including during 
 
 .. code-block:: console
 
-   $ geo-eval-harness profile --model rcf --dataset m-eurosat --device cpu \
+   $ geo-eval-harness profile --model rcf --dataset eurosat-spatial --device cpu \
        --batch-size 8 --warmup 1 --measurements 5 > profile.json
    $ geo-eval-harness profile --config docs/examples/profile.yaml --dry-run
-   $ geo-eval-harness profile --model rcf --dataset m-eurosat --output-dir outputs/profile
+   $ geo-eval-harness profile --model rcf --dataset eurosat-spatial --output-dir outputs/profile
 
 Its YAML uses singular ``dataset`` and top-level measurement settings:
 
@@ -394,7 +414,7 @@ Its YAML uses singular ``dataset`` and top-level measurement settings:
 
    model:
      name: rcf
-   dataset: m-eurosat
+   dataset: eurosat-spatial
    input:
      bands: rgb
    runtime:
@@ -418,7 +438,11 @@ operation support depends on the model and device.
 ``--count-flops`` / ``--no-count-flops`` add or omit FLOP counting.
 The JSON includes effective preprocessing, device, precision, timing, and
 memory metadata. Local dataset samples must already be available.
-Profiling supports only CPU and CUDA measurement devices.
+Use ``--device mps`` to profile on an Apple GPU. CUDA and MPS timings include synchronization after warmup and after each measured forward pass. Peak allocated and reserved memory are available on CUDA and on MPS with PyTorch 2.13 or later. Other devices and older MPS builds report null for these fields.
+
+In the JSON record, ``normalization`` reports the wrapper's normalization policy, while ``model_config.input.normalization`` retains the requested setting used to compute ``model_config_hash``. For example, requesting ``dataset`` gives ``identity`` for ImageStats and ``model_native`` for OlmoEarth.
+
+The top-level ``input_normalization`` matches ``normalization`` unless the preset or your configuration sets ``model.kwargs.input_normalization``. For timm models, check this field for ``imagenet``, ``timm_default``, or ``none`` because these options override the shared preprocessing.
 
 Synthetic compute measurements
 -------------------------------
@@ -456,6 +480,7 @@ Its YAML schema is independent of image runs:
      heads: [fpn, dpt]
      band_configs: [rgb, s2]
      num_classes: 4
+     neck_policy: preset
    timing:
      batch_size: 64
      n_warmup: 3
@@ -465,7 +490,7 @@ Its YAML schema is independent of image runs:
      file: null
      resume: true
 
-``--band-source`` selects the dataset metadata. ``--band-configs rgb all`` selects RGB or all source bands. ``s2`` also selects all source bands, including twelve Sentinel-2 bands for the default CloudSen12 source. Use ``all`` for SAR or other sensor inputs so the CSV labels the selection correctly.
+By default, Sentinel-1 checkpoints use both VV and VH from Kuro Siwo. Fixed multispectral checkpoints use all CloudSen12 bands, and RGB-only modalities use RGB. An optical preset can set ``flops_band_config`` to ``rgb`` or ``all`` to select one input for the FLOPs command and compute sweep. Other models measure both RGB and all twelve CloudSen12 bands. Use ``--band-source`` and ``--band-configs`` to override these choices. Both ``all`` and ``s2`` select every source band. Segmentation uses the selected inputs unless you specify ``--seg-band-configs``.
 ``--image-size`` must be positive; synthetic inputs cannot use native
 dataset dimensions. ``--normalization`` has the same five choices as image
 runs. ``--probe-head`` is ``linear`` or ``mlp``, and
@@ -479,7 +504,7 @@ and dataset defaults; explicit ``[]`` clears them.
 
 ``segmentation.neck_policy: auto`` (``--seg-neck-policy auto``) inspects the configured feature maps to choose the ViT pyramid neck for one or four equal-resolution transformer maps, or the ``vit_fine`` neck for three equal-resolution maps followed by a finer map. Native feature pyramids retain their spatial scales. An explicit non-default ``probe.neck`` is preserved. The linear segmentation head also accepts the ViT neck.
 
-Segmentation rows count the complete backbone, neck, and decoder forward pass and time that same inference path in float32. ``gflops_head`` includes the neck; ``gflops_total`` includes the backbone, neck, and head. Rows record the actual hooked ``feature_shapes``, ``layers``, ``neck``, GPU name, precision, and timing batch size. ``n_tokens`` is omitted when the model defines patch size in metres instead of pixels. FLOP totals cover registered PyTorch operators, so unregistered operations can make them lower bounds.
+Segmentation rows count the complete backbone, neck, and decoder forward pass and time that same inference path in float32. ``gflops_head`` includes the neck; ``gflops_total`` includes the backbone, neck, and head. Rows record the actual hooked ``feature_shapes``, ``layers``, ``neck``, GPU name, precision, and timing batch size. ``n_tokens`` counts patch tokens, including padded edge patches for dynamic ViTs and separate spectral-group tokens for grouped encoders. It is omitted when the model defines patch size in meters instead of pixels. FLOP totals cover registered PyTorch operators, so unregistered operations can make them lower bounds.
 
 Resume identifies the resolved model, settings, hardware, and image size with ``config_hash``. Changing resolution, probe settings, timing, or GPU starts a distinct measurement.
 
@@ -492,19 +517,3 @@ FLOPs are always counted for one sample. ``--output-dir`` relocates ``compute_co
 ``--model-target`` and ``--model-kwargs`` accept a custom constructor and a
 YAML mapping of constructor options; reusable custom models can use
 ``model.target`` and ``model.kwargs`` in the file instead.
-
-Coordinate evaluation
-----------------------
-
-``coord`` has its own ``model``, ``datasets``, ``evaluation``, ``runtime``,
-and ``output`` sections. It does not accept image-run ``input`` or
-``classification`` blocks:
-
-.. code-block:: console
-
-   $ geo-eval-harness coord --model sincos --dataset california_housing \
-       --methods linear --folds 2 --device cpu
-   $ geo-eval-harness coord --config docs/examples/coord-run.yaml --dry-run
-
-See :doc:`coordbench` for the full YAML, encoder targets, method selection,
-random/spatial/official splits, and coordinate CSV resume semantics.

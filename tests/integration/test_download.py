@@ -17,7 +17,7 @@ from urllib.request import urlopen
 
 import pytest
 import torch
-from torchgeo.datasets import LEVIRCD, OSCD, RESISC45, EuroSAT, EuroSATSpatial
+from torchgeo.datasets import OSCD, RESISC45, EuroSAT, EuroSATSpatial
 from torchgeo.datasets import LoveDA as TGLoveDA
 
 from geo_eval_harness import download, hub
@@ -28,7 +28,6 @@ from tests.support.data import (
     sen1floods11_checksums,
     write_bright_post_sar_archives,
     write_caffe_files,
-    write_levir_cd_post_files,
     write_loveda_archives,
     write_openearthmap_sar_archives,
     write_oscd_post_archives,
@@ -180,27 +179,6 @@ def test_loveda_http_download_then_load(
     assert sample["mask"][0, 0] == 255
 
 
-@pytest.mark.usefixtures("small_levir_cd_post")
-def test_levir_cd_post_download_then_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    files = write_levir_cd_post_files(tmp_path / "source")
-    splits = {}
-    for split in ("train", "val", "test"):
-        archive = tmp_path / f"{split}.zip"
-        shutil.make_archive(str(archive.with_suffix("")), "zip", files)
-        md5 = hashlib.md5(archive.read_bytes()).hexdigest()
-        splits[split] = {"url": archive.as_uri(), "filename": archive.name, "md5": md5}
-    monkeypatch.setattr(LEVIRCD, "splits", splits)
-    monkeypatch.chdir(tmp_path)
-    main(["download", "levir-cd-post"])
-    _, *loaders = get_datasets(
-        "levir-cd-post", batch_size=2, num_workers=0, return_val=True, image_size=4
-    )
-    assert [len(loader.dataset) for loader in loaders] == [12, 8, 8]
-    sample = loaders[0].dataset[0]
-    assert sample["image"].shape == (3, 4, 4)
-    assert set(sample["mask"].unique().tolist()) <= {0, 1}
-
-
 @pytest.mark.usefixtures("small_oscd_post")
 def test_oscd_post_download_then_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     archives = write_oscd_post_archives(tmp_path / "source")
@@ -264,7 +242,7 @@ def test_download_every_family_then_load_real_splits(
             split_images.append(sample["image"].numpy().tobytes())
             if name == "caffe":
                 assert sample["mask"].shape == (16, 16)
-                assert set(sample["mask"].unique().tolist()) == {0, 1, 2, 3, 255}
+                assert set(sample["mask"].unique().tolist()) == {0, 1, 2, 255}
             else:
                 assert sample["label"].ndim == 0
         assert len(set(split_images)) == 3

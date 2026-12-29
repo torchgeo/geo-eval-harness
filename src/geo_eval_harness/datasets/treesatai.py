@@ -1,6 +1,6 @@
 """TreeSatAI (GeoBench V2) benchmark dataset."""
 
-from typing import ClassVar
+from typing import Any, ClassVar, override
 
 import torch
 
@@ -49,7 +49,7 @@ class TreeSatAI(_V2Dataset):
 
     # fmt: off
     bands: ClassVar[list[BandSpec]] = [
-        # German DOP ortho-aerial centre wavelengths. The files store NIR, G, B, R, which upstream
+        # German DOP ortho-aerial center wavelengths. The files store NIR, G, B, R, which upstream
         # reads as red, green, blue, nir; source names are upstream's labels for those channels.
         BandSpec("aerial", "nir", "red", mean=154.416, std=48.5986, min=0, max=255, wavelength_um=0.83),
         BandSpec("aerial", "green", "green", mean=92.4992, std=33.6488, min=0, max=255, wavelength_um=0.55),
@@ -78,7 +78,8 @@ class TreeSatAI(_V2Dataset):
     ]
     # fmt: on
 
-    def canonicalize_sample(self, sample: dict) -> dict:
+    @override
+    def canonicalize_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
         """Decode Sentinel-1 to signed values and fill its no-data pixels.
 
         Stored values above 32767 are negative values plus 65536. No-data pixels (-9999, stored as

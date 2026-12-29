@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import torch
@@ -42,7 +43,7 @@ def standardize_features(splits: FeatureSplits[np.ndarray]) -> FeatureSplits[np.
 
 def extract_features(
     model: torch.nn.Module,
-    dataloader: DataLoader,
+    dataloader: DataLoader[Any],
     device: str | torch.device,
     transforms: Callable[[torch.Tensor], torch.Tensor] | None = None,
     description: str | None = "Extracting",
@@ -88,21 +89,9 @@ def extract_features(
     return x_all, y_all
 
 
-def pooled_features(features: torch.Tensor | dict[str, torch.Tensor]) -> np.ndarray:
-    """Convert supported model outputs to pooled NumPy features."""
-    if isinstance(features, torch.Tensor):
-        array = features.cpu().numpy()
-    elif "norm" in features:
-        array = features["norm"].cpu().numpy()
-    elif "global_pool" in features:
-        array = features["global_pool"].cpu().numpy()
-    elif "head.global_pool" in features:
-        array = features["head.global_pool"].cpu().numpy()
-        if array.ndim == 3 and array.shape[1] == 1:
-            array = array[:, 0, :]
-    else:
-        raise ValueError(f"Unexpected features format: {features.keys()}")
-
+def pooled_features(features: torch.Tensor) -> np.ndarray:
+    """Convert a model's output tensor to pooled NumPy features."""
+    array = features.cpu().numpy()
     if array.ndim == 1:
         array = array[np.newaxis, :]
 

@@ -17,6 +17,7 @@ from typing import Any
 import pandas as pd
 import torch
 from filelock import FileLock
+from timm.layers import PatchEmbed
 from torch import nn
 
 from geo_eval_harness.bands import BandCompatibilityError
@@ -38,7 +39,9 @@ from geo_eval_harness.model_profile import (
     _count_params,
     measure_profile,
 )
+from geo_eval_harness.models._band_mapping import NON_OPTICAL_SENSORS, is_ordered_rgb
 from geo_eval_harness.models.interface import BenchModel
+from geo_eval_harness.models.terratorch_models import TERRAMIND_SAR_MODALITIES
 from geo_eval_harness.results import append_rows_atomic
 
 warnings.filterwarnings("ignore", message="Dataset has no geotransform", category=UserWarning)
@@ -97,7 +100,7 @@ _COLUMNS = (
 )
 
 
-def _load_completed(path: str) -> frozenset[tuple]:
+def _load_completed(path: str) -> frozenset[tuple[object, ...]]:
     """Return complete measurement identities, including resolution and settings."""
     if not os.path.exists(path):
         return frozenset()
@@ -116,6 +119,17 @@ def _is_terramind(preset: ModelPreset) -> bool:
     return "TerraMind" in preset.target
 
 
+def _expected_terramind_modality(
+    band_config: str, band_specs: list[BandSpec], declared: str
+) -> str:
+    """Return the TerraMind modality compatible with ``band_config`` and ``band_specs``."""
+    if band_config in _MODALITY_FOR_BAND_CONFIG:
+        return _MODALITY_FOR_BAND_CONFIG[band_config]
+    if all(spec.sensor in NON_OPTICAL_SENSORS for spec in band_specs):
+        return declared if declared in TERRAMIND_SAR_MODALITIES else "S1GRD"
+    return "RGB" if is_ordered_rgb(band_specs) else "S2L2A"
+
+
 def _build_model(
     preset: ModelPreset,
     band_specs: list[BandSpec],
@@ -126,7 +140,7 @@ def _build_model(
     if _is_terramind(preset):
         # A modality/channel mismatch can silently select the wrong band table.
         declared = str(preset.kwargs.get("modality", "S2L2A"))
-        expected = _MODALITY_FOR_BAND_CONFIG.get(band_config, declared)
+        expected = _expected_terramind_modality(band_config, band_specs, declared)
         if declared != expected:
             raise ValueError(
                 f"TerraMind modality {declared!r} does not match band config "
@@ -171,12 +185,12 @@ def _measure_backbone(
             return measure_profile(
                 model, x, device, n_warmup=timing.n_warmup, n_measure=timing.n_measure
             ), batch_size
-        except torch.cuda.OutOfMemoryError:  # allow-except: Retry with a smaller timing batch.
+        except torch.OutOfMemoryError:  # allow-except: Retry with a smaller timing batch.
             if batch_size <= 1:
                 raise
             batch_size //= 2
-            torch.cuda.empty_cache()
-            logger.warning("CUDA OOM — retrying at timing_batch_size=%d", batch_size)
+            _free(device)
+            logger.warning("%s OOM — retrying at timing_batch_size=%d", device, batch_size)
 
 
 def _probe_gflops(
@@ -212,15 +226,18 @@ def _probe_gflops(
 
 
 def _n_tokens(model: nn.Module, image_size: int) -> int | None:
-    """Return the patch-token count, or ``None`` for CNN backbones.
-
-    ``forward_patch_features`` returns pooled ``(B, D)`` embeddings, not token counts.
-    Use the patch grid, ``n_tokens ~ (image_size / patch)^2``, excluding CLS and register tokens.
-    """
+    """Count patch tokens across spectral groups, including padded edge patches when enabled."""
     if getattr(model, "patch_size_unit", "pixels") != "pixels":
         return None
+    # Wrappers with a target_size resize to it unless auto_resize is off.
+    target = getattr(model, "target_size", None) if getattr(model, "auto_resize", True) else None
+    side = target or image_size
+    groups = getattr(model, "num_patch_groups", 1)
     patch: tuple[int, int] | None = None
     for module in model.modules():
+        if isinstance(module, PatchEmbed):
+            height, width = module.dynamic_feat_size((side, side))
+            return groups * height * width
         p = getattr(module, "patch_size", None)
         if isinstance(p, (tuple, list)) and len(p) == 2:
             patch = (int(p[0]), int(p[1]))
@@ -231,19 +248,19 @@ def _n_tokens(model: nn.Module, image_size: int) -> int | None:
 
     if patch is None or patch[0] <= 0 or patch[1] <= 0:
         return None
-    # Use measured image_size, not grid_size: non-native resolutions change the attention cost.
-    return (image_size // patch[0]) * (image_size // patch[1])
+    # Use measured encoder size, not grid_size: non-native resolutions change the attention cost.
+    return groups * (side // patch[0]) * (side // patch[1])
 
 
 def _flops_row(
-    base_meta: dict,
+    base_meta: dict[str, Any],
     model: nn.Module,
     image_size: int,
     *,
     task: str,
     head_type: str = "",
     **values: object,
-) -> dict:
+) -> dict[str, Any]:
     """Build a compute_cost.csv row, leaving unmeasured columns as None."""
     row: dict[str, Any] = dict.fromkeys(_COLUMNS)
     row.update(
@@ -261,7 +278,7 @@ def _flops_row(
 
 def classification_row(
     cfg: FlopsConfig, model: nn.Module, base_meta: dict[str, Any], device: torch.device
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Measure classification cost, skipping incompatible input bands."""
     model_name = base_meta["name"]
     band_config = base_meta["band_config"]
@@ -328,10 +345,10 @@ def classification_row(
 def segmentation_rows(
     config: FlopsConfig,
     model: nn.Module,
-    base_meta: dict,
+    base_meta: dict[str, Any],
     device: torch.device,
-    completed: frozenset[tuple],
-) -> Iterator[dict]:
+    completed: frozenset[tuple[object, ...]],
+) -> Iterator[dict[str, Any]]:
     """Yield each completed segmentation measurement before starting the next head."""
     options = config.segmentation
     model_name = base_meta["name"]
@@ -445,20 +462,19 @@ def main(config: FlopsConfig) -> None:
     completed = _load_completed(output_path) if cfg.output.resume else frozenset()
 
     n_written = 0
-    n_skipped = 0
+    resumed = False
 
     for band_config in cfg.input.band_configs:
+        band_specs = band_specs_for[band_config]
         if _is_terramind(preset):
             declared = str(preset.kwargs.get("modality", "S2L2A"))
-            if declared != _MODALITY_FOR_BAND_CONFIG.get(band_config, declared):
+            if declared != _expected_terramind_modality(band_config, band_specs, declared):
                 continue
 
-        band_specs = band_specs_for[band_config]
         n_channels = len(band_specs)
 
         model = _build_model(preset, band_specs, normalization, band_config)
         if model is None:
-            n_skipped += 1
             continue
         model.to(device).eval()
         model.probe_input_size = image_size
@@ -475,11 +491,11 @@ def main(config: FlopsConfig) -> None:
 
         cls_key = cell_key(base_meta, "classification")
         if cls_key in completed:
+            resumed = True
             logger.info("Skip (%s, %s, classification) — already done", model_name, band_config)
         else:
             row = classification_row(cfg, model, base_meta, device)
             if row is None:
-                n_skipped += 1
                 del model
                 _free(device)
                 continue
@@ -493,13 +509,15 @@ def main(config: FlopsConfig) -> None:
         del model
         _free(device)
 
-    logger.info(
-        "Wrote %d rows for %s (%d cells skipped) → %s",
-        n_written,
-        model_name,
-        n_skipped,
-        output_path,
-    )
+    if n_written:
+        logger.info("Wrote %d rows for %s → %s", n_written, model_name, output_path)
+    elif resumed:
+        logger.info("All compatible measurements for %s are already in %s", model_name, output_path)
+    else:
+        raise BandCompatibilityError(
+            f"No compatible inputs for {model_name} with {cfg.input.band_source} "
+            f"and band configs {cfg.input.band_configs}."
+        )
 
 
 def _now() -> str:
@@ -511,3 +529,5 @@ def _now() -> str:
 def _free(device: torch.device) -> None:
     if device.type == "cuda":
         torch.cuda.empty_cache()
+    elif device.type == "mps":
+        torch.mps.empty_cache()
