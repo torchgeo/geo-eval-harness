@@ -75,7 +75,7 @@ def test_nan_candidate_c_does_not_crash_sweep(
     feature_splits: FeatureSplits[np.ndarray], probe_config: RunConfig
 ) -> None:
     with mock.patch("geo_eval_harness.main.LogisticRegression", _StubModel):
-        metric, lo, hi, best_c, calibration, calibration_ts = evaluate_logistic(
+        metric, lo, hi, best_c, calibration, calibration_ts, _ = evaluate_logistic(
             feature_splits,
             c_values=[0.1, 1.0, 10.0],
             cfg=probe_config,

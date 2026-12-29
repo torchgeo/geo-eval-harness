@@ -1,8 +1,8 @@
 """Result rows, bootstrap CIs, atomic CSV writing, and per-model storage.
 
 ``EvaluationResult`` defines the CSV columns used by ``scripts/`` and ``experiments/``.
-Its field order is the header of every committed ``results/models/*.csv``; adding a column
-requires rewriting those headers to match.
+Its field order is the header of every committed ``results/models/*.csv``, except that files
+written before ``micro_f1`` and ``macro_map`` lack them until their next append.
 
 Metrics go to ``results/models/<model name>.csv``, so rerunning a model touches only its own file.
 
@@ -22,7 +22,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -317,6 +317,57 @@ def bootstrap_map(
     return map_mean, lower, upper
 
 
+class ClassificationScores(TypedDict):
+    """Secondary score columns of a classification row."""
+
+    precision: float | None
+    recall: float | None
+    f1: float | None
+    micro_f1: float | None
+    macro_map: float | None
+
+
+def classification_scores(
+    y_true: np.ndarray, y_pred: np.ndarray, y_scores: np.ndarray
+) -> ClassificationScores:
+    """Return the secondary scores of a classification row.
+
+    ``precision``, ``recall``, and ``f1`` are macro averages over the classes with a test example,
+    so single-label ``recall`` is balanced accuracy. ``micro_f1`` and ``macro_map`` are ``None``
+    for single-label data, where micro F1 equals accuracy.
+
+    Args:
+        y_true: Class indices ``(N,)`` or multi-hot labels ``(N, C)``.
+        y_pred: Predictions with the shape of ``y_true``.
+        y_scores: Per-class ranking scores ``(N, C)``, used for multi-hot labels only.
+    """
+    from sklearn.metrics import average_precision_score, f1_score, precision_recall_fscore_support
+
+    multi_label = y_true.ndim == 2
+    y_true = y_true.astype(np.int64)
+    present = np.flatnonzero(y_true.any(axis=0)) if multi_label else np.unique(y_true)
+    if not len(present):
+        return ClassificationScores(
+            precision=None, recall=None, f1=None, micro_f1=None, macro_map=None
+        )
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        y_true, y_pred, labels=present, average="macro", zero_division=0
+    )
+    micro_f1 = macro_map = None
+    if multi_label:
+        micro_f1 = float(f1_score(y_true, y_pred, average="micro", zero_division=0))
+        macro_map = float(
+            average_precision_score(y_true[:, present], y_scores[:, present], average="macro")
+        )
+    return ClassificationScores(
+        precision=float(precision),
+        recall=float(recall),
+        f1=float(f1),
+        micro_f1=micro_f1,
+        macro_map=macro_map,
+    )
+
+
 def per_class_iou(confusion: torch.Tensor) -> torch.Tensor:
     """Return each class's IoU from a confusion matrix with label rows and prediction columns.
 
@@ -413,11 +464,12 @@ class EvaluationResult:
     class_weights: str | None = None
     selection_metric: str | None = None
     early_stopping_patience: str | None = None
-    # Segmentation-only metrics (None for classification rows)
-    fw_iou: float | None = None
+    fw_iou: float | None = None  # segmentation only
+    # Macro averages, for both segmentation and classification rows
     precision: float | None = None
     recall: float | None = None
     f1: float | None = None
+    # Segmentation only
     boundary_iou: float | None = None
     boundary_iou_width: int | None = None
     # Segmentation epoch restored for test evaluation and its validation mIoU, as
@@ -434,6 +486,9 @@ class EvaluationResult:
     mce_ts: float | None = None
     temperature: float | None = None
     calibration_n_bins: int | None = None
+    # Multilabel classification only
+    micro_f1: float | None = None
+    macro_map: float | None = None
 
     def to_row(self) -> dict[str, Any]:
         """Convert to a flat dictionary suitable for CSV/DataFrame export."""

@@ -102,7 +102,7 @@ def test_episode_results_do_not_depend_on_the_feature_scale(shots: int) -> None:
             FeatureSplit(test.features[:0], test.labels[:0]),
             FeatureSplit(test.features * scale, test.labels),
         )
-        metric, _, _, c, calibration = evaluate_few_shot_episode(
+        metric, _, _, c, calibration, _ = evaluate_few_shot_episode(
             episode, [1e-2, 1.0, 1e2], CPU_CFG, shots=shots, episode_seed=0
         )
         return metric, c, calibration["ece"]

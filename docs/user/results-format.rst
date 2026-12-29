@@ -109,9 +109,9 @@ Column                 Description
 ``pool``               Token pooling mode when recorded by the model (for example
                        ``mean``, ``cls``, or ``both``); empty otherwise.
 ``fw_iou``             Frequency-weighted IoU (segmentation only).
-``precision``          Macro precision (segmentation only).
-``recall``             Macro recall (segmentation only).
-``f1``                 Macro F1 (segmentation only).
+``precision``          Macro precision (segmentation and classification).
+``recall``             Macro recall (segmentation and classification); balanced accuracy on single-label rows.
+``f1``                 Macro F1 (segmentation and classification).
 ``ece``                Expected calibration error (classification only).
 ``rms_ce``             Root-mean-square calibration error (classification only).
 ``mce``                Maximum calibration error (classification only).
@@ -120,7 +120,11 @@ Column                 Description
 ``mce_ts``             Post-temperature-scaling MCE (linear probe with ``temp_scale``).
 ``temperature``        Fitted temperature-scaling scalar (linear probe with ``temp_scale``).
 ``calibration_n_bins`` Number of histogram bins used for calibration metrics.
+``micro_f1``           Micro F1 at a 0.5 threshold (multilabel classification only).
+``macro_map``          Macro-averaged average precision (multilabel classification only).
 ====================== ============================================================
+
+Classification macro scores average over the classes with at least one test example. Multilabel precision, recall, and F1 threshold probabilities at 0.5. These scores have no confidence interval, and ``C`` is still selected by ``metric_name``. Rows written before these scores were added leave them empty; ``--resume`` skips those rows, so use ``--no-resume`` or a new output directory to fill them.
 
 Few-shot rows add ``shots`` (examples per class) and ``episode_seed``, both part of their resume key.
 

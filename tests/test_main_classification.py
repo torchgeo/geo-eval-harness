@@ -95,6 +95,7 @@ class TestClassificationRun:
         assert row["dataset"] == "m-eurosat"
         assert (row["metric_value"], row["ci_lower"], row["ci_upper"]) == (0.5, 0.45, 0.55)
         assert row["ece"] == 0.05
+        assert (row["precision"], row["recall"], row["f1"]) == (0.4, 0.45, 0.42)
         resolved, preset = resolve_run_config(cfg, "m-eurosat")
         assert row["model"] == preset.target
         assert row["name"] == preset.name
@@ -131,6 +132,7 @@ class TestClassificationRun:
         row = df.iloc[0]
         assert (row["metric_value"], row["ci_lower"], row["ci_upper"]) == (0.5, 0.45, 0.55)
         assert row["ece"] == 0.05
+        assert (row["precision"], row["recall"], row["f1"]) == (0.4, 0.45, 0.42)
         assert row["config_hash"] == _hash_for(cfg)
 
     @pytest.mark.parametrize(
@@ -193,7 +195,7 @@ def test_device_resolution_and_resume(
         ) as embed,
         mock.patch(
             "geo_eval_harness.main.evaluate_knn",
-            return_value=(0.5, 0.45, 0.55, {"ece": 0.05, "rms_ce": 0.07, "mce": 0.1}, 6),
+            return_value=(0.5, 0.45, 0.55, {"ece": 0.05, "rms_ce": 0.07, "mce": 0.1}, 6, {}),
         ),
     ):
         main(cfg)
@@ -354,6 +356,7 @@ class TestResume:
                 0.1,
                 {"ece": 0.04, "rms_ce": 0.06, "mce": 0.09},
                 {"ece_ts": 0.04, "rms_ce_ts": 0.06, "mce_ts": 0.09, "temperature": 0.8},
+                {"precision": 0.4, "recall": 0.45, "f1": 0.42},
             ),
         ) as linear_mock:
             main(cfg)
