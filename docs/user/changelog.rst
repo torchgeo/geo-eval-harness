@@ -4,6 +4,8 @@ Changelog
 Unreleased
 ----------
 
+* Add the ``openaerial_sar_l`` Sentinel-1 image encoder.
+
 * The ViT neck's max-pool level covers the last row and column of odd token grids such as CROMA's 15×15, ``lora_last_blocks`` counts a Clay or CROMA attention and feed-forward pair as one block, ``cache_dtype: float32`` features stay float32 under ``amp: fp16``, and segmentation training skips batches without labeled pixels. Resume hashes are unchanged, so delete the affected result rows to recompute them.
 
 * Standalone ``profile`` JSON reports the fixed normalization policy that wrappers such as ImageStats and OlmoEarth apply.

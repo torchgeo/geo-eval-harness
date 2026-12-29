@@ -1,0 +1,5 @@
+name: openaerial_sar_l
+target: geo_eval_harness.models.OpenAerialSARLargeBench
+flops_band_config: all
+kwargs:
+  pretrained: true

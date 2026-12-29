@@ -64,6 +64,11 @@ OlmoEarth
 
 .. autoclass:: OlmoEarthBenchModel
 
+OpenAerial-SAR-L
+^^^^^^^^^^^^^^^^
+
+.. autoclass:: OpenAerialSARLargeBench
+
 AnySat
 ^^^^^^
 

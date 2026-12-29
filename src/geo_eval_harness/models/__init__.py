@@ -11,6 +11,7 @@ from .image_stats import ImageStatsBench
 from .interface import BenchModel
 from .mmearth import MMEarthBench
 from .olmoearth import OlmoEarthBenchModel
+from .openaerial_sar_l import OpenAerialSARLargeBench
 from .ramen import RamenBench
 from .rcf import RCFBench, RCFModelSettings
 from .sam3 import SAM3Encoder
@@ -67,6 +68,7 @@ __all__: list[str] = [
     "NeckedHead",
     "NormalizationStrategy",
     "OlmoEarthBenchModel",
+    "OpenAerialSARLargeBench",
     "PatchLinearHead",
     "RCFBench",
     "RCFModelSettings",
