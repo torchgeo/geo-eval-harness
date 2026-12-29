@@ -172,7 +172,7 @@ _TERRAMIND_MODALITY_KEYS = {
 _TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.S2_TCI}
 # Sentinel-1 modalities are pretrained on sigma0 in dB.  ``InputUnit`` has no SAR scale,
 # so these inputs are converted per band from the declared ``BandSpec.unit``.
-_TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
+TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
 _SAR_SENSORS = ("s1", "sar")
 
 
@@ -545,7 +545,7 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
                 f"Unsupported TerraMind modality {modality!r}; "
                 f"expected one of {sorted(TERRAMIND_MODALITY_BANDS)}."
             )
-        preferred = _SAR_SENSORS if modality in _TERRAMIND_SAR_MODALITIES else ("s2",)
+        preferred = _SAR_SENSORS if modality in TERRAMIND_SAR_MODALITIES else ("s2",)
         indices, selected = select_src_bands(
             bands, list(modality_bands), preferred_sensors=preferred
         )
@@ -572,7 +572,7 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
         )
 
         key = _TERRAMIND_MODALITY_KEYS[self.modality]
-        if self.modality in _TERRAMIND_SAR_MODALITIES:
+        if self.modality in TERRAMIND_SAR_MODALITIES:
             to_native = sar_db_converter(self.bands, self._band_indices)
         else:
             src = detect_input_unit([self.bands[i] for i in self._band_indices])

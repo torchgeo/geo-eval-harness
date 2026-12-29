@@ -5,7 +5,7 @@ from typing import Literal, Self
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from ..datasets import list_datasets
-from .presets import ModelPreset, load_model_preset, merge_settings
+from .presets import ModelPreset, load_model_preset, merge_settings, require_lora_targets
 from .schema import (
     Device,
     ModelConfig,
@@ -183,11 +183,6 @@ class FlopsConfig(StrictModel):
                 f"segmentation.band_configs {sorted(extra)} must be a subset of "
                 f"input.band_configs {effective.input.band_configs}"
             )
-        probe = effective.segmentation.probe
-        if probe.lora_rank is not None and probe.lora_target_modules is None:
-            raise ValueError(
-                "segmentation.probe.lora_rank requires segmentation.probe.lora_target_modules; "
-                f"{preset.name!r} does not define LoRA target modules"
-            )
+        require_lora_targets(effective.segmentation.probe, preset)
         preset_input = preset.input.model_copy(update={"image_size": effective.input.image_size})
         return effective, preset.model_copy(update={"input": preset_input})

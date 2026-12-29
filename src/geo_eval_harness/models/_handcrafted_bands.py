@@ -7,7 +7,7 @@ import torch
 
 from geo_eval_harness.bands import BandSpec
 
-from ._band_mapping import ELEVATION_SENSORS, SAR_SENSORS, canonical_band_name, resolve_src_indices
+from ._band_mapping import NON_OPTICAL_SENSORS, canonical_band_name, resolve_src_indices
 from ._input_units import InputUnit, to_reflectance
 
 EPS = 1e-6
@@ -18,7 +18,6 @@ INDEX_ROLES = {
     "nbr": ("nir", "swir2"),
 }
 _OPTICAL_SENSORS = {"s2", "landsat", "aerial", "planet", "worldview"}
-_NON_OPTICAL_SENSORS = SAR_SENSORS | ELEVATION_SENSORS
 
 
 @dataclass(frozen=True)
@@ -102,7 +101,7 @@ def normalized_difference(first: torch.Tensor, second: torch.Tensor) -> torch.Te
 
 def _optical(band: BandSpec) -> bool:
     sensor = band.sensor.lower()
-    return sensor not in _NON_OPTICAL_SENSORS and (
+    return sensor not in NON_OPTICAL_SENSORS and (
         sensor in _OPTICAL_SENSORS or band.wavelength_um is not None
     )
 

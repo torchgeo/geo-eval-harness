@@ -13,7 +13,7 @@ import torch
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.errors import UnsupportedNormalizationError
 
-from ._band_mapping import ELEVATION_SENSORS, SAR_ORBIT_SENSORS
+from ._band_mapping import NON_OPTICAL_SENSORS
 
 # ESA's L1C TCI saturates at 255 for DN 3558 (reflectance 0.3558):
 # https://sentinel.esa.int/web/sentinel/user-guides/sentinel-2-msi/definitions
@@ -23,8 +23,6 @@ _S2_TCI_SATURATION_DN = 3558.0
 # https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products
 _LANDSAT_C2_L2_SCALE = 0.0000275
 _LANDSAT_C2_L2_OFFSET = -0.2
-
-_NON_OPTICAL_SENSORS = SAR_ORBIT_SENSORS | ELEVATION_SENSORS
 
 
 class InputUnit(StrEnum):
@@ -76,7 +74,7 @@ def _detect_band_group_unit(bands: list[BandSpec]) -> InputUnit:
     non_optical = [
         (b.sensor, b.name, b.unit)
         for b in bands
-        if b.sensor.lower() in _NON_OPTICAL_SENSORS or b.unit in ("db", "linear_power")
+        if b.sensor.lower() in NON_OPTICAL_SENSORS or b.unit in ("db", "linear_power")
     ]
     if non_optical:
         raise UnsupportedNormalizationError(

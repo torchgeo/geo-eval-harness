@@ -39,12 +39,9 @@ from geo_eval_harness.model_profile import (
     _count_params,
     measure_profile,
 )
-from geo_eval_harness.models._band_mapping import (
-    ELEVATION_SENSORS,
-    SAR_ORBIT_SENSORS,
-    is_ordered_rgb,
-)
+from geo_eval_harness.models._band_mapping import NON_OPTICAL_SENSORS, is_ordered_rgb
 from geo_eval_harness.models.interface import BenchModel
+from geo_eval_harness.models.terratorch_models import TERRAMIND_SAR_MODALITIES
 from geo_eval_harness.results import append_rows_atomic
 
 warnings.filterwarnings("ignore", message="Dataset has no geotransform", category=UserWarning)
@@ -53,7 +50,6 @@ logger = logging.getLogger(__name__)
 
 # TerraMind's modality selects its tokenizer, band table, and normalization.
 _MODALITY_FOR_BAND_CONFIG = {"rgb": "RGB", "s2": "S2L2A"}
-_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
 
 # Appending rows with other names or another order rewrites an existing compute_cost.csv.
 _COLUMNS = (
@@ -129,8 +125,8 @@ def _expected_terramind_modality(
     """Return the TerraMind modality compatible with ``band_config`` and ``band_specs``."""
     if band_config in _MODALITY_FOR_BAND_CONFIG:
         return _MODALITY_FOR_BAND_CONFIG[band_config]
-    if all(spec.sensor in SAR_ORBIT_SENSORS | ELEVATION_SENSORS for spec in band_specs):
-        return declared if declared in _SAR_MODALITIES else "S1GRD"
+    if all(spec.sensor in NON_OPTICAL_SENSORS for spec in band_specs):
+        return declared if declared in TERRAMIND_SAR_MODALITIES else "S1GRD"
     return "RGB" if is_ordered_rgb(band_specs) else "S2L2A"
 
 

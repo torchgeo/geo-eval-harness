@@ -110,6 +110,15 @@ def load_model_preset(selection: ModelConfig, *, seed: int = 0) -> ModelPreset:
     return preset.model_copy(update={"kwargs": kwargs})
 
 
+def require_lora_targets(segmentation: SegmentationConfig, preset: ModelPreset) -> None:
+    """Reject LoRA settings that neither the config nor ``preset`` gives target modules."""
+    if segmentation.adaptation is Adaptation.LORA and segmentation.lora_target_modules is None:
+        raise ValueError(
+            f"lora_rank requires lora_target_modules; "
+            f"{preset.name!r} does not define LoRA target modules"
+        )
+
+
 def resolve_run_config(config: RunConfig, dataset: str) -> tuple[RunConfig, ModelPreset]:
     """Resolve preset and dataset defaults beneath explicitly supplied settings."""
     preset = load_model_preset(config.model, seed=config.runtime.seed).for_dataset(dataset)
@@ -119,12 +128,7 @@ def resolve_run_config(config: RunConfig, dataset: str) -> tuple[RunConfig, Mode
         for key in ("input", "classification", "segmentation")
     }
     effective = RunConfig.model_validate(merge_settings(defaults, config.model_dump_yaml()))
-    segmentation = effective.segmentation
-    if segmentation.adaptation is Adaptation.LORA and segmentation.lora_target_modules is None:
-        raise ValueError(
-            f"segmentation.lora_rank requires segmentation.lora_target_modules; "
-            f"{preset.name!r} does not define LoRA target modules"
-        )
+    require_lora_targets(effective.segmentation, preset)
     return effective, preset.model_copy(update={"input": effective.input})
 
 
