@@ -34,6 +34,11 @@ _BAND_ALIASES: dict[str, str] = {
     spelling: name for name, others in _BAND_SPELLINGS.items() for spelling in (name, *others)
 }
 
+# Wavelength windows (micrometers) identify RGB despite names such as "red" and "b04".
+_BLUE_UM = (0.45, 0.515)
+_GREEN_UM = (0.515, 0.60)
+_RED_UM = (0.60, 0.70)
+
 #: Sentinel-2A MSI center wavelengths in micrometers, from ESA's spectral response data.
 #: Used when a band has no wavelength_um; values for other sensors are approximate.
 S2_WAVELENGTHS_UM: dict[str, float] = {
@@ -109,6 +114,42 @@ def band_wavelength_um(band: BandSpec) -> float | None:
 def is_ordered_rgb(bands: list[BandSpec]) -> bool:
     """Whether ``bands`` are exactly red, green, and blue, in that order."""
     return [canonical_band_name(b.name) for b in bands] == ["red", "green", "blue"]
+
+
+def _rgb_indices(bands: list[BandSpec], candidates: list[int]) -> list[int] | None:
+    """Return the red, green, and blue indices among ``candidates`` if each window has one band."""
+    windows = (_RED_UM, _GREEN_UM, _BLUE_UM)
+    matches: list[list[int]] = [[], [], []]
+    for i in candidates:
+        wavelength = bands[i].wavelength_um
+        if wavelength is None:
+            continue
+        for found, (lo, hi) in zip(matches, windows, strict=True):
+            if lo <= wavelength < hi:
+                found.append(i)
+    if any(len(found) != 1 for found in matches):
+        return None
+    return [found[0] for found in matches]
+
+
+def rgb_first_permutation(bands: list[BandSpec]) -> list[int] | None:
+    """Return a channel permutation with red/green/blue moved to the front.
+
+    The triplet must be the only band in each red/green/blue wavelength window. When several
+    sensors each carry one, such as Planet and Sentinel-2 in DynamicEarthNet, the first sensor in
+    band order supplies it. ``None`` if no single triplet exists -- e.g. a SAR-only band set, or
+    WorldView-3 whose yellow band shares the red window.
+    """
+    sensors = dict.fromkeys(band.sensor for band in bands)
+    groups = [
+        list(range(len(bands))),
+        *([i for i, band in enumerate(bands) if band.sensor == sensor] for sensor in sensors),
+    ]
+    for group in groups:
+        rgb_idx = _rgb_indices(bands, group)
+        if rgb_idx is not None:
+            return rgb_idx + [i for i in range(len(bands)) if i not in rgb_idx]
+    return None
 
 
 def hls_band_specs(bands: list[BandSpec]) -> list[BandSpec]:

@@ -676,6 +676,37 @@ def test_resnet_can_convert_to_reflectance_before_skipping_weight_scale(
     assert torch.allclose(normalized[0, :, 0, 0], expected)
 
 
+@pytest.mark.parametrize(("in_chans", "expected"), [(3, [3.0, 2.0, 1.0]), (7, [1.0, 2.0, 3.0])])
+def test_only_rgb_checkpoints_read_red_first(
+    monkeypatch: pytest.MonkeyPatch, in_chans: int, expected: list[float]
+) -> None:
+    import geo_eval_harness.models.torchgeo_models as tg_models
+
+    class _TinyResNet(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.conv1 = nn.Conv2d(in_chans, 4, 1)
+            self.fc = nn.Identity()
+
+    monkeypatch.setattr(
+        tg_models, "_resolve_torchgeo_factory", lambda _name: lambda weights: _TinyResNet()
+    )
+    monkeypatch.setattr(
+        tg_models,
+        "_resolve_torchgeo_weights",
+        lambda *_: SimpleNamespace(transforms=None, meta={"in_chans": in_chans}),
+    )
+    bgr = [
+        replace(band, wavelength_um=wavelength)
+        for band, wavelength in zip(_rgb_bands()[::-1], (0.49, 0.56, 0.665), strict=True)
+    ]
+    model = TorchGeoResNetBench(bands=bgr, normalization="identity")
+
+    out = model.normalize_inputs(torch.tensor([1.0, 2.0, 3.0]).view(1, 3, 1, 1))
+
+    assert out.flatten().tolist() == expected
+
+
 @pytest.mark.parametrize(
     ("dataset_cls", "value"), [(MEurosat, 5000.0), (MSo2Sat, 0.5), (RESISC45, 127.5)]
 )
