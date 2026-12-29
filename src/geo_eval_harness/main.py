@@ -167,8 +167,8 @@ def evaluate_knn(
     """Evaluate KNN, using the label shape to select single-label or multilabel scoring.
 
     Returns:
-        Primary metric and bootstrap bounds, calibration (ECE/RMS-CE/MCE), bin count, and the
-        secondary :func:`classification_scores`. The default bin count is ``n_neighbors + 1``.
+        Primary metric and bootstrap bounds, calibration (ECE/RMS-CE/MCE), bin count, and
+        secondary scores. The default bin count is ``n_neighbors + 1``.
     """
     x_train, y_train = train.features, train.labels
     x_test, y_test = test.features, test.labels
@@ -312,8 +312,8 @@ def fit_and_score_logistic(
     """Fit a probe with ``c`` and score the test split; 2-D labels select multilabel scoring.
 
     Returns:
-        The fitted probe, the primary metric with its bootstrap bounds, raw calibration, and the
-        secondary :func:`classification_scores`.
+        The fitted probe, the primary metric with its bootstrap bounds, raw calibration, and
+        secondary scores.
 
     Raises:
         LinearProbeDivergedError: If the probe produces non-finite test scores.
@@ -367,8 +367,8 @@ def evaluate_logistic(
     The label shape selects single-label or multilabel scoring.
 
     Returns:
-        Primary metric and bootstrap bounds, selected ``C``, raw and scaled calibration, and the
-        secondary :func:`classification_scores`.
+        Primary metric and bootstrap bounds, selected ``C``, raw and scaled calibration, and
+        secondary scores.
         Scaled calibration includes the fitted temperature.
         Its values are ``None`` when scaling is disabled or ``merge_val`` is true.
     """
@@ -890,8 +890,8 @@ def evaluate_few_shot_episode(
     on the training rows of each probe, so held-out examples do not leak into C selection.
 
     Returns:
-        Accuracy and bootstrap bounds, the C used, raw calibration, and the secondary
-        :func:`classification_scores`.
+        Accuracy and bootstrap bounds, the C used, raw calibration, and secondary
+        scores.
     """
     if shots == 1:
         c = cfg.classification.few_shot.c
