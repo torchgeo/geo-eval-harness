@@ -11,11 +11,12 @@ from geo_eval_harness.config.presets import (
     ModelPreset,
     build_model,
     load_model_preset,
+    load_preset_yaml,
     resolve_run_config,
 )
 from geo_eval_harness.config.profile import ProfileConfig, resolve_profile_config
 from geo_eval_harness.config.run import RunConfig
-from geo_eval_harness.config.schema import ModelConfig, load_yaml
+from geo_eval_harness.config.schema import ModelConfig
 from geo_eval_harness.models.torchgeo_models import TorchGeoScaleMAEBench
 
 
@@ -42,7 +43,7 @@ def test_packaged_preset_is_typed_and_omits_schema_defaults(name: str) -> None:
         linear = settings.classification.linear
         assert (linear.c_log10_start, linear.c_log10_stop, linear.c_count) == (-6.0, 4.0, 40)
 
-    raw = load_yaml(model_config_path(name))
+    raw = load_preset_yaml(name)
     preset = ModelPreset.model_validate(raw)
     expected = preset.model_dump(mode="json", exclude_defaults=True)
     if preset.dataset_overrides:
@@ -122,6 +123,20 @@ def test_preset_layers_do_not_override_an_explicit_empty_selection() -> None:
     assert explicit.model_dump_yaml()["input"] == {"image_size": None}
 
 
+@pytest.mark.parametrize("name", sorted(n for n in list_model_configs() if "_s2rgb_satlas_" in n))
+def test_satlas_rgb_presets_use_dataset_statistics_on_sar(name: str) -> None:
+    for dataset in (
+        "sen1floods11-s1",
+        "kuro_siwo",
+        "eurosat-sar",
+        "eurosat-sar-spatial",
+        "bright-post-sar",
+        "openearthmap-sar",
+    ):
+        config = RunConfig(model=ModelConfig(name=name), datasets=[dataset])
+        assert resolve_run_config(config, dataset)[0].input.normalization == "dataset"
+
+
 def test_custom_model_keeps_constructor_options_separate() -> None:
     selection = ModelConfig(
         name="custom",
@@ -168,6 +183,15 @@ def test_model_dataset_overrides_are_isolated_and_fall_back() -> None:
     )
     assert not eurosat.dataset_overrides
     assert model_cfg.input.image_size == 224
+
+
+def test_shared_dataset_overrides_merge_with_the_presets_own() -> None:
+    base, cls = (
+        load_model_preset(ModelConfig(name=name)).for_dataset("treesatai")
+        for name in ("torchgeo/scalemae_large_fmow", "torchgeo/scalemae_large_fmow_cls")
+    )
+    assert cls.kwargs == {**base.kwargs, "pool": "cls"}
+    assert cls.input == base.input
 
 
 @pytest.mark.parametrize("image_size", [None, 96])

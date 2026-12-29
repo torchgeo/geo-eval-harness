@@ -13,7 +13,7 @@ from geo_eval_harness.datasets.base import BandSpec
 from ._band_mapping import hls_band_specs, select_src_bands
 from ._image_size import resize_to_square
 from ._input_units import InputUnit, convert_unit, detect_input_unit, sar_db_converter
-from ._normalization import NormalizationStrategy
+from ._normalization import NormalizationStrategy, build_model_native_normalizer
 from ._optional import TERRATORCH_INSTALL, require_package
 from ._pooling import VALID_MODES, pool_tokens
 from .interface import BenchModel
@@ -169,10 +169,10 @@ _TERRAMIND_MODALITY_KEYS = {
     "S1GRD": "untok_sen1grd@224",
     "S1RTC": "untok_sen1rtc@224",
 }
-_TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.UINT8}
+_TERRAMIND_NATIVE_UNITS = {"S2L2A": InputUnit.S2_DN, "RGB": InputUnit.S2_TCI}
 # Sentinel-1 modalities are pretrained on sigma0 in dB.  ``InputUnit`` has no SAR scale,
 # so these inputs are converted per band from the declared ``BandSpec.unit``.
-_TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
+TERRAMIND_SAR_MODALITIES = frozenset({"S1GRD", "S1RTC"})
 _SAR_SENSORS = ("s1", "sar")
 
 
@@ -223,10 +223,16 @@ class _TerraTorchBench(BenchModel):
         pool: str = "mean",
         **kwargs: Any,
     ) -> None:
+        # BenchModel's model_native normalizer would require one input unit across all bands,
+        # including the ones the backbone never reads.
+        native = kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE
+        self.handles_own_normalization = native
         super().__init__(bands=bands, **kwargs)
         if pool not in VALID_MODES:
             raise ValueError(f"pool={pool!r} not in {VALID_MODES}")
         self._band_indices = band_indices
+        if native:
+            self._normalizer = self._native_normalizer()
         self.target_size = target_size
         self.pool = pool
         self.backbone = _build_backbone(self.backbone_name, **(backbone_kwargs or {}))
@@ -236,13 +242,24 @@ class _TerraTorchBench(BenchModel):
         for p in self.backbone.parameters():
             p.requires_grad_(False)
 
+    def _native_normalizer(self) -> Callable[[torch.Tensor], torch.Tensor]:
+        """Build the ``model_native`` normalizer from the units of the selected bands."""
+        return build_model_native_normalizer(
+            [self.bands[i] for i in self._band_indices],
+            self.expected_input_unit,
+            self.pretrain_mean,
+            self.pretrain_std,
+        )
+
     def enable_full_finetune(self) -> None:
         """Make the backbone trainable again; weights the backbone itself freezes stay frozen."""
         for p in self._trainable_before_freeze:
             p.requires_grad_(True)
 
     def _encode(
-        self, x: torch.Tensor
+        self,
+        x: torch.Tensor,
+        input_size: tuple[int, ...],  # noqa: ARG002 - (H, W) before the resize to target_size
     ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]:
         return self.backbone(x)
 
@@ -254,7 +271,7 @@ class _TerraTorchBench(BenchModel):
                 f"{len(self.bands)} bands."
             )
         x = resize_to_square(images[:, self._band_indices], self.target_size)
-        return _reduce_to_vec(self._encode(x), pool=self.pool)
+        return _reduce_to_vec(self._encode(x, images.shape[-2:]), pool=self.pool)
 
 
 class TerraTorchPrithviBench(_TerraTorchBench):
@@ -311,6 +328,15 @@ class TerraTorchPrithviBench(_TerraTorchBench):
         )
         self.model_bands = selected
 
+    @override
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the input extent, less the remainder Prithvi's patch embedding drops."""
+        if self.target_size is not None:
+            return input_h, input_w
+        patch_embed: Any = self.backbone.patch_embed
+        ph, pw = patch_embed.patch_size[-2:]
+        return input_h // ph * ph, input_w // pw * pw
+
 
 class TerraTorchClayBench(_TerraTorchBench):
     """Clay v1 Base or v1.5 Large, conditioned on per-band ``waves`` (µm) and ``gsd``.
@@ -321,7 +347,7 @@ class TerraTorchClayBench(_TerraTorchBench):
     ``nir08`` band. A dataset without optical bands feeds Clay v1.5 its Sentinel-1 VV/VH in dB
     (pseudo-wavelengths 3.5 and 4.0 um). ``gsd`` defaults to Clay's nominal GSD for the
     dataset's sensor, multiplied by ``gsd_scale`` when the pipeline resized the tiles; pass
-    ``gsd`` for another native resolution. The
+    ``gsd`` for another native resolution. The resize to ``target_size`` scales it too. The
     encoder's positional grid follows ``target_size`` with its pretrained 8-pixel stride.
 
     Args:
@@ -414,6 +440,7 @@ class TerraTorchClayBench(_TerraTorchBench):
                     f"Clay Sentinel-1 input needs VV/VH bands that all declare unit 'db' or "
                     f"'linear_power', or all no unit; got {sorted(map(str, units))}."
                 ) from None
+        self._sar = sar
         self.backbone_name = backbone_name
         # model_native normalizes dataset channels before band selection.
         # Unused channels keep mean 0 / std 1 until selection drops them.
@@ -436,19 +463,6 @@ class TerraTorchClayBench(_TerraTorchBench):
             backbone_kwargs=backbone_kwargs,
             **kwargs,
         )
-        self._sar = sar
-        if sar and self.normalization is NormalizationStrategy.MODEL_NATIVE:
-            # Convert linear power to dB, then standardize with Clay's Sentinel-1 statistics.
-            to_db = sar_db_converter(self.bands, indices)
-            n = len(self.bands)
-            mean_t = torch.tensor(self.pretrain_mean).view(1, n, 1, 1)
-            std_t = torch.tensor(self.pretrain_std).view(1, n, 1, 1)
-
-            def _clay_s1_normalize(x: torch.Tensor) -> torch.Tensor:
-                x = to_db(x)
-                return (x - mean_t.to(x.device, x.dtype)) / std_t.to(x.device, x.dtype)
-
-            self._normalizer = _clay_s1_normalize
         if gsd is None:
             sensor = bands[indices[0]].sensor
             if sensor not in _CLAY_SENSOR_GSD_M:
@@ -466,8 +480,31 @@ class TerraTorchClayBench(_TerraTorchBench):
         )
 
     @override
-    def _encode(self, x: torch.Tensor) -> torch.Tensor:
-        return self.backbone(x, waves=self._clay_waves.to(x.device), gsd=self.gsd)
+    def _native_normalizer(self) -> Callable[[torch.Tensor], torch.Tensor]:
+        if not self._sar:
+            return super()._native_normalizer()
+        # Convert linear power to dB, then standardize with Clay's Sentinel-1 statistics.
+        to_db = sar_db_converter(self.bands, self._band_indices)
+        n = len(self.bands)
+        mean_t = torch.tensor(self.pretrain_mean).view(1, n, 1, 1)
+        std_t = torch.tensor(self.pretrain_std).view(1, n, 1, 1)
+
+        def _f(x: torch.Tensor) -> torch.Tensor:
+            x = to_db(x)
+            return (x - mean_t.to(x.device, x.dtype)) / std_t.to(x.device, x.dtype)
+
+        return _f
+
+    @override
+    def _encode(self, x: torch.Tensor, input_size: tuple[int, ...]) -> torch.Tensor:
+        height, width = input_size
+        if input_size != x.shape[-2:] and height != width:
+            raise ValueError(
+                f"TerraTorchClayBench cannot give {height}x{width} inputs resized to "
+                f"{self.target_size} px one ground resolution."
+            )
+        gsd = self.gsd * (height / x.shape[-2])
+        return self.backbone(x, waves=self._clay_waves.to(x.device), gsd=gsd)
 
 
 class TerraTorchTerraMindBench(_TerraTorchBench):
@@ -508,7 +545,7 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
                 f"Unsupported TerraMind modality {modality!r}; "
                 f"expected one of {sorted(TERRAMIND_MODALITY_BANDS)}."
             )
-        preferred = _SAR_SENSORS if modality in _TERRAMIND_SAR_MODALITIES else ("s2",)
+        preferred = _SAR_SENSORS if modality in TERRAMIND_SAR_MODALITIES else ("s2",)
         indices, selected = select_src_bands(
             bands, list(modality_bands), preferred_sensors=preferred
         )
@@ -516,6 +553,8 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
         if len(selected) < len(modality_bands):
             backbone_kwargs["bands"] = {modality: [modality_bands[name] for name in selected]}
         self.backbone_name = backbone_name
+        self.modality = modality
+        self.model_bands = selected
         super().__init__(
             bands=bands,
             band_indices=indices,
@@ -523,12 +562,9 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
             backbone_kwargs=backbone_kwargs,
             **kwargs,
         )
-        self.modality = modality
-        self.model_bands = selected
-        if self.normalization is NormalizationStrategy.MODEL_NATIVE:
-            self._normalizer = self._pretrain_normalizer()
 
-    def _pretrain_normalizer(self) -> Callable[[torch.Tensor], torch.Tensor]:
+    @override
+    def _native_normalizer(self) -> Callable[[torch.Tensor], torch.Tensor]:
         """z-score with TerraMind's per-modality pretraining statistics."""
         from terratorch.models.backbones.terramind.model.terramind_register import (
             v1_pretraining_mean,
@@ -536,10 +572,10 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
         )
 
         key = _TERRAMIND_MODALITY_KEYS[self.modality]
-        if self.modality in _TERRAMIND_SAR_MODALITIES:
+        if self.modality in TERRAMIND_SAR_MODALITIES:
             to_native = sar_db_converter(self.bands, self._band_indices)
         else:
-            src = detect_input_unit(self.bands)
+            src = detect_input_unit([self.bands[i] for i in self._band_indices])
             native = _TERRAMIND_NATIVE_UNITS[self.modality]
 
             def to_native(x: torch.Tensor) -> torch.Tensor:
@@ -562,6 +598,8 @@ class TerraTorchTerraMindBench(_TerraTorchBench):
 
     @override
     def _encode(
-        self, x: torch.Tensor
+        self,
+        x: torch.Tensor,
+        input_size: tuple[int, ...],
     ) -> torch.Tensor | list[torch.Tensor] | tuple[torch.Tensor, ...]:
         return self.backbone({self.modality: x})

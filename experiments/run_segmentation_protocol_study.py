@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from _seg_sweep_common import (
+    INPUT_PROTOCOL_ARGS,
     BaseGpuRunner,
     Model,
     RunnerConfig,
@@ -125,6 +126,7 @@ def study_metadata(root: Path, seed: int) -> dict[str, object]:
         "head_type": "fpn",
         "image_size": 224,
         "normalization": "bandspec_zscore",
+        "interpolation": "bilinear",
         "partition": "default",
         "seed": seed,
         "cache_features": True,
@@ -245,6 +247,7 @@ class StudyRunner(BaseGpuRunner):
             job.dataset.bands,
             "--image-size",
             "224",
+            *INPUT_PROTOCOL_ARGS,
             "--batch-size",
             str(loader_batch),
             "--workers",

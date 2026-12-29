@@ -42,7 +42,12 @@ from geo_eval_harness.bands import BandCompatibilityError
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import verify_checksums
 
-from ._band_mapping import ELEVATION_SENSORS, SAR_ORBIT_SENSORS, canonical_band_name
+from ._band_mapping import (
+    ELEVATION_SENSORS,
+    SAR_ORBIT_SENSORS,
+    canonical_band_name,
+    sar_polarization,
+)
 from ._normalization import NormalizationStrategy
 from .interface import BenchModel
 
@@ -133,6 +138,10 @@ def upstream_band_name(band: BandSpec) -> str:
     name = canonical_band_name(band.name)
     if band.sensor == "s2" and name in _S2_CODES:
         return _S2_CODES[name]
+    if band.sensor in SAR_ORBIT_SENSORS:
+        pol = sar_polarization(band).upper()
+        if pol in _SAR_BANDS:
+            return pol
     return _OPTICAL_CODES.get(name, name).upper()
 
 
@@ -148,8 +157,9 @@ def _is_sar(name: str) -> bool:
 class _Adapter:
     """Map one specialist's training bands onto the available bands, as upstream does."""
 
-    def __init__(self, available: list[str]) -> None:
+    def __init__(self, available: list[str], wavelengths: list[float | None]) -> None:
         self.available = available
+        self.wavelengths = wavelengths
         self.cursor = 0
         self.memo: dict[str, Channel] = {}
 
@@ -170,12 +180,9 @@ class _Adapter:
             return self.available.index(band)
         target = WAVELENGTH_NM.get(band)
         if target is not None:
-            wavelengths = [WAVELENGTH_NM.get(b) for b in self.available]
-            if target in wavelengths:
-                return wavelengths.index(target)
             same = [
                 (abs(wl - target), i)
-                for i, (b, wl) in enumerate(zip(self.available, wavelengths, strict=True))
+                for i, (b, wl) in enumerate(zip(self.available, self.wavelengths, strict=True))
                 if wl is not None and not _is_sar(b)
             ]
             if same:
@@ -201,6 +208,11 @@ def plan_views(bands: list[BandSpec], specialists: list[Specialist]) -> list[Vie
     # Upstream reads optical bands first, then SAR bands.
     order = sorted(used, key=lambda i: bands[i].sensor in SAR_ORBIT_SENSORS or _is_sar(names[i]))
     available = [canonical_upstream_band(names[i]) for i in order]
+    declared = [bands[i].wavelength_um for i in order]
+    wavelengths = [
+        WAVELENGTH_NM.get(name, None if um is None else um * 1000)
+        for name, um in zip(available, declared, strict=True)
+    ]
 
     def to_input(channel: Channel) -> Channel:
         if isinstance(channel, int):
@@ -210,7 +222,7 @@ def plan_views(bands: list[BandSpec], specialists: list[Specialist]) -> list[Vie
 
     views = []
     for i, spec in enumerate(specialists):
-        adapter = _Adapter(available)
+        adapter = _Adapter(available, wavelengths)
         channels = [adapter.match(canonical_upstream_band(b)) for b in spec.bands]
         views.append(View(i, tuple(to_input(c) for c in channels)))
     return views

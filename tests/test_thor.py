@@ -116,6 +116,19 @@ def test_presets_keep_the_native_ground_extent_of_resized_tiles(
     assert [next(iter(group.bands.values())).shape[-1] for group in groups] == [64, 32]
 
 
+def test_treesatai_preset_reads_sentinel_bands_on_the_aerial_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(THOR_VARIANTS, "base", TINY)
+    config = RunConfig.model_validate(
+        {"model": {"name": "thor/base", "kwargs": {"pretrained": False}}, "datasets": ["treesatai"]}
+    )
+    _, preset = resolve_run_config(config, "treesatai")
+    bands = get_bench_dataset_class("treesatai").resolve_band_specs(["vv", "vh"])
+    # The loader upsamples S1/S2 to the 304 px aerial grid, so a pixel spans 0.2 m.
+    assert build_model(preset, bands=bands).ground_cover(304) == 60
+
+
 def test_mean_merge_keeps_the_token_width() -> None:
     model = _model(_bands(["b02", "b05"]), merge="mean")
     with torch.no_grad():

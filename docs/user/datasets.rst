@@ -25,7 +25,7 @@ variables like ``GEOBENCH_ROOT``; if you keep data elsewhere, symlink
      - Hugging Face ``calebrob6/geobenchv1-webdataset``
    * - ``geobench_v2``
      - ``data/geobenchv2/<name>/``
-     - Hugging Face ``aialliance/<name>``
+     - Hugging Face (usually ``aialliance/<name>``)
    * - ``eurosat``
      - ``data/eurosat/``
      - torchgeo's ``EuroSAT`` and ``EuroSATSpatial`` downloaders
@@ -222,7 +222,7 @@ The Sentinel-1 rasters mark no data with -9999 (stored wrapped as 55537) in part
 
 ``vv_vh`` is a dummy band: the VV/VH quotient of the dB values truncated to an integer, which is 0 for 97.7% of training pixels and carries almost no information. ``--bands all`` includes it. To leave it out, list the bands by name, for example ``--bands vv,vh`` for Sentinel-1 alone or ``--bands nir,green,blue,red,b02,b03,b04,b08,b05,b06,b07,b8a,b11,b12,b01,b09,vv,vh`` for every other band. It remains available for models that require a third SAR channel.
 
-V2 datasets are stored as ``.tortilla`` files hosted under ``aialliance/<name>`` on the Hugging Face Hub. Each ``.tortilla`` file carries per-sample metadata in a Parquet footer, readable with ``tacoreader.load(path)``. The available columns, such as ``lon``, ``lat``, or ``country``, are defined by the upstream GeoBench V2 release and vary by dataset. Download the selected datasets before running a benchmark, for example with ``geo-eval-harness download geobench_v2 --datasets benv2,burn_scars``.
+V2 datasets are stored as ``.tortilla`` files on the Hugging Face Hub. Most come from ``aialliance/<name>``; ``forestnet`` comes from ``blumenstiel/geobench2-forestnet-clean``. Each ``.tortilla`` file carries per-sample metadata in a Parquet footer, readable with ``tacoreader.load(path)``. The available columns, such as ``lon``, ``lat``, or ``country``, vary by dataset. Download the selected datasets before running a benchmark, for example with ``geo-eval-harness download geobench_v2 --datasets benv2,burn_scars``.
 
 .. note::
 
@@ -236,9 +236,9 @@ V2 datasets are stored as ``.tortilla`` files hosted under ``aialliance/<name>``
      stacked S1 + S2.
    * ``m-so2sat`` (V1) — 8 S1 + 10 S2 bands.
      ``so2sat`` (V2) — 10 S2 + 2 S1 bands stored at reflectance scale.
-   * ``m-forestnet`` (V1) — Landsat-8 6-band uint8.
-     ``forestnet`` (V2) — the same Landsat-8 chips and split, repackaged
-     by GeoBench V2; the only pair here with identical data.
+   * ``m-forestnet`` (V1) uses the GEO-Bench Landsat-8 chips. ``forestnet`` (V2) uses the `clean ForestNet rebuild <https://huggingface.co/datasets/blumenstiel/geobench2-forestnet-clean>`__, which restores north-up imagery without the burned-in loss-region overlay. It retains the labels and split assignments and removes exact duplicates, leaving 4,201 training, 746 validation, and 807 test samples.
+
+To replace an older V2 ForestNet download, run ``geo-eval-harness download forestnet``. This does not change the V1 ``m-forestnet`` files.
 
 GeoBench V2 — segmentation
 --------------------------
@@ -253,7 +253,7 @@ CLI name             #cls   bands notes                                        C
 ``flair2``           13     5     aerial RGB + NIR + elevation                 :class:`~geo_eval_harness.datasets.FLAIR2`
 ``fotw``             3      4     Fields of the World; unknown (3) ignored     :class:`~geo_eval_harness.datasets.FieldsOfTheWorld`
 ``kuro_siwo``        3      3     SAR ``vv`` / ``vh`` + DEM; no-data ignored   :class:`~geo_eval_harness.datasets.KuroSiwo`
-``pastis``           20     16    Sentinel-2 + Sentinel-1 (multi-modal)        :class:`~geo_eval_harness.datasets.PASTIS`
+``pastis``           19     16    Sentinel-2 + Sentinel-1; void (19) ignored   :class:`~geo_eval_harness.datasets.PASTIS`
 ``spacenet2``        2      9     WorldView 8-band + pan                       :class:`~geo_eval_harness.datasets.SpaceNet2`
 ``spacenet7``        2      3                                                  :class:`~geo_eval_harness.datasets.SpaceNet7`
 ==================== ====== ===== ============================================ ==============================================================

@@ -29,6 +29,7 @@ from ._band_mapping import (
     is_ordered_rgb,
     map_to_model_bands,
     resolve_src_indices,
+    rgb_first_permutation,
 )
 from ._fmow import FMOW_RGB_MEAN, FMOW_RGB_STD, FMOW_S2_DN_STATS
 from ._image_size import require_input_size, resize_to_square, validate_fixed_img_size
@@ -36,7 +37,7 @@ from ._input_units import (
     InputUnit,
     convert_unit,
     detect_input_unit,
-    to_reflectance,
+    to_rgb_display_scale,
     to_s2_dn,
 )
 from ._normalization import NormalizationStrategy, build_normalizer
@@ -78,6 +79,7 @@ _DEO_S2_BANDS = [
 # Normalize objects with the same 7 multispectral values: normalize_hr (aerial RGB in
 # reflectance, ~0.4; torchgeo's DEO_SWIN.transforms) for the RGB patch embedding, and
 # normalize_s2 (RGB in raw Sentinel-2 DN, ~1100) for genuine S2 tiles. Both hold fMoW statistics.
+# RGB mode therefore feeds display-scaled imagery (see ``to_rgb_display_scale``).
 _DEO_RGB_MEAN, _DEO_RGB_STD = FMOW_RGB_MEAN, FMOW_RGB_STD
 _DEO_S2_MEAN = tuple(FMOW_S2_DN_STATS[band][0] for band in _DEO_S2_BANDS)
 _DEO_S2_STD = tuple(FMOW_S2_DN_STATS[band][1] for band in _DEO_S2_BANDS)
@@ -247,7 +249,7 @@ class _TorchGeoBackboneBench(BenchModel):
         weights = _resolve_torchgeo_weights(weights_class, weights_member)
         order = checkpoint_band_order(weights.meta) if self.input_conv_path is not None else ()
         native = kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE
-        self.handles_own_normalization = bool(order) and native
+        self.handles_own_normalization |= bool(order) and native
         if self.expected_input_unit is None and self.weights_input_unit is not None:
             self.expected_input_unit = _UNIT_EXPECTED_SOURCE.get(self.weights_input_unit)
         if (
@@ -287,9 +289,12 @@ class _TorchGeoBackboneBench(BenchModel):
         )
         self._dataset_input_unit = (
             detect_input_unit(self.bands)
-            if native and self._weights_target_unit is not None and not order
+            if native
+            and not self.handles_own_normalization
+            and self._weights_target_unit is not None
             else None
         )
+        self._channel_perm: list[int] | slice = slice(None)
         if self.input_conv_path is not None and not order:
             if weights.meta.get("dataset") == "SatlasPretrain" and weights.meta["in_chans"] != 3:
                 raise ValueError(
@@ -297,6 +302,9 @@ class _TorchGeoBackboneBench(BenchModel):
                     "Satlas checkpoints are supported."
                 )
             _adapt_first_conv(self.backbone, self.input_conv_path, len(bands))
+            # RGB checkpoints read red first; other checkpoint layouts keep the dataset order.
+            if weights.meta.get("in_chans") == 3:
+                self._channel_perm = rgb_first_permutation(self.bands) or slice(None)
 
     def _resize(self, images: torch.Tensor) -> torch.Tensor:
         """Bilinearly resize to ``target_size`` when ``auto_resize`` is enabled."""
@@ -319,14 +327,14 @@ class _TorchGeoBackboneBench(BenchModel):
                 super().normalize_inputs(images), self._weights_normalize
             )
         if self.normalization is not NormalizationStrategy.MODEL_NATIVE:
-            return super().normalize_inputs(images)
+            return super().normalize_inputs(images)[:, self._channel_perm]
         if self._weights_target_unit is not None:
             images = convert_unit(
                 images, cast(InputUnit, self._dataset_input_unit), self._weights_target_unit
             )
         if self._weights_normalize is None:
-            return super().normalize_inputs(images)
-        return self._weights_normalize(images)
+            return super().normalize_inputs(images)[:, self._channel_perm]
+        return self._weights_normalize(images[:, self._channel_perm])
 
 
 class TorchGeoResNetBench(_TorchGeoBackboneBench):
@@ -719,6 +727,7 @@ class TorchGeoEarthLocBench(_TorchGeoBackboneBench):
         **_kwargs: Additional keyword arguments forwarded to ``_TorchGeoBackboneBench``.
     """
 
+    input_conv_path = "backbone.conv1"
     weights_input_unit = "uint8_div255"
 
     def __init__(  # noqa: PLR0913 - public YAML options
@@ -741,8 +750,6 @@ class TorchGeoEarthLocBench(_TorchGeoBackboneBench):
             target_size=target_size,
             **_kwargs,
         )
-        # Non-RGB results are "adapted*": the ResNet50 input-convolution weights differ.
-        _adapt_first_conv(self.backbone, "backbone.conv1", len(bands))
 
     @override
     def _forward_patch_features(self, images: torch.Tensor) -> torch.Tensor:
@@ -885,7 +892,7 @@ class TorchGeoDEOBench(BenchModel):
             normalized = self._generic_normalizer(selected)
             return normalized if self._stack_index is None else normalized[:, self._stack_index]
         if self.mode == "rgb":
-            inputs = to_reflectance(selected, self._input_unit).clamp(0.0, 1.0)
+            inputs = to_rgb_display_scale(selected, self._input_unit).clamp(0.0, 1.0)
         else:
             # All ten channels, RGB included, are raw Sentinel-2 DN (normalize_s2).
             inputs = to_s2_dn(selected, self._input_unit)
@@ -963,6 +970,9 @@ class TorchGeoCromaBench(_TorchGeoBackboneBench):
             self.weights_input_unit = None
         self.modality = modality
         self.std_multiplier = std_multiplier
+        self.handles_own_normalization = (
+            _kwargs.get("normalization") == NormalizationStrategy.MODEL_NATIVE
+        )
         super().__init__(
             bands=bands,
             factory=factory,
