@@ -82,6 +82,9 @@ SAR_ORBIT_SENSORS: frozenset[str] = SAR_SENSORS | {"s1_asc", "s1_desc"}
 #: ``BandSpec.sensor`` tags of elevation channels, which datasets also use as the band name.
 ELEVATION_SENSORS: frozenset[str] = frozenset({"dem", "elevation"})
 
+#: ``BandSpec.sensor`` tags of every SAR or elevation band.
+NON_OPTICAL_SENSORS: frozenset[str] = SAR_ORBIT_SENSORS | ELEVATION_SENSORS
+
 #: Substitute blue (0.49 um) for missing coastal aerosol (0.443 um), its nearest spectral neighbor.
 #: Callers can override or disable this approximation with ``band_fallbacks``.
 DEFAULT_BAND_FALLBACKS: dict[str, str] = {"coastal": "blue"}
