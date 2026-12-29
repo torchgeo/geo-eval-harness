@@ -1,0 +1,11 @@
+name: clipstral
+target: geo_eval_harness.models.ClipstralBench
+flops_band_config: rgb
+input:
+  normalization: model
+segmentation:
+  layers:
+    - layers.23
+    - layers.17
+    - layers.11
+    - layers.5
