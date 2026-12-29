@@ -181,7 +181,7 @@ _SENSOR_INPUT_RES: dict[str, int] = {
     "naip": 1,
 }
 
-# Under norm_from_pretrained="auto", Landsat uses dataset statistics.
+# Under norm_from_pretrained="auto", Landsat uses dataset statistics unless rescaled to DN.
 # GeoBench's uint8 Landsat scale does not match the pretrained DN statistics.
 _DATASET_STATS_SENSORS: frozenset[str] = frozenset({"landsat"})
 
@@ -366,7 +366,8 @@ class OlmoEarthBenchModel(BenchModel):
     With ``norm_from_pretrained="auto"``, S2 values are converted to S2 DN.
     SAR declared in dB or linear power goes through OlmoEarth's pretrained ``Normalizer``.
     SAR in an undeclared unit uses ``BandSpec`` stats unless ``sar_log_scale`` is set.
-    GeoBench's uint8 Landsat values use ``BandSpec`` stats instead of pretrained DN stats.
+    GeoBench's uint8 Landsat values use ``BandSpec`` stats instead of pretrained DN stats, unless
+    ``landsat_scale_factor`` rescales them.
     Pass ``True`` or ``False`` to force pretrained or dataset statistics for all groups.
 
     ``input_res`` is auto-detected from the primary sensor's GSD: 10 m
@@ -406,8 +407,8 @@ class OlmoEarthBenchModel(BenchModel):
             values *after* the standard uint8→DN conversion.  Use to
             compensate for mis-matched scales between GeoBench's uint8
             composites and OlmoEarth's pretraining DN range (~10 000).
-            Only applies on the pretrained-normalizer path
-            (``norm_from_pretrained=True``).
+            Applies on the pretrained-normalizer path, which ``"auto"``
+            selects for Landsat when this is set.
         norm_from_pretrained: ``"auto"`` (default), ``True`` or ``False``,
             selecting how each sensor group is normalized:
 
@@ -423,7 +424,8 @@ class OlmoEarthBenchModel(BenchModel):
               ``NORM_NO_CLIP_2_STD`` and supersedes ``landsat_scale_factor``
               (the DN rescale is skipped).
             * ``"auto"`` — decide per sensor group: dataset stats for sensors
-              in ``_DATASET_STATS_SENSORS`` (Landsat) and for SAR whose bands do
+              in ``_DATASET_STATS_SENSORS`` (Landsat, unless
+              ``landsat_scale_factor`` is set) and for SAR whose bands do
               not all declare unit ``db`` or ``linear_power`` (unless
               ``sar_log_scale`` is set), pretrained for the rest.
         sensor_remap: Optional dict mapping sensor names to alternate routing
@@ -505,7 +507,9 @@ class OlmoEarthBenchModel(BenchModel):
                 if sar_log_scale is not None
                 else all(self.bands[i].unit == "linear_power" for i in g["src_indices"])
             )
-            g["dataset_stats"] = g["sensor"] in _DATASET_STATS_SENSORS or (
+            g["dataset_stats"] = (
+                g["sensor"] in _DATASET_STATS_SENSORS and landsat_scale_factor is None
+            ) or (
                 g["sensor"] in SAR_SENSORS
                 and sar_log_scale is None
                 and not {self.bands[i].unit for i in g["src_indices"]} <= _PRETRAINED_SAR_UNITS
@@ -513,9 +517,10 @@ class OlmoEarthBenchModel(BenchModel):
         self._sensor_groups = sensor_groups
 
         if input_res is None:
-            sensors_present = {g["sensor"] for g in sensor_groups}
+            # The tiles' own bands set the GSD, whatever sensor_remap routes them as.
+            sensors = [self.bands[g["src_indices"][0]].sensor for g in sensor_groups]
             # For mixed s2+sar, S2 10 m is the OlmoEarth pretraining grid.
-            primary = "s2" if "s2" in sensors_present else sensor_groups[0]["sensor"]
+            primary = "s2" if "s2" in sensors else sensors[0]
             input_res = _SENSOR_INPUT_RES.get(primary, 10)
 
         self.model_size = model_size
@@ -714,12 +719,19 @@ class OlmoEarthBenchModel(BenchModel):
         device = images.device
         B, _, H, W = images.shape
 
+        input_res = self.input_res
         if self.min_image_size is not None and (self.min_image_size > H or self.min_image_size > W):
             new_h = max(H, self.min_image_size)
             new_w = max(W, self.min_image_size)
+            if H * new_w != W * new_h:
+                raise ValueError(
+                    f"OlmoEarth cannot give {H}x{W} inputs upsampled to {new_h}x{new_w} one "
+                    "ground resolution."
+                )
             images = F.interpolate(
                 images, size=(new_h, new_w), mode="bilinear", align_corners=False
             )
+            input_res = self.input_res * (H / new_h)
             B, _, H, W = images.shape
 
         # v1.1's linear patch embedding requires H and W to be divisible by patch_size.
@@ -748,7 +760,7 @@ class OlmoEarthBenchModel(BenchModel):
         outputs = self.encoder_model.encoder(
             sample,
             patch_size=self.patch_size,
-            input_res=self.input_res,
+            input_res=input_res,
             fast_pass=True,
         )
 

@@ -10,3 +10,7 @@ kwargs:
   min_image_size: 64
 input:
   image_size: null
+dataset_overrides:
+  # Pan-sharpened Landsat chips at 15 m.
+  forestnet: {kwargs: {input_res: 15}}
+  m-forestnet: {kwargs: {input_res: 15}}
