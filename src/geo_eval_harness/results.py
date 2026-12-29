@@ -330,39 +330,35 @@ class ClassificationScores(TypedDict):
 def classification_scores(
     y_true: np.ndarray, y_pred: np.ndarray, y_scores: np.ndarray
 ) -> ClassificationScores:
-    """Return the secondary scores of a classification row.
+    """Return the secondary scores for ``(N,)`` class indices or ``(N, C)`` multi-hot labels.
 
-    ``precision``, ``recall``, and ``f1`` are macro averages over the classes with a test example,
-    so single-label ``recall`` is balanced accuracy. ``micro_f1`` and ``macro_map`` are ``None``
-    for single-label data, where micro F1 equals accuracy.
-
-    Args:
-        y_true: Class indices ``(N,)`` or multi-hot labels ``(N, C)``.
-        y_pred: Predictions with the shape of ``y_true``.
-        y_scores: Per-class ranking scores ``(N, C)``, used for multi-hot labels only.
+    Macro scores average over the classes with a test example, so single-label ``recall`` is
+    balanced accuracy. ``micro_f1`` and ``macro_map`` are ``None`` for single-label data.
     """
-    from sklearn.metrics import average_precision_score, f1_score, precision_recall_fscore_support
+    from sklearn.metrics import average_precision_score
 
     multi_label = y_true.ndim == 2
-    y_true = y_true.astype(np.int64)
-    present = np.flatnonzero(y_true.any(axis=0)) if multi_label else np.unique(y_true)
-    if not len(present):
-        return ClassificationScores(
-            precision=None, recall=None, f1=None, micro_f1=None, macro_map=None
-        )
-    precision, recall, f1, _ = precision_recall_fscore_support(
-        y_true, y_pred, labels=present, average="macro", zero_division=0
-    )
+    if not multi_label:
+        classes = np.unique(y_true)
+        y_true, y_pred = y_true[:, None] == classes, y_pred[:, None] == classes
+    actual, predicted = y_true.astype(bool), y_pred.astype(bool)
+    hits, support = (actual & predicted).sum(axis=0), actual.sum(axis=0)
+    total = support + predicted.sum(axis=0)
+    present = np.flatnonzero(support)
+
+    def macro(values: np.ndarray) -> float | None:
+        return float(values.mean()) if len(present) else None
+
     micro_f1 = macro_map = None
     if multi_label:
-        micro_f1 = float(f1_score(y_true, y_pred, average="micro", zero_division=0))
-        macro_map = float(
-            average_precision_score(y_true[:, present], y_scores[:, present], average="macro")
+        micro_f1 = float(2 * hits.sum() / max(total.sum(), 1))
+        macro_map = macro(
+            np.array([average_precision_score(actual[:, c], y_scores[:, c]) for c in present])
         )
     return ClassificationScores(
-        precision=float(precision),
-        recall=float(recall),
-        f1=float(f1),
+        precision=macro((hits / np.maximum(total - support, 1))[present]),
+        recall=macro(hits[present] / support[present]),
+        f1=macro(2 * hits[present] / total[present]),
         micro_f1=micro_f1,
         macro_map=macro_map,
     )
@@ -464,12 +460,10 @@ class EvaluationResult:
     class_weights: str | None = None
     selection_metric: str | None = None
     early_stopping_patience: str | None = None
-    fw_iou: float | None = None  # segmentation only
-    # Macro averages, for both segmentation and classification rows
+    fw_iou: float | None = None
     precision: float | None = None
     recall: float | None = None
     f1: float | None = None
-    # Segmentation only
     boundary_iou: float | None = None
     boundary_iou_width: int | None = None
     # Segmentation epoch restored for test evaluation and its validation mIoU, as

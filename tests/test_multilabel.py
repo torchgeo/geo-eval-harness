@@ -173,6 +173,23 @@ class TestClassificationScores:
         assert scores["micro_f1"] == pytest.approx(8 / 10)  # the third label's error counts
         assert scores["macro_map"] == pytest.approx((1.0 + 0.5) / 2)
 
+    def test_multilabel_edge_cases(self):
+        one_label = classification_scores(
+            np.array([[1], [0], [0]]), np.zeros((3, 1)), np.array([[0.4], [0.3], [0.2]])
+        )
+        assert one_label == {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "micro_f1": 0.0,
+            "macro_map": 1.0,
+        }
+        no_positives = classification_scores(
+            np.zeros((2, 2)), np.array([[1, 0], [0, 0]]), np.zeros((2, 2))
+        )
+        assert no_positives["micro_f1"] == 0.0
+        assert no_positives["f1"] is None
+
 
 class TestKNNGPUPath:
     @_cuda_available
@@ -215,7 +232,7 @@ class TestUnifiedEvaluateKNN:
         from geo_eval_harness import evaluate_knn
 
         d = multilabel_data
-        score, lo, hi, cal, _, _ = evaluate_knn(
+        score, lo, hi, cal, _, secondary = evaluate_knn(
             FeatureSplit(d["x_train"], d["y_train"]),
             FeatureSplit(d["x_test"], d["y_test"]),
             RunConfig.model_validate(
@@ -234,6 +251,12 @@ class TestUnifiedEvaluateKNN:
         )
         assert 0 <= lo <= score <= hi <= 1.0
         assert set(cal) == {"ece", "rms_ce", "mce"}
+        clf = KNNClassifier(n_neighbors=5, device="cpu")
+        clf.fit(d["x_train"], d["y_train"])
+        x_test = d["x_test"]
+        assert secondary == classification_scores(
+            d["y_test"], clf.predict(x_test), clf.predict_proba(x_test)
+        )
 
 
 class TestUnifiedEvaluateLogistic:

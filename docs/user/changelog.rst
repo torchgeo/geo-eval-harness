@@ -4,7 +4,7 @@ Changelog
 Unreleased
 ----------
 
-* KNN, linear, and few-shot rows report macro ``precision``, ``recall`` (balanced accuracy), and ``f1``. Multilabel rows add ``micro_f1`` and ``macro_map``. The primary metric, ``C`` selection, and resume hashes are unchanged.
+* KNN, linear, and few-shot rows report macro ``precision``, ``recall`` (balanced accuracy on single-label data), and ``f1``. Multilabel rows add ``micro_f1`` and ``macro_map``. ``evaluate_knn``, ``evaluate_logistic``, and ``evaluate_few_shot_episode`` return these scores as an extra last element.
 
 * The ViT neck's max-pool level covers the last row and column of odd token grids such as CROMA's 15×15, ``lora_last_blocks`` counts a Clay or CROMA attention and feed-forward pair as one block, ``cache_dtype: float32`` features stay float32 under ``amp: fp16``, and segmentation training skips batches without labeled pixels. Resume hashes are unchanged, so delete the affected result rows to recompute them.
 

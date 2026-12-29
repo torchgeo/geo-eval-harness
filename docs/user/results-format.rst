@@ -120,11 +120,11 @@ Column                 Description
 ``mce_ts``             Post-temperature-scaling MCE (linear probe with ``temp_scale``).
 ``temperature``        Fitted temperature-scaling scalar (linear probe with ``temp_scale``).
 ``calibration_n_bins`` Number of histogram bins used for calibration metrics.
-``micro_f1``           Micro F1 at a 0.5 threshold (multilabel classification only).
+``micro_f1``           Micro F1 (multilabel classification only).
 ``macro_map``          Macro-averaged average precision (multilabel classification only).
 ====================== ============================================================
 
-Classification macro scores average over the classes with at least one test example. Multilabel precision, recall, and F1 threshold probabilities at 0.5. These scores have no confidence interval, and ``C`` is still selected by ``metric_name``. Rows written before these scores were added leave them empty; ``--resume`` skips those rows, so use ``--no-resume`` or a new output directory to fill them.
+Classification macro scores average over the classes with at least one test example. Multilabel predictions are the labels with probability above 0.5. These scores have no confidence interval. ``--resume`` skips older rows that lack them; ``--no-resume`` appends new rows that include them.
 
 Few-shot rows add ``shots`` (examples per class) and ``episode_seed``, both part of their resume key.
 
