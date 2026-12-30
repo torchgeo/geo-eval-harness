@@ -214,4 +214,6 @@ def test_committed_results_match_the_result_header() -> None:
     assert paths
     for path in paths:
         with path.open(newline="") as fh:
-            assert next(csv.reader(fh)) == HEADER, path.name
+            header = next(csv.reader(fh))
+        # Files written before the multilabel columns gain them on their next append.
+        assert header in (HEADER, HEADER[:-2]), path.name

@@ -48,12 +48,14 @@ from geo_eval_harness.linear import LogisticRegression
 from geo_eval_harness.model_profile import ProfileTiming, measure_cpu_throughput, measure_profile
 from geo_eval_harness.models.interface import BenchModel
 from geo_eval_harness.results import (
+    ClassificationScores,
     EvaluationResult,
     FewShotResult,
     append_rows_atomic,
     bootstrap_accuracy,
     bootstrap_map,
     bootstrap_miou,
+    classification_scores,
     format_setup_value,
     model_results_path,
     per_class_iou,
@@ -161,12 +163,12 @@ def evaluate_knn(
     cfg: RunConfig,
     device: str,
     n_neighbors: int = 5,
-) -> tuple[float, float, float, dict[str, float], int]:
+) -> tuple[float, float, float, dict[str, float], int, ClassificationScores]:
     """Evaluate KNN, using the label shape to select single-label or multilabel scoring.
 
     Returns:
-        Primary metric and bootstrap bounds, calibration (ECE/RMS-CE/MCE), and bin count.
-        The default bin count is ``n_neighbors + 1``.
+        Primary metric and bootstrap bounds, calibration (ECE/RMS-CE/MCE), bin count, and
+        secondary scores. The default bin count is ``n_neighbors + 1``.
     """
     x_train, y_train = train.features, train.labels
     x_test, y_test = test.features, test.labels
@@ -186,6 +188,7 @@ def evaluate_knn(
     )
     y_scores = clf.predict_proba(x_test)
     if multi_label:
+        preds = y_scores > 0.5
         metric, lo, hi = bootstrap_map(y_test, y_scores, n_boot=n_bootstrap, seed=seed)
     else:
         preds = clf.predict(x_test)
@@ -202,7 +205,7 @@ def evaluate_knn(
         calibration["rms_ce"],
         calibration["mce"],
     )
-    return metric, lo, hi, calibration, n_bins
+    return metric, lo, hi, calibration, n_bins, classification_scores(y_test, preds, y_scores)
 
 
 class LinearProbeDivergedError(RuntimeError):
@@ -305,11 +308,12 @@ def fit_and_score_logistic(
     test: FeatureSplit[np.ndarray],
     c: float,
     cfg: RunConfig,
-) -> tuple[LogisticRegression, float, float, float, dict[str, float]]:
+) -> tuple[LogisticRegression, float, float, float, dict[str, float], ClassificationScores]:
     """Fit a probe with ``c`` and score the test split; 2-D labels select multilabel scoring.
 
     Returns:
-        The fitted probe, the primary metric with its bootstrap bounds, and raw calibration.
+        The fitted probe, the primary metric with its bootstrap bounds, raw calibration, and
+        secondary scores.
 
     Raises:
         LinearProbeDivergedError: If the probe produces non-finite test scores.
@@ -334,6 +338,7 @@ def fit_and_score_logistic(
     if not np.all(np.isfinite(test_scores)):
         raise LinearProbeDivergedError("The refitted linear probe produced non-finite test scores.")
     if multi_label:
+        test_preds = test_probs > 0.5
         metric, lo, hi = bootstrap_map(y_test, test_scores, n_boot=n_bootstrap, seed=seed)
     else:
         test_preds = model.predict(x_test)
@@ -346,20 +351,24 @@ def fit_and_score_logistic(
         n_bins=cfg.classification.calibration.n_bins_linear,
         class_labels=None if multi_label else model.classes_,
     )
-    return model, metric, lo, hi, calibration
+    secondary = classification_scores(y_test, test_preds, test_scores)
+    return model, metric, lo, hi, calibration, secondary
 
 
 def evaluate_logistic(
     splits: FeatureSplits[np.ndarray],
     c_values: Sequence[float],
     cfg: RunConfig,
-) -> tuple[float, float, float, float, dict[str, float], dict[str, float | None]]:
+) -> tuple[
+    float, float, float, float, dict[str, float], dict[str, float | None], ClassificationScores
+]:
     """Select C on validation data, refit, and score the test split.
 
     The label shape selects single-label or multilabel scoring.
 
     Returns:
-        Primary metric and bootstrap bounds, selected ``C``, and raw and scaled calibration.
+        Primary metric and bootstrap bounds, selected ``C``, raw and scaled calibration, and
+        secondary scores.
         Scaled calibration includes the fitted temperature.
         Its values are ``None`` when scaling is disabled or ``merge_val`` is true.
     """
@@ -383,7 +392,7 @@ def evaluate_logistic(
             torch.from_numpy(np.concatenate([y_train, y_val], axis=0)).to(label_dtype),
         )
 
-    final_model, metric, lo, hi, calibration = fit_and_score_logistic(
+    final_model, metric, lo, hi, calibration, secondary = fit_and_score_logistic(
         final, splits.test, best_c, cfg
     )
 
@@ -431,7 +440,7 @@ def evaluate_logistic(
             calibration_ts["rms_ce_ts"],
             calibration_ts["mce_ts"],
         )
-    return metric, lo, hi, float(best_c), calibration, calibration_ts
+    return metric, lo, hi, float(best_c), calibration, calibration_ts, secondary
 
 
 def _degenerate_nan(
@@ -874,27 +883,28 @@ def evaluate_few_shot_episode(
     *,
     shots: int,
     episode_seed: int,
-) -> tuple[float, float, float, float, dict[str, float]]:
+) -> tuple[float, float, float, float, dict[str, float], ClassificationScores]:
     """Fit a linear probe on one episode's training split and score the test split.
 
     C comes from :func:`select_few_shot_c`, or is ``few_shot.c`` for one shot. Preprocessing is fit
     on the training rows of each probe, so held-out examples do not leak into C selection.
 
     Returns:
-        Accuracy and bootstrap bounds, the C used, and raw calibration.
+        Accuracy and bootstrap bounds, the C used, raw calibration, and secondary
+        scores.
     """
     if shots == 1:
         c = cfg.classification.few_shot.c
     else:
         c = select_few_shot_c(episode.train, c_values, cfg, shots=shots, episode_seed=episode_seed)
     train, test = _scale_few_shot_pair(episode.train, episode.test, cfg)
-    _, metric, lo, hi, calibration = fit_and_score_logistic(
+    _, metric, lo, hi, calibration, secondary = fit_and_score_logistic(
         FeatureSplit(torch.from_numpy(train.features), torch.from_numpy(train.labels).long()),
         test,
         c,
         cfg,
     )
-    return metric, lo, hi, float(c), calibration
+    return metric, lo, hi, float(c), calibration, secondary
 
 
 def plan_few_shot_episodes(
@@ -944,7 +954,7 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
             FeatureSplit(train.features[indices], train.labels[indices]), empty, test
         )
         try:
-            score, lo, hi, c, calibration = evaluate_few_shot_episode(
+            score, lo, hi, c, calibration, secondary = evaluate_few_shot_episode(
                 episode, c_values, cfg, shots=shots, episode_seed=episode_seed
             )
         except LinearProbeDivergedError as exc:  # allow-except: Other episodes remain usable.
@@ -979,6 +989,7 @@ def evaluate_few_shot(  # noqa: PLR0913 - keep the CLI failure policy explicit
             calibration_n_bins=cfg.classification.calibration.n_bins_linear,
             shots=shots,
             episode_seed=episode_seed,
+            **secondary,
         ).to_row()
 
 
@@ -1068,7 +1079,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
 
     if not plan.skip_knn:
         knn_device = cfg.classification.knn_device or cfg.runtime.device
-        knn_score, knn_lo, knn_hi, knn_cal, knn_n_bins = evaluate_knn(
+        knn_score, knn_lo, knn_hi, knn_cal, knn_n_bins, knn_secondary = evaluate_knn(
             splits.train, splits.test, cfg, device=knn_device, n_neighbors=cfg.classification.knn_k
         )
         row = EvaluationResult(
@@ -1082,13 +1093,14 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
             rms_ce=knn_cal["rms_ce"],
             mce=knn_cal["mce"],
             calibration_n_bins=knn_n_bins,
+            **knn_secondary,
         ).to_row()
         yield "models", [row]
 
     if not plan.skip_linear:
         try:
-            lin_score, lin_lo, lin_hi, best_c, lin_cal, lin_cal_ts = evaluate_logistic(
-                splits, _c_values(cfg), cfg
+            lin_score, lin_lo, lin_hi, best_c, lin_cal, lin_cal_ts, lin_secondary = (
+                evaluate_logistic(splits, _c_values(cfg), cfg)
             )
         except LinearProbeDivergedError as exc:  # allow-except: Other metrics remain usable.
             if strict:
@@ -1118,6 +1130,7 @@ def run_classification(  # noqa: PLR0913 - keep the CLI failure policy explicit
                 mce_ts=lin_cal_ts["mce_ts"],
                 temperature=lin_cal_ts["temperature"],
                 calibration_n_bins=cfg.classification.calibration.n_bins_linear,
+                **lin_secondary,
             ).to_row()
             yield "models", [row]
     for row in evaluate_few_shot(

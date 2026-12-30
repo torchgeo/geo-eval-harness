@@ -569,6 +569,8 @@ The ViT layers bake their RoPE grid in at construction, so the encoder is built
 for one fixed input size (``input.image_size``, 224 by default) and rejects
 any other size at forward time.  ``--image-size none`` is therefore not supported.
 
+For segmentation, the preset reads the global-attention blocks 7, 15, 23, and 31 and applies the harness's ``vit`` neck. Classification uses the pooled built-in FPN embedding. To probe the built-in FPN instead, set ``segmentation.neck: none`` and ``segmentation.layers: [neck.fpn_layers.3, neck.fpn_layers.2, neck.fpn_layers.1, neck.fpn_layers.0]``. Heads that do not support the ViT neck also need ``segmentation.neck: none``.
+
 Remote-sensing CLIP vision encoders
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

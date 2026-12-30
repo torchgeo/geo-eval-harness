@@ -144,7 +144,14 @@ def runner() -> Iterator[RunnerMocks]:
         mock.patch("geo_eval_harness.main.embed_split", side_effect=_embed_split) as embed,
         mock.patch(
             "geo_eval_harness.main.evaluate_knn",
-            return_value=(0.5, 0.45, 0.55, {"ece": 0.05, "rms_ce": 0.07, "mce": 0.1}, 6),
+            return_value=(
+                0.5,
+                0.45,
+                0.55,
+                {"ece": 0.05, "rms_ce": 0.07, "mce": 0.1},
+                6,
+                {"precision": 0.4, "recall": 0.45, "f1": 0.42},
+            ),
         ) as knn,
     ):
         yield RunnerMocks(data, build, embed, knn)

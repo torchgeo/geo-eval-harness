@@ -4,7 +4,7 @@ Changelog
 Unreleased
 ----------
 
-* ``kelp-same-coast``, ``kelp-new-coasts``, and ``kelp-new-coasts-naip`` add kelp canopy segmentation from three Sentinel-2 mosaics, trained on one coast and tested on its held-out blocks, on two other coasts against Kelpwatch, and on those coasts against hand labels on aerial photos.
+* KNN, linear, and few-shot rows report macro ``precision``, ``recall`` (balanced accuracy on single-label data), and ``f1``. Multilabel rows add ``micro_f1`` and ``macro_map``. ``evaluate_knn``, ``evaluate_logistic``, and ``evaluate_few_shot_episode`` return these scores as an extra last element.
 
 * The ViT neck's max-pool level covers the last row and column of odd token grids such as CROMA's 15×15, ``lora_last_blocks`` counts a Clay or CROMA attention and feed-forward pair as one block, ``cache_dtype: float32`` features stay float32 under ``amp: fp16``, and segmentation training skips batches without labeled pixels. Resume hashes are unchanged, so delete the affected result rows to recompute them.
 
@@ -40,6 +40,8 @@ Unreleased
 * ``torchgeo/croma_base_s1`` and ``torchgeo/croma_large_s1`` run CROMA's Sentinel-1 radar encoder on VV and VH through a new ``modality: sar`` option of ``TorchGeoCromaBench``.
 
 * ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
+
+* ``kelp-same-coast``, ``kelp-new-coasts``, and ``kelp-new-coasts-naip`` add kelp canopy segmentation from three Sentinel-2 mosaics, trained on one coast and tested on its held-out blocks, on two other coasts against Kelpwatch, and on those coasts against hand labels on aerial photos.
 
 * CrossEarth-SAR presets run segmentation in float32 (``amp: "off"``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
 
