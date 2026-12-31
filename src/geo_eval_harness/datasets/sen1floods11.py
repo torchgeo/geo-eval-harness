@@ -15,7 +15,7 @@ from torch.utils.data import Dataset
 from torchgeo.datasets.utils import Sample
 
 from ._transforms import select_bands
-from .base import BandSpec, BenchDataset
+from .base import IGNORE_INDEX, BandSpec, BenchDataset
 
 CHIP_DIR = "data/flood_events/HandLabeled"
 SPLIT_DIR = "splits/flood_handlabeled"
@@ -72,7 +72,7 @@ class Sen1Floods11Dataset(Dataset[Sample]):
         label = _read(self.root, chip, "LabelHand")[0]
         # Ignore label -1, S1 NaN and S2 zero fill for both sensors so their masks match.
         valid = (label != -1) & np.isfinite(s1).all(0) & s2.any(0)
-        mask = np.where(valid, label, 255).astype(np.int64)
+        mask = np.where(valid, label, IGNORE_INDEX).astype(np.int64)
         if self.layer == "S1Hand":
             image = np.where(np.isfinite(s1), s1, self.fill[:, None, None])
         else:

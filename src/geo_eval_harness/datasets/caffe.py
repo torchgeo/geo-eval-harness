@@ -4,7 +4,7 @@ from typing import Any, ClassVar, override
 
 import torch
 
-from .base import BandSpec
+from .base import IGNORE_INDEX, BandSpec
 from .geobench_v2 import _V2Dataset
 
 # Statistics of the single grayscale (SAR amplitude) channel, shared by its RGB copies.
@@ -18,7 +18,7 @@ class CaFFe(_V2Dataset):
     """Grayscale calving-front segmentation (3 classes), served as a 3-channel RGB-like image.
 
     Classes: rock, glacier, ocean/ice melange. GeoBench V2 labels N/A pixels as 0 and shifts real
-    classes to 1..3; :meth:`canonicalize_sample` maps 0 to ``ignore_label`` and 1..3 to 0..2 so
+    classes to 1..3; :meth:`canonicalize_sample` maps 0 to ``IGNORE_INDEX`` and 1..3 to 0..2 so
     N/A pixels are excluded from loss and metrics.
 
     The imagery is single-channel SAR amplitude. Every model gets the same input by repeating the
@@ -32,7 +32,6 @@ class CaFFe(_V2Dataset):
     task = "segmentation"
     num_classes = 3
     no_data_label = 0
-    ignore_label = 255
     rgb_bands: ClassVar[list[str]] = ["red", "green", "blue"]
     split_sizes: ClassVar[dict[str, int]] = {"train": 4000, "val": 1000, "test": 2000}
 
@@ -65,5 +64,5 @@ class CaFFe(_V2Dataset):
         mask = sample.get("mask")
         if mask is not None:
             mask = torch.as_tensor(mask)
-            sample["mask"] = torch.where(mask == self.no_data_label, self.ignore_label, mask - 1)
+            sample["mask"] = torch.where(mask == self.no_data_label, IGNORE_INDEX, mask - 1)
         return sample

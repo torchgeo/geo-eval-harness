@@ -86,18 +86,37 @@ class ModelPreset(PresetDefaults):
         return ModelPreset.model_validate(values)
 
 
+def load_preset_yaml(name: str) -> dict[str, Any]:
+    """Read a packaged preset, merging in the overrides named by ``dataset_overrides_from``."""
+    from .catalog import model_config_path
+
+    raw = load_yaml(model_config_path(name))
+    source = raw.pop("dataset_overrides_from", None)
+    if source is not None:
+        shared = load_yaml(model_config_path(source))["dataset_overrides"]
+        raw["dataset_overrides"] = merge_settings(shared, raw.get("dataset_overrides", {}))
+    return raw
+
+
 def load_model_preset(selection: ModelConfig, *, seed: int = 0) -> ModelPreset:
     """Load a packaged preset or a custom constructor without importing weights."""
     if selection.target is not None:
         return ModelPreset(name=selection.name, target=selection.target, kwargs=selection.kwargs)
-    from .catalog import model_config_path
-
-    preset = ModelPreset.model_validate(load_yaml(model_config_path(selection.name)))
+    preset = ModelPreset.model_validate(load_preset_yaml(selection.name))
     kwargs = dict(preset.kwargs)
     if preset.seed_from_run:
         kwargs["seed"] = seed
     kwargs.update(selection.kwargs)
     return preset.model_copy(update={"kwargs": kwargs})
+
+
+def require_lora_targets(segmentation: SegmentationConfig, preset: ModelPreset) -> None:
+    """Reject LoRA settings that neither the config nor ``preset`` gives target modules."""
+    if segmentation.adaptation is Adaptation.LORA and segmentation.lora_target_modules is None:
+        raise ValueError(
+            f"lora_rank requires lora_target_modules; "
+            f"{preset.name!r} does not define LoRA target modules"
+        )
 
 
 def resolve_run_config(config: RunConfig, dataset: str) -> tuple[RunConfig, ModelPreset]:
@@ -109,12 +128,7 @@ def resolve_run_config(config: RunConfig, dataset: str) -> tuple[RunConfig, Mode
         for key in ("input", "classification", "segmentation")
     }
     effective = RunConfig.model_validate(merge_settings(defaults, config.model_dump_yaml()))
-    segmentation = effective.segmentation
-    if segmentation.adaptation is Adaptation.LORA and segmentation.lora_target_modules is None:
-        raise ValueError(
-            f"segmentation.lora_rank requires segmentation.lora_target_modules; "
-            f"{preset.name!r} does not define LoRA target modules"
-        )
+    require_lora_targets(effective.segmentation, preset)
     return effective, preset.model_copy(update={"input": effective.input})
 
 
@@ -126,8 +140,12 @@ def model_constructor(preset: ModelPreset) -> Any:
 
 def recorded_normalization(preset: ModelPreset, requested: str) -> str:
     """Return the normalization a model's result rows record, without building the model."""
-    fixed = getattr(model_constructor(preset), "fixed_normalization", None)
-    return requested if fixed is None else str(fixed)
+    constructor = model_constructor(preset)
+    fixed = getattr(constructor, "fixed_normalization", None)
+    if fixed is not None:
+        return str(fixed)
+    label = getattr(constructor, "normalization_label", None)
+    return requested if label is None else label(requested, preset.kwargs)
 
 
 def _gsd_scale(preset: ModelPreset, resized_from: tuple[int, int] | None) -> float:

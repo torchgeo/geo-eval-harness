@@ -1,6 +1,7 @@
 """Timm backbone wrapper for patch-level feature extraction."""
 
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -11,6 +12,7 @@ from timm.models import is_model_in_modules
 
 from geo_eval_harness.datasets.base import BandSpec
 
+from ._band_mapping import rgb_first_permutation
 from ._image_size import resize_to_square
 from ._normalization import InputUnit, NormalizationStrategy, bandspec_min_max
 from .interface import BenchModel
@@ -18,47 +20,6 @@ from .interface import BenchModel
 logger = logging.getLogger(__name__)
 
 _VALID_INPUT_NORMALIZATIONS = ("bands_zscore", "imagenet", "timm_default", "none")
-
-# Wavelength windows (micrometers) identify RGB despite names such as "red" and "b04".
-_BLUE_UM = (0.45, 0.515)
-_GREEN_UM = (0.515, 0.60)
-_RED_UM = (0.60, 0.70)
-
-
-def _rgb_indices(bands: list[BandSpec], candidates: list[int]) -> list[int] | None:
-    """Return the red, green, and blue indices among ``candidates`` if each window has one band."""
-    windows = (_RED_UM, _GREEN_UM, _BLUE_UM)
-    matches: list[list[int]] = [[], [], []]
-    for i in candidates:
-        wavelength = bands[i].wavelength_um
-        if wavelength is None:
-            continue
-        for found, (lo, hi) in zip(matches, windows, strict=True):
-            if lo <= wavelength < hi:
-                found.append(i)
-    if any(len(found) != 1 for found in matches):
-        return None
-    return [found[0] for found in matches]
-
-
-def _rgb_first_permutation(bands: list[BandSpec]) -> list[int] | None:
-    """Return a channel permutation with red/green/blue moved to the front.
-
-    The triplet must be the only band in each red/green/blue wavelength window. When several
-    sensors each carry one, such as Planet and Sentinel-2 in DynamicEarthNet, the first sensor in
-    band order supplies it. ``None`` if no single triplet exists -- e.g. a SAR-only band set, or
-    WorldView-3 whose yellow band shares the red window.
-    """
-    sensors = dict.fromkeys(band.sensor for band in bands)
-    groups = [
-        list(range(len(bands))),
-        *([i for i, band in enumerate(bands) if band.sensor == sensor] for sensor in sensors),
-    ]
-    for group in groups:
-        rgb_idx = _rgb_indices(bands, group)
-        if rgb_idx is not None:
-            return rgb_idx + [i for i in range(len(bands)) if i not in rgb_idx]
-    return None
 
 
 def _model_size_kwargs(
@@ -74,6 +35,11 @@ def _model_size_kwargs(
     if dynamic_img_pad:
         options["dynamic_img_pad"] = True
     return options
+
+
+def _in_band_order(rgb_values: Sequence[float], perm: list[int]) -> list[float]:
+    """Reorder ``[R, G, B]`` statistics to the input channels, located at ``perm``."""
+    return [value for _, value in sorted(zip(perm, rgb_values, strict=True))]
 
 
 def _create_backbone(model_name: str, global_pool: str | None, **options: Any) -> torch.nn.Module:
@@ -174,9 +140,10 @@ class TimmPatchBenchModel(BenchModel):
             (rescales via ``BandSpec.{min, max}`` then applies ImageNet RGB
             stats; requires ``len(bands) == 3``), ``"timm_default"`` (same
             using ``backbone.default_cfg`` ``mean``/``std``; requires
-            ``len(bands) == 3``), or ``"none"`` (no rescaling) bypasses the
-            shared ``input.normalization`` transform while result rows still
-            record the requested ``normalization`` strategy.
+            ``len(bands) == 3``), or ``"none"`` (no rescaling) replaces the
+            shared transform, so result rows record that mode (``"identity"``
+            for ``"none"``). An override requires ``normalization`` to be
+            ``bandspec_zscore`` (``"none"`` also accepts ``identity``).
         normalization: Shared ``BenchModel`` input-normalization strategy
             (used when ``input_normalization="bands_zscore"``).
     """
@@ -209,15 +176,9 @@ class TimmPatchBenchModel(BenchModel):
         **_kwargs: object,
     ) -> None:
         # Set pretraining stats before BenchModel builds its model_native normalizer.
-        self.set_pretrain_stats(bands, model_name)
+        self.set_pretrain_stats(bands, model_name, pretrained=pretrained)
 
         super().__init__(bands=bands, normalization=normalization, **_kwargs)
-
-        if input_normalization not in _VALID_INPUT_NORMALIZATIONS:
-            raise ValueError(
-                f"input_normalization must be one of {_VALID_INPUT_NORMALIZATIONS}, "
-                f"got {input_normalization!r}."
-            )
 
         self.model_name = model_name
         self.pretrained = pretrained
@@ -227,6 +188,7 @@ class TimmPatchBenchModel(BenchModel):
         self.probe_input_size = img_size
         self.use_cls_token = use_cls_token
         self.input_normalization = input_normalization
+        self._validate_input_normalization()
 
         if self.use_cls_token and global_pool != "":
             global_pool = ""
@@ -248,11 +210,10 @@ class TimmPatchBenchModel(BenchModel):
             raise ValueError(f"{model_name} has no class token, so use_cls_token is unsupported.")
         self._num_prefix_tokens = getattr(self.backbone, "num_prefix_tokens", int(has_cls_token))
 
-        # timm.models._manipulate.adapt_input_conv tiles [R, G, B] weights for extra channels.
-        # Put physical RGB first to match the weights; native S2 order is blue/green/red.
-        self._channel_perm: list[int] | None = None
-        if self.pretrained and self.num_channels != 3:
-            self._channel_perm = _rgb_first_permutation(self.bands)
+        # Pretrained RGB convs expect [R, G, B] first (and adapt_input_conv tiles [R, G, B]
+        # for extra channels); native S2 and BGR aerial datasets order blue before red.
+        perm = rgb_first_permutation(self.bands) if self.pretrained else None
+        self._channel_perm = None if perm == list(range(self.num_channels)) else perm
 
         default_cfg = getattr(self.backbone, "default_cfg", {}) or {}
         cfg_input_size = default_cfg.get("input_size", None)
@@ -286,7 +247,9 @@ class TimmPatchBenchModel(BenchModel):
 
         self.register_rgb_normalization(default_cfg)
 
-    def set_pretrain_stats(self, bands: list[BandSpec], model_name: str) -> None:
+    def set_pretrain_stats(
+        self, bands: list[BandSpec], model_name: str, *, pretrained: bool = True
+    ) -> None:
         """Set RGB statistics before BenchModel creates its normalizer."""
         if len(bands) == 3:
             cfg = timm.get_pretrained_cfg(model_name)
@@ -297,8 +260,11 @@ class TimmPatchBenchModel(BenchModel):
                 )
             if cfg.mean is not None and cfg.std is not None:
                 self.expected_input_unit = InputUnit.REFLECTANCE_0_1
-                self.pretrain_mean = list(cfg.mean)
-                self.pretrain_std = list(cfg.std)
+                mean, std = list(cfg.mean), list(cfg.std)
+                perm = rgb_first_permutation(bands) if pretrained else None
+                if perm is not None:
+                    mean, std = _in_band_order(mean, perm), _in_band_order(std, perm)
+                self.pretrain_mean, self.pretrain_std = mean, std
 
     def register_rgb_normalization(self, default_cfg: dict[str, Any]) -> None:
         """Register fixed RGB statistics and dataset ranges as buffers."""
@@ -322,6 +288,10 @@ class TimmPatchBenchModel(BenchModel):
                         "default_cfg mean/std — pick a different normalization mode."
                     )
 
+            if self._channel_perm is not None:
+                cfg_mean = _in_band_order(cfg_mean, self._channel_perm)
+                cfg_std = _in_band_order(cfg_std, self._channel_perm)
+
             mean = torch.tensor(cfg_mean, dtype=torch.float32).view(1, 3, 1, 1)
             std = torch.tensor(cfg_std, dtype=torch.float32).view(1, 3, 1, 1)
             self.register_buffer("_rgb_mean", mean)
@@ -330,6 +300,38 @@ class TimmPatchBenchModel(BenchModel):
             spec_min, spec_range = bandspec_min_max(self.bands)
             self.register_buffer("_band_min", spec_min)
             self.register_buffer("_band_range", spec_range)
+
+    def _validate_input_normalization(self) -> None:
+        if self.input_normalization not in _VALID_INPUT_NORMALIZATIONS:
+            raise ValueError(
+                f"input_normalization must be one of {_VALID_INPUT_NORMALIZATIONS}, "
+                f"got {self.input_normalization!r}."
+            )
+        compatible = [NormalizationStrategy.BANDSPEC_ZSCORE]
+        if self.input_normalization == "none":
+            compatible.append(NormalizationStrategy.IDENTITY)
+        if self.input_normalization != "bands_zscore" and self.normalization not in compatible:
+            raise ValueError(
+                f"input_normalization={self.input_normalization!r} conflicts with "
+                f"normalization={self.normalization.value!r}; leave input_normalization at "
+                "'bands_zscore' to use BenchModel normalization strategies."
+            )
+
+    @staticmethod
+    def normalization_label(requested: str, kwargs: Mapping[str, Any]) -> str:
+        """Return what result rows record when ``kwargs`` may override ``requested``."""
+        mode = kwargs.get("input_normalization", "bands_zscore")
+        if mode == "bands_zscore":
+            return requested
+        return NormalizationStrategy.IDENTITY.value if mode == "none" else mode
+
+    @property
+    @override
+    def effective_normalization(self) -> str:
+        """Return the normalization policy applied to inputs."""
+        return self.normalization_label(
+            super().effective_normalization, {"input_normalization": self.input_normalization}
+        )
 
     @override
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:

@@ -21,9 +21,15 @@ from tqdm.auto import tqdm
 
 from .boundary_iou import MulticlassBoundaryIoU
 from .config.schema import Adaptation, SegmentationConfig
+from .datasets.base import IGNORE_INDEX
 from .results import per_class_iou
 from .segmentation_checkpointing import enable_gradient_checkpointing
-from .segmentation_lora import apply_lora, has_lora_adapters, merged_lora, set_lora_train_mode
+from .segmentation_lora import (
+    apply_configured_lora,
+    has_lora_adapters,
+    merged_lora,
+    set_lora_train_mode,
+)
 from .segmentation_probe import (
     FLOAT32_HINT,
     MAX_NONFINITE_FRACTION,
@@ -56,7 +62,8 @@ class EpochRecord:
         backbone_lr: Learning rate of trainable backbone parameters, or ``None`` for a frozen
             backbone.
         train_steps: Optimizer steps taken.
-        skipped_batches: Training batches skipped as smaller than the head minimum.
+        skipped_batches: Training batches skipped as smaller than the head minimum or without
+            labeled pixels.
         nonfinite_batches: Training batches skipped because the backbone features were not
             finite (for example a float16 overflow); the head never saw them.
         epoch_seconds: Wall time for training and validation.
@@ -94,7 +101,6 @@ class _EpochTracker:
         optimizer: torch.optim.Optimizer,
         device: str,
         num_classes: int,
-        ignore_index: int,
     ) -> None:
         self.epoch = epoch
         self.lrs = [float(group["lr"]) for group in optimizer.param_groups]
@@ -104,7 +110,6 @@ class _EpochTracker:
         self.samples = 0
         self.loss_sum = torch.zeros((), device=device)
         self.num_classes = num_classes
-        self.ignore_index = ignore_index
         self.confusion = torch.zeros(num_classes * num_classes, dtype=torch.long, device=device)
         self.started = time.perf_counter()
 
@@ -115,7 +120,7 @@ class _EpochTracker:
         self.loss_sum += loss.detach().float() * batch_size
         self.samples += batch_size
         self.steps += 1
-        valid = masks != self.ignore_index
+        valid = masks != IGNORE_INDEX
         predictions = logits.detach().argmax(dim=1)
         indices = masks[valid] * self.num_classes + predictions[valid]
         self.confusion += torch.bincount(indices, minlength=self.num_classes**2)
@@ -146,10 +151,9 @@ class SegmentationSolver:
         device: str = "cuda",
         criterion: nn.Module | None = None,
         lr_scheduler: str = "cosine",
-        ignore_index: int = 255,
+        *,
         backbone_lr: float | None = None,
         early_stopping_patience: int | None = None,
-        *,
         amp: bool = True,
     ) -> None:
         """Configure the optimizer, loss, and segmentation metrics.
@@ -160,9 +164,8 @@ class SegmentationSolver:
             lr: Learning rate for the optimizer.
             weight_decay: Weight decay for the optimizer.
             device: Device to run training on ('cuda' or 'cpu').
-            criterion: Loss module. Defaults to CrossEntropyLoss with ignore_index.
+            criterion: Loss module that ignores pixels labeled 255. Defaults to cross entropy.
             lr_scheduler: LR schedule: "cosine" (CosineAnnealingLR) or "none" (constant LR).
-            ignore_index: Label value to ignore in loss and metrics (default: 255).
             backbone_lr: Learning rate for trainable backbone parameters, such as LoRA adapters.
                 ``None`` trains all parameters at ``lr``.
             early_stopping_patience: Stop training once the validation selection metric has not
@@ -171,12 +174,12 @@ class SegmentationSolver:
             amp: Train and evaluate under CUDA float16 autocast with gradient scaling.
                 ``False`` runs in float32.
         """
-        if 0 <= ignore_index < num_classes:
+        if num_classes > IGNORE_INDEX:
             raise ValueError(
-                f"ignore_index={ignore_index} is one of the {num_classes} class ids, so metrics "
-                "would disagree on whether that class counts. Remap ignored pixels to a value "
-                "outside [0, num_classes)."
+                f"Class ID {IGNORE_INDEX} is reserved for ignored pixels, got {num_classes} classes."
             )
+        if getattr(criterion, "ignore_index", IGNORE_INDEX) != IGNORE_INDEX:
+            raise ValueError(f"Segmentation loss must use ignore_index={IGNORE_INDEX}.")
         self.model = model.to(device)
         self.backbone_eval_mode = False
         self.num_classes = num_classes
@@ -188,7 +191,6 @@ class SegmentationSolver:
         self.best_val_score: float | None = None
         self._best_state: list[tuple[torch.Tensor, torch.Tensor]] = []
 
-        self.ignore_index = ignore_index
         params = filter(lambda p: p.requires_grad, self.model.parameters())
         if backbone_lr is not None:
             params = [
@@ -201,9 +203,7 @@ class SegmentationSolver:
         self.optimizer = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
 
         self.criterion = (
-            criterion
-            if criterion is not None
-            else nn.CrossEntropyLoss(ignore_index=self.ignore_index)
+            criterion if criterion is not None else nn.CrossEntropyLoss(ignore_index=IGNORE_INDEX)
         )
 
         self._init_metrics()
@@ -215,37 +215,37 @@ class SegmentationSolver:
 
     def _init_metrics(self) -> None:
         """Create the evaluation metrics."""
-        num_classes, ignore_index = self.num_classes, self.ignore_index
-        self._boundary_iou = MulticlassBoundaryIoU(
-            num_classes=num_classes, ignore_index=ignore_index
-        )
+        num_classes = self.num_classes
+        self._boundary_iou = MulticlassBoundaryIoU(num_classes=num_classes)
         self._metrics: dict[str, Metric] = {
             "mIoU": MulticlassJaccardIndex(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="macro"
             ),
             "fw_IoU": MulticlassJaccardIndex(
-                num_classes=num_classes, ignore_index=ignore_index, average="weighted"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="weighted"
             ),
             "precision": MulticlassPrecision(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="macro"
             ),
             "recall": MulticlassRecall(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="macro"
             ),
             "f1": MulticlassF1Score(
-                num_classes=num_classes, ignore_index=ignore_index, average="macro"
+                num_classes=num_classes, ignore_index=IGNORE_INDEX, average="macro"
             ),
             "boundary_IoU": self._boundary_iou,
         }
 
-    def _make_scheduler(self, epochs: int) -> torch.optim.lr_scheduler.LRScheduler | None:
-        """Return a CosineAnnealingLR scheduler, or None for constant LR."""
+    def _make_schedulers(self, epochs: int) -> list[torch.optim.lr_scheduler.LRScheduler]:
+        """Return the CosineAnnealingLR schedulers, or none for constant LR."""
         if self.lr_scheduler_type == "cosine":
-            return torch.optim.lr_scheduler.CosineAnnealingLR(
-                self.optimizer, T_max=epochs, eta_min=1e-6
-            )
+            return [
+                torch.optim.lr_scheduler.CosineAnnealingLR(
+                    self.optimizer, T_max=epochs, eta_min=1e-6
+                )
+            ]
         if self.lr_scheduler_type == "none":
-            return None
+            return []
         raise ValueError(
             f"Unknown lr_scheduler {self.lr_scheduler_type!r}. Expected 'cosine' or 'none'."
         )
@@ -282,6 +282,16 @@ class SegmentationSolver:
                 f"{MAX_NONFINITE_FRACTION:.0%}). {FLOAT32_HINT}"
             )
 
+    def _backward_and_step(self, logits: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
+        """Take one optimizer step on the batch loss and return the loss to log."""
+        self.optimizer.zero_grad()
+        with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
+            loss: torch.Tensor = self.criterion(logits, masks)
+        self.scaler.scale(loss).backward()
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
+        return loss
+
     def _train_step(
         self,
         images: torch.Tensor,
@@ -290,22 +300,20 @@ class SegmentationSolver:
         *,
         doy: torch.Tensor | None = None,
     ) -> None:
-        """Take one optimizer step, or count and skip a batch whose backbone features overflowed.
+        """Take one optimizer step, or count and skip an unlabeled or overflowed batch.
 
         The probe raises before its head runs, so head normalization statistics stay finite.
         """
-        self.optimizer.zero_grad()
+        if not self._loss_weight(masks) > 0:  # The mean loss of no pixels is NaN.
+            tracker.skipped += 1
+            return
         with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
             try:
                 logits = self.model(images, doy=doy)
             except NonFiniteFeaturesError:  # allow-except: skip the batch before the head
                 tracker.nonfinite += 1
                 return
-            loss: torch.Tensor = self.criterion(logits, masks)
-
-        self.scaler.scale(loss).backward()
-        self.scaler.step(self.optimizer)
-        self.scaler.update()
+        loss = self._backward_and_step(logits, masks)
         tracker.add_step(loss, len(images), self._tracked_logits(logits), masks)
 
     def _require_training_step(self, epoch: int, steps: int) -> None:
@@ -313,7 +321,8 @@ class SegmentationSolver:
         if steps == 0:
             raise ValueError(
                 f"Segmentation epoch {epoch} had no usable training batch; every batch was "
-                f"empty or smaller than the head minimum of {self._min_train_batch_size()}."
+                f"empty, unlabeled, or smaller than the head minimum of "
+                f"{self._min_train_batch_size()}."
             )
 
     def _skip_small_batch(self, size: int, *, skip_logged: bool) -> bool:
@@ -364,9 +373,7 @@ class SegmentationSolver:
         self._set_train_mode()
         if self._tracks_cuda_memory():
             torch.cuda.reset_peak_memory_stats(self.device)
-        return _EpochTracker(
-            epoch, self.optimizer, self.device, self.num_classes, self.ignore_index
-        )
+        return _EpochTracker(epoch, self.optimizer, self.device, self.num_classes)
 
     def _tracks_cuda_memory(self) -> bool:
         """Return whether peak CUDA memory can be measured on this device."""
@@ -491,7 +498,7 @@ class SegmentationSolver:
         if val_loader is not None and len(val_loader) == 0:
             raise ValueError("Segmentation validation loader must contain at least one batch.")
         self._check_train_batch_size(train_loader.batch_size)
-        scheduler = self._make_scheduler(epochs)
+        schedulers = self._make_schedulers(epochs)
         skip_logged = False
 
         for epoch in range(epochs):
@@ -508,7 +515,7 @@ class SegmentationSolver:
 
             self._check_nonfinite(tracker)
             self._require_training_step(epoch + 1, tracker.steps)
-            if scheduler is not None:
+            for scheduler in schedulers:
                 scheduler.step()
 
             val_metrics = None
@@ -587,7 +594,7 @@ class SegmentationSolver:
             else val_cache
         )
 
-        scheduler = self._make_scheduler(epochs)
+        schedulers = self._make_schedulers(epochs)
 
         input_hw: tuple[int, int] = (gpu_train.masks.shape[-2], gpu_train.masks.shape[-1])
         num_batches = math.ceil(len(gpu_train) / batch_size)
@@ -608,24 +615,22 @@ class SegmentationSolver:
                     skip_logged = True
                     tracker.skipped += 1
                     continue
+                if not self._loss_weight(masks) > 0:
+                    tracker.skipped += 1
+                    continue
                 try:
                     check_finite_features(features)
                 except NonFiniteFeaturesError:  # allow-except: skip the batch before the head
                     tracker.nonfinite += 1
                     continue
-                self.optimizer.zero_grad()
                 with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                    logits = self.model.head(features, *input_hw)
-                    loss: torch.Tensor = self.criterion(logits, masks)
-
-                self.scaler.scale(loss).backward()
-                self.scaler.step(self.optimizer)
-                self.scaler.update()
+                    logits = self.model.decode_features(features, *input_hw)
+                loss = self._backward_and_step(logits, masks)
                 tracker.add_step(loss, len(masks), self._tracked_logits(logits), masks)
 
             self._check_nonfinite(tracker)
             self._require_training_step(epoch + 1, tracker.steps)
-            if scheduler is not None:
+            for scheduler in schedulers:
                 scheduler.step()
 
             val_metrics = None
@@ -669,7 +674,7 @@ class SegmentationSolver:
         """Return one confusion matrix per image, excluding ignored labels."""
         predictions = predictions.reshape(len(predictions), -1)
         masks = masks.reshape(len(masks), -1)
-        valid = masks != self.ignore_index
+        valid = masks != IGNORE_INDEX
         offsets = torch.arange(len(masks), device=masks.device).unsqueeze(1)
         indices = offsets * self.num_classes**2 + masks * self.num_classes + predictions
         indices = indices[valid]
@@ -682,7 +687,7 @@ class SegmentationSolver:
         Mean cross-entropy divides by the summed class weight of the labeled pixels, which is
         their count without class weights.
         """
-        labeled = masks != self.ignore_index
+        labeled = masks != IGNORE_INDEX
         class_weight = getattr(self.criterion, "weight", None)
         if class_weight is None:
             return labeled.sum()
@@ -732,7 +737,7 @@ class SegmentationSolver:
             for features, masks in self._cached_batches(data, batch_size):
                 check_finite_features(features)
                 with torch.autocast(device_type=self.device_type, enabled=self.use_amp):
-                    logits = self.model.head(features, *input_hw)
+                    logits = self.model.decode_features(features, *input_hw)
                 yield logits, masks
             return
 
@@ -808,30 +813,6 @@ class SegmentationSolver:
         return metrics
 
 
-class SweepCrossEntropy(nn.Module):
-    """Sum of per-head cross-entropy losses for ``(n_heads, B, C, H, W)`` sweep logits.
-
-    Heads share no parameters, so each receives exactly the gradient of its own mean loss.
-    ``(B, C, H, W)`` logits of a selected head get the plain cross-entropy.
-    """
-
-    def __init__(self, ignore_index: int) -> None:
-        super().__init__()
-        self.ignore_index = ignore_index
-
-    @override
-    def forward(self, logits: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
-        """Return the summed per-head loss."""
-        if logits.ndim == masks.ndim + 1:
-            return nn.functional.cross_entropy(logits, masks, ignore_index=self.ignore_index)
-        n_heads = logits.shape[0]
-        targets = masks.unsqueeze(0).expand(n_heads, *masks.shape).flatten(0, 1)
-        loss = nn.functional.cross_entropy(
-            logits.flatten(0, 1).float(), targets, ignore_index=self.ignore_index
-        )
-        return loss * n_heads
-
-
 class SweepSegmentationSolver(SegmentationSolver):
     """Train a learning-rate x weight-decay grid of linear probes at once and keep the best.
 
@@ -848,7 +829,6 @@ class SweepSegmentationSolver(SegmentationSolver):
         weight_decays: Weight-decay grid values (minor axis).
         device: Target torch device string.
         lr_scheduler: Learning-rate schedule name (e.g. ``"cosine"``).
-        ignore_index: Target mask label ignored by the loss and metrics.
         early_stopping_patience: Optional epochs without validation mIoU gain before stopping.
         amp: Whether to enable automatic mixed precision on CUDA.
     """
@@ -861,9 +841,8 @@ class SweepSegmentationSolver(SegmentationSolver):
         weight_decays: list[float],
         device: str = "cuda",
         lr_scheduler: str = "cosine",
-        ignore_index: int = 255,
-        early_stopping_patience: int | None = None,
         *,
+        early_stopping_patience: int | None = None,
         amp: bool = True,
     ) -> None:
         """Configure one AdamW parameter group per sweep head."""
@@ -880,22 +859,20 @@ class SweepSegmentationSolver(SegmentationSolver):
             num_classes=num_classes,
             lr=learning_rates[0],
             device=device,
-            criterion=SweepCrossEntropy(ignore_index),
             lr_scheduler=lr_scheduler,
-            ignore_index=ignore_index,
             early_stopping_patience=early_stopping_patience,
             amp=amp,
         )
         self.sweep_head = head
-        groups = [
-            {"params": head.head_parameters(i), "lr": lr, "weight_decay": wd}
-            for i, (lr, wd) in enumerate(self.grid)
-        ]
         grouped = {id(p) for i in range(head.n_heads) for p in head.head_parameters(i)}
         trainable = {id(p) for p in self.model.parameters() if p.requires_grad}
         if trainable != grouped:
             raise ValueError("Sweep training expects only the sweep head's parameters to train.")
-        self.optimizer = torch.optim.AdamW(groups)
+        self.head_optimizers = [
+            torch.optim.AdamW(head.head_parameters(i), lr=lr, weight_decay=wd)
+            for i, (lr, wd) in enumerate(self.grid)
+        ]
+        self.head_scalers = [torch.amp.GradScaler("cuda", enabled=self.use_amp) for _ in self.grid]
         self.head_val_history: list[list[float]] = []
         self.selected_head: int | None = None
         self._last_head_mious: list[float] = []
@@ -912,13 +889,37 @@ class SweepSegmentationSolver(SegmentationSolver):
         return None if self.selected_head is None else self.grid[self.selected_head][1]
 
     @override
-    def _make_scheduler(self, epochs: int) -> torch.optim.lr_scheduler.LRScheduler | None:
-        """Return a per-epoch cosine decay of every group's learning rate to zero."""
-        if self.lr_scheduler_type == "cosine":
-            return torch.optim.lr_scheduler.LambdaLR(
-                self.optimizer, lambda epoch: 0.5 * (1.0 + math.cos(math.pi * epoch / epochs))
+    def _make_schedulers(self, epochs: int) -> list[torch.optim.lr_scheduler.LRScheduler]:
+        """Return a per-epoch cosine decay of every head's learning rate to zero."""
+        if self.lr_scheduler_type != "cosine":
+            return super()._make_schedulers(epochs)
+        return [
+            torch.optim.lr_scheduler.LambdaLR(
+                optimizer, lambda epoch: 0.5 * (1.0 + math.cos(math.pi * epoch / epochs))
             )
-        return super()._make_scheduler(epochs)
+            for optimizer in self.head_optimizers
+        ]
+
+    @override
+    def _begin_epoch(self, epoch: int) -> _EpochTracker:
+        tracker = super()._begin_epoch(epoch)
+        tracker.lrs = [float(opt.param_groups[0]["lr"]) for opt in self.head_optimizers]
+        return tracker
+
+    @override
+    def _backward_and_step(self, logits: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
+        """Step every head on its own loss and return the leading head's loss."""
+        for optimizer in self.head_optimizers:
+            optimizer.zero_grad()
+        losses = [self.criterion(head_logits.float(), masks) for head_logits in logits]
+        scaled = [
+            scaler.scale(loss) for scaler, loss in zip(self.head_scalers, losses, strict=True)
+        ]
+        torch.stack(scaled).sum().backward()
+        for optimizer, scaler in zip(self.head_optimizers, self.head_scalers, strict=True):
+            scaler.step(optimizer)
+            scaler.update()
+        return losses[self._leading_head()]
 
     @override
     def _reset_selection(self, epochs: int) -> None:
@@ -966,32 +967,42 @@ class SweepSegmentationSolver(SegmentationSolver):
         n_heads, classes = self.sweep_head.n_heads, self.num_classes
         confusion = torch.zeros(n_heads * classes * classes, dtype=torch.long, device=self.device)
         offsets = torch.arange(n_heads, device=self.device).view(n_heads, 1, 1, 1) * classes**2
-        for logits, masks in self._evaluation_batches(data, batch_size):
+        head_finite = torch.ones(n_heads, dtype=torch.bool, device=self.device)
+        for logits, masks in self._raw_evaluation_batches(data, batch_size):
+            head_finite &= torch.isfinite(logits).flatten(1).all(dim=1)
             predictions = logits.argmax(dim=2)
-            valid = (masks != self.ignore_index).unsqueeze(0).expand_as(predictions)
+            valid = (masks != IGNORE_INDEX).unsqueeze(0).expand_as(predictions)
             indices = offsets + masks.unsqueeze(0) * classes + predictions
             confusion += torch.bincount(indices[valid], minlength=n_heads * classes**2)
+        if not head_finite.any():
+            raise FloatingPointError(
+                f"Every sweep head produced non-finite validation logits. {FLOAT32_HINT}"
+            )
         confusion = confusion.view(n_heads, classes, classes).cpu()
-        self._last_head_mious = [_macro_miou(confusion[i]) for i in range(n_heads)]
+        self._last_head_mious = [
+            _macro_miou(matrix) if finite else float("nan")
+            for matrix, finite in zip(confusion, head_finite.tolist(), strict=True)
+        ]
         self.head_val_history.append(self._last_head_mious)
-        return {"mIoU": max(self._last_head_mious)}
+        finite_mious = [m for m in self._last_head_mious if math.isfinite(m)]
+        return {"mIoU": max(finite_mious, default=float("nan"))}
 
     @override
     def _select_epoch(self, epoch: int, score: float, *, verbose: bool) -> None:
         """Snapshot every head whose validation mIoU strictly improved this epoch."""
-        if not all(math.isfinite(m) for m in self._last_head_mious):
+        if not math.isfinite(score):
             raise ValueError(f"Sweep validation mIoU must be finite; epoch {epoch} was not.")
         for index, head_miou in enumerate(self._last_head_mious):
-            if head_miou <= self._head_score(index):
-                continue
-            state = [
-                p.detach().to("cpu", copy=True) for p in self.sweep_head.head_parameters(index)
-            ]
-            self._head_best[index] = (head_miou, epoch, state)
+            # A diverged head scores NaN, which never compares greater.
+            if head_miou > self._head_score(index):
+                state = [
+                    p.detach().to("cpu", copy=True) for p in self.sweep_head.head_parameters(index)
+                ]
+                self._head_best[index] = (head_miou, epoch, state)
         if self._improves(score):
             self.best_epoch, self.best_val_score = epoch, score
         if verbose:
-            lead = max(range(len(self._last_head_mious)), key=self._last_head_mious.__getitem__)
+            lead = self._last_head_mious.index(score)
             lr, wd = self.grid[lead]
             logger.info("Epoch %d sweep val mIoU: best %.17g (lr=%g, wd=%g)", epoch, score, lr, wd)
 
@@ -1038,16 +1049,7 @@ def build_seg_probe_and_solver(
             "spatial backbone layers. Refusing to probe the global backbone output."
         )
     adaptation = config.adaptation
-    if adaptation is Adaptation.LORA:
-        assert config.lora_rank is not None
-        assert config.lora_target_modules is not None
-        apply_lora(
-            model,
-            config.lora_target_modules,
-            config.lora_rank,
-            config.lora_alpha,
-            last_blocks=config.lora_last_blocks,
-        )
+    apply_configured_lora(model, config)
     if adaptation is Adaptation.FULL:
         # Some wrappers freeze their backbone at construction; full fine-tuning has to undo that.
         enable = getattr(model, "enable_full_finetune", None)
@@ -1063,21 +1065,7 @@ def build_seg_probe_and_solver(
             logger.info("gradient_checkpointing has no effect on a frozen backbone; skipped.")
         else:
             enable_gradient_checkpointing(model)
-    probe = SegmentationProbe(
-        backbone=model,
-        layer_names=layer_names,
-        num_classes=num_classes,
-        head_type=config.head,
-        neck=config.neck,
-        neck_norm=config.neck_norm,
-        upsampler=config.upsampler,
-        head_dropout=config.head_dropout,
-        freeze_backbone=adaptation is Adaptation.FROZEN,
-        temporal_pool=config.temporal_pool,
-        sweep_heads=len(config.sweep_grid),
-        feature_standardize=config.feature_standardize,
-        amp=config.amp == "fp16",
-    )
+    probe = SegmentationProbe.from_config(model, num_classes, config, amp=config.amp == "fp16")
     if config.sweep_grid:
         sweep_solver = SweepSegmentationSolver(
             model=probe,
@@ -1086,20 +1074,16 @@ def build_seg_probe_and_solver(
             weight_decays=config.sweep_weight_decays,
             device=str(device),
             lr_scheduler=config.scheduler,
-            ignore_index=config.ignore_index,
             early_stopping_patience=config.early_stopping_patience,
             amp=config.amp == "fp16",
         )
         return probe, sweep_solver
-    criterion = nn.CrossEntropyLoss(ignore_index=config.ignore_index)
     solver = SegmentationSolver(
         model=probe,
         num_classes=num_classes,
         lr=config.learning_rate,
         device=str(device),
-        criterion=criterion,
         lr_scheduler=config.scheduler,
-        ignore_index=config.ignore_index,
         backbone_lr=config.backbone_learning_rate,
         weight_decay=config.weight_decay,
         early_stopping_patience=config.early_stopping_patience,

@@ -1,7 +1,8 @@
 """Model interface for geo-eval-harness."""
 
+import math
 from abc import ABC, abstractmethod
-from typing import ClassVar, override
+from typing import Any, ClassVar, override
 
 import torch
 import torch.nn as nn
@@ -90,6 +91,20 @@ class BenchModel(nn.Module, ABC):
     def normalize_inputs(self, images: torch.Tensor) -> torch.Tensor:
         """Apply the configured normalization strategy."""
         return self._normalizer(images)
+
+    def encoded_input_hw(self, input_h: int, input_w: int) -> tuple[int, int]:
+        """Return the ``(height, width)`` in input pixels that the backbone's feature maps cover.
+
+        Segmentation decodes on this canvas, then crops or edge-pads the bottom and right back to
+        the input size. The default covers timm patch embeddings that pad partial patches. Override
+        it for backbones that pad or drop border pixels any other way.
+        """
+        patch_embed: Any = getattr(getattr(self, "backbone", None), "patch_embed", None)
+        pads = getattr(patch_embed, "dynamic_img_pad", False)
+        if not pads or getattr(self, "auto_resize", False):
+            return input_h, input_w
+        ph, pw = patch_embed.patch_size
+        return math.ceil(input_h / ph) * ph, math.ceil(input_w / pw) * pw
 
     @property
     def effective_normalization(self) -> str:

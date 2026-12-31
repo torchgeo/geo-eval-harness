@@ -18,7 +18,6 @@ from geo_eval_harness.models.segmentation_heads import (
 )
 from geo_eval_harness.segmentation_probe import SegmentationProbe
 from geo_eval_harness.segmentation_task import (
-    SweepCrossEntropy,
     SweepSegmentationSolver,
     build_seg_probe_and_solver,
 )
@@ -88,21 +87,6 @@ def test_sweep_head_matches_independent_patch_linear_heads() -> None:
         torch.testing.assert_close(logits[index], single(features, 64, 64), rtol=1e-4, atol=1e-4)
     sweep.selected = 1
     torch.testing.assert_close(sweep(features, 64, 64), logits[1])
-
-
-def test_sweep_cross_entropy_sums_per_head_losses() -> None:
-    logits = torch.randn(3, 2, NUM_CLASSES, 8, 8)
-    masks = torch.randint(0, NUM_CLASSES, (2, 8, 8))
-    masks[0, 0] = 255
-    loss = SweepCrossEntropy(255)(logits, masks)
-    expected = sum(
-        nn.functional.cross_entropy(logits[i], masks, ignore_index=255) for i in range(3)
-    )
-    torch.testing.assert_close(loss, expected)
-    torch.testing.assert_close(
-        SweepCrossEntropy(255)(logits[0], masks),
-        nn.functional.cross_entropy(logits[0], masks, ignore_index=255),
-    )
 
 
 def _solver(
@@ -180,6 +164,35 @@ def test_sweep_trains_from_images_without_a_cache() -> None:
     assert solver.selected_head in (0, 1)
     metrics = solver.evaluate(loader)
     assert metrics["mIoU"] == pytest.approx(best, abs=1e-6)
+
+
+def test_sweep_isolates_a_diverged_head() -> None:
+    images, masks = _data()
+    probe = _probe(2)
+    loader = DataLoader(TensorDataset(images, masks), batch_size=3)
+    cache = probe.extract_segmentation_features(loader, cache_dtype=torch.float32)
+    with torch.no_grad():
+        probe.sweep_head.weight[0].fill_(float("nan"))
+    initial = probe.sweep_head.weight[1].detach().clone()
+    solver = _solver(probe, [1.0, 1e-2], [0.0])
+    # CUDA scalers are disabled on CPU, so swap in live ones to see which head backs off.
+    solver.head_scalers = [torch.amp.GradScaler("cpu") for _ in solver.grid]
+
+    best = solver.fit_cached(cache, val_cache=cache, batch_size=3, epochs=2, verbose=False)
+
+    overflowed, healthy = (scaler.get_scale() for scaler in solver.head_scalers)
+    assert overflowed < healthy
+    assert not torch.equal(probe.sweep_head.weight[1], initial)
+    assert solver.selected_head == 1
+    assert best is not None
+    assert math.isfinite(best)
+    assert all(math.isnan(e[0]) and math.isfinite(e[1]) for e in solver.head_val_history)
+
+    probe.sweep_head.selected = None
+    with torch.no_grad():
+        probe.sweep_head.weight[1].fill_(float("inf"))
+    with pytest.raises(FloatingPointError, match="Every sweep head"):
+        solver.evaluate_cached(cache, batch_size=3)
 
 
 @pytest.mark.parametrize(
@@ -290,7 +303,8 @@ def test_build_returns_a_sweep_solver_with_the_protocol_config() -> None:
     assert probe.sweep_head is not None
     assert probe.sweep_head.n_heads == 6
     assert [
-        (g["lr"], g["weight_decay"]) for g in solver.optimizer.param_groups
+        (opt.param_groups[0]["lr"], opt.param_groups[0]["weight_decay"])
+        for opt in solver.head_optimizers
     ] == config.sweep_grid
     assert config.method == "seg-patch_linear-std-sweep6"
 

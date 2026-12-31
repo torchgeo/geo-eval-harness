@@ -180,6 +180,27 @@ def test_n_tokens_is_none_for_cnns():
     assert _n_tokens(_TinyConvNet(), 224) is None
 
 
+@pytest.mark.parametrize(
+    ("auto_resize", "target_size", "expected"),
+    [
+        (True, 120, (120 // 8) ** 2),
+        (False, 120, (224 // 8) ** 2),
+    ],
+)
+def test_n_tokens_uses_post_resize_encoder_size(
+    *, auto_resize: bool, target_size: int, expected: int
+) -> None:
+    class ResizingViT(nn.Module):
+        patch_size = 8
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.auto_resize = auto_resize
+            self.target_size = target_size
+
+    assert _n_tokens(ResizingViT(), 224) == expected
+
+
 class _TapModel(nn.Module):
     def __init__(self, in_ch: int = 12, tap_stride: int = 16) -> None:
         super().__init__()
@@ -349,10 +370,38 @@ def test_build_model_propagates_real_failures(error, monkeypatch):
     assert exc.value is error
 
 
-def test_terramind_modality_mismatch_is_rejected():
-    cfg = ModelPreset(target="example.TerraMind", name="example", kwargs={"modality": "S2L2A"})
+@pytest.mark.parametrize(
+    ("modality", "band_config", "band_source"),
+    [
+        ("S2L2A", "rgb", "cloudsen12"),
+        ("RGB", "all", "cloudsen12"),
+        ("S2L2A", "all", "kuro_siwo"),
+    ],
+)
+def test_terramind_modality_mismatch_is_rejected(
+    modality: str, band_config: str, band_source: str
+) -> None:
+    bench = get_bench_dataset_class(band_source)()
+    bands = bench.select_band_specs(bench.rgb_bands if band_config == "rgb" else None)
+    cfg = ModelPreset(target="example.TerraMind", name="example", kwargs={"modality": modality})
     with pytest.raises(ValueError, match="does not match band config"):
-        _build_model(cfg, [], "identity", "rgb")
+        _build_model(cfg, bands, "identity", band_config)
+
+
+@pytest.mark.parametrize(
+    ("dataset", "selection", "modality"),
+    [
+        ("aid", None, "RGB"),
+        ("kuro_siwo", None, "S1RTC"),
+        ("pastis", ("vv_asc", "vh_asc"), "S1GRD"),
+    ],
+)
+def test_terramind_expects_the_modality_of_single_modality_bands(
+    dataset: str, selection: tuple[str, ...] | None, modality: str
+) -> None:
+    bands = get_bench_dataset_class(dataset)().select_band_specs(selection)
+    declared = "S1RTC" if modality == "S1RTC" else "RGB"
+    assert flops_pipeline._expected_terramind_modality("all", bands, declared) == modality
 
 
 @pytest.fixture

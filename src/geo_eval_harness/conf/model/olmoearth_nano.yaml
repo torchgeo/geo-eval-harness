@@ -10,3 +10,4 @@ kwargs:
   min_image_size: 64
 input:
   image_size: null
+dataset_overrides_from: olmoearth_base

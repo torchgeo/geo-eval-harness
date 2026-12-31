@@ -5,7 +5,7 @@ from typing import Literal, Self
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from ..datasets import list_datasets
-from .presets import ModelPreset, load_model_preset, merge_settings
+from .presets import ModelPreset, load_model_preset, merge_settings, require_lora_targets
 from .schema import (
     Device,
     ModelConfig,
@@ -41,8 +41,10 @@ def flops_band_inputs(
         if order:
             return ("kuro_siwo" if order == S1_BANDS else "cloudsen12"), ["all"]
     modality = kwargs.get("modality")
-    if modality in ("s1", "S1GRD"):
+    if modality in ("s1", "S1GRD", "S1RTC"):
         return "kuro_siwo", ["all"]
+    if modality == "S2L2A":
+        return "cloudsen12", [multispectral]
     if preset.flops_band_config == "sar":
         return "kuro_siwo", ["all"]
     if preset.flops_band_config is not None:
@@ -175,5 +177,12 @@ class FlopsConfig(StrictModel):
             },
         }
         effective = self.model_validate(merge_settings(defaults, self.model_dump_yaml()))
+        extra = set(effective.segmentation.band_configs) - set(effective.input.band_configs)
+        if extra:
+            raise ValueError(
+                f"segmentation.band_configs {sorted(extra)} must be a subset of "
+                f"input.band_configs {effective.input.band_configs}"
+            )
+        require_lora_targets(effective.segmentation.probe, preset)
         preset_input = preset.input.model_copy(update={"image_size": effective.input.image_size})
         return effective, preset.model_copy(update={"input": preset_input})

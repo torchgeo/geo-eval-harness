@@ -20,7 +20,10 @@ if TYPE_CHECKING:
     import torch.utils.data
     from torch.utils.data import Dataset
 
-__all__ = ["BandSpec", "BenchDataset", "aerial_rgb_bands"]
+__all__ = ["IGNORE_INDEX", "BandSpec", "BenchDataset", "aerial_rgb_bands"]
+
+# Dataset wrappers map unlabeled pixels to this value before returning segmentation masks.
+IGNORE_INDEX = 255
 
 
 def aerial_rgb_bands(
@@ -53,6 +56,7 @@ class BenchDataset(ABC):
         rgb_bands: Short names of the bands to use for RGB-only mode.
         split_sizes: Number of samples per split for the *default* partition,
             keyed by ``"train"``, ``"val"``, ``"test"``.
+        data_revision: Pinned data version when the name alone no longer identifies the data.
         multilabel: Whether labels are multi-hot (e.g. BigEarthNet).
         supports_partitions: Whether the dataset supports non-default training partitions.
     """
@@ -65,6 +69,7 @@ class BenchDataset(ABC):
     bands: ClassVar[list[BandSpec]]
     rgb_bands: ClassVar[list[str]]
     split_sizes: ClassVar[dict[str, int]]
+    data_revision: ClassVar[str | None] = None
     multilabel: bool = False
     supports_partitions: bool = False
 

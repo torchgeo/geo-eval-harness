@@ -7,6 +7,7 @@ import pytest
 
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.few_shot import few_shot_indices
+from geo_eval_harness.linear import LogisticRegression
 from geo_eval_harness.main import (
     ResultMetadata,
     evaluate_few_shot_episode,
@@ -66,6 +67,31 @@ def test_cross_validation_accuracy_ties_go_to_the_smallest_c() -> None:
     assert c == 1e-2
 
 
+def test_every_probe_is_scaled_from_its_own_training_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fitted: list[np.ndarray] = []
+    fit = LogisticRegression.fit
+
+    def record(self: LogisticRegression, x, y) -> LogisticRegression:
+        fitted.append(x.numpy())
+        return fit(self, x, y)
+
+    monkeypatch.setattr(LogisticRegression, "fit", record)
+    train, test = _separable(4), _separable(4, seed=1)
+    evaluate_few_shot_episode(
+        FeatureSplits(train, FeatureSplit(test.features[:0], test.labels[:0]), test),
+        [1.0],
+        CPU_CFG,
+        shots=4,
+        episode_seed=0,
+    )
+
+    assert len(fitted) == 5  # four CV folds and the final probe
+    for x in fitted:
+        assert ((x - x.mean(axis=0)) ** 2).sum(axis=1).mean() == pytest.approx(1)
+
+
 @pytest.mark.parametrize("shots", [1, 2])
 def test_episode_results_do_not_depend_on_the_feature_scale(shots: int) -> None:
     train, test = _separable(shots), _separable(4, seed=1)
@@ -76,7 +102,7 @@ def test_episode_results_do_not_depend_on_the_feature_scale(shots: int) -> None:
             FeatureSplit(test.features[:0], test.labels[:0]),
             FeatureSplit(test.features * scale, test.labels),
         )
-        metric, _, _, c, calibration = evaluate_few_shot_episode(
+        metric, _, _, c, calibration, _ = evaluate_few_shot_episode(
             episode, [1e-2, 1.0, 1e2], CPU_CFG, shots=shots, episode_seed=0
         )
         return metric, c, calibration["ece"]

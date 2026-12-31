@@ -1,8 +1,8 @@
 """Result rows, bootstrap CIs, atomic CSV writing, and per-model storage.
 
 ``EvaluationResult`` defines the CSV columns used by ``scripts/`` and ``experiments/``.
-Its field order is the header of every committed ``results/models/*.csv``; adding a column
-requires rewriting those headers to match.
+Its field order is the header of every committed ``results/models/*.csv``, except that files
+written before ``micro_f1`` and ``macro_map`` lack them until their next append.
 
 Metrics go to ``results/models/<model name>.csv``, so rerunning a model touches only its own file.
 
@@ -22,7 +22,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -251,11 +251,18 @@ def _dedup_results(df: pd.DataFrame) -> pd.DataFrame:
             "key": key,
             "train_only": train_only_linear_rows(df),
             "has_hash": has_hash,
+            "config_hash": df["config_hash"].to_numpy(),
             "pos": range(len(df)),
         }
     )
     groups = order.sort_values(["has_hash", "pos"]).groupby(["key", "train_only"], sort=False)
     keep = groups.tail(1)["pos"]
+    collapsed = int((groups["config_hash"].nunique() > 1).sum())
+    if collapsed:
+        logger.warning(
+            "Deduplication kept one config_hash in each of %d measurement group(s) that had several",
+            collapsed,
+        )
     return df.loc[sorted(keep)].reset_index(drop=True)
 
 
@@ -308,6 +315,53 @@ def bootstrap_map(
     lower = float(np.percentile(maps, lo))
     upper = float(np.percentile(maps, hi))
     return map_mean, lower, upper
+
+
+class ClassificationScores(TypedDict):
+    """Secondary score columns of a classification row."""
+
+    precision: float | None
+    recall: float | None
+    f1: float | None
+    micro_f1: float | None
+    macro_map: float | None
+
+
+def classification_scores(
+    y_true: np.ndarray, y_pred: np.ndarray, y_scores: np.ndarray
+) -> ClassificationScores:
+    """Return the secondary scores for ``(N,)`` class indices or ``(N, C)`` multi-hot labels.
+
+    Macro scores average over the classes with a test example, so single-label ``recall`` is
+    balanced accuracy. ``micro_f1`` and ``macro_map`` are ``None`` for single-label data.
+    """
+    from sklearn.metrics import average_precision_score
+
+    multi_label = y_true.ndim == 2
+    if not multi_label:
+        classes = np.unique(y_true)
+        y_true, y_pred = y_true[:, None] == classes, y_pred[:, None] == classes
+    actual, predicted = y_true.astype(bool), y_pred.astype(bool)
+    hits, support = (actual & predicted).sum(axis=0), actual.sum(axis=0)
+    total = support + predicted.sum(axis=0)
+    present = np.flatnonzero(support)
+
+    def macro(values: np.ndarray) -> float | None:
+        return float(values.mean()) if len(present) else None
+
+    micro_f1 = macro_map = None
+    if multi_label:
+        micro_f1 = float(2 * hits.sum() / max(total.sum(), 1))
+        macro_map = macro(
+            np.array([average_precision_score(actual[:, c], y_scores[:, c]) for c in present])
+        )
+    return ClassificationScores(
+        precision=macro((hits / np.maximum(total - support, 1))[present]),
+        recall=macro(hits[present] / support[present]),
+        f1=macro(2 * hits[present] / total[present]),
+        micro_f1=micro_f1,
+        macro_map=macro_map,
+    )
 
 
 def per_class_iou(confusion: torch.Tensor) -> torch.Tensor:
@@ -406,7 +460,6 @@ class EvaluationResult:
     class_weights: str | None = None
     selection_metric: str | None = None
     early_stopping_patience: str | None = None
-    # Segmentation-only metrics (None for classification rows)
     fw_iou: float | None = None
     precision: float | None = None
     recall: float | None = None
@@ -427,6 +480,9 @@ class EvaluationResult:
     mce_ts: float | None = None
     temperature: float | None = None
     calibration_n_bins: int | None = None
+    # Multilabel classification only
+    micro_f1: float | None = None
+    macro_map: float | None = None
 
     def to_row(self) -> dict[str, Any]:
         """Convert to a flat dictionary suitable for CSV/DataFrame export."""

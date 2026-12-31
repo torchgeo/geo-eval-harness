@@ -1,6 +1,5 @@
 """Tests for intrinsic dimension and feature-spectrum metrics."""
 
-import logging
 from unittest import mock
 
 import numpy as np
@@ -12,7 +11,6 @@ from geo_eval_harness.intrinsic_dim import (
     FEATURE_SPECTRUM_METRICS,
     DegenerateManifoldError,
     DegenerateSpectrumError,
-    _drop_zero_distance_rows,
     _load_estimator,
     _subsample,
     compute_feature_spectrum,
@@ -229,25 +227,6 @@ class TestLoadEstimator:
         assert _load_estimator("TwoNN") is TwoNN
 
 
-class TestDropZeroDistanceRows:
-    def test_no_duplicates_all_rows_kept(self) -> None:
-        X = torch.arange(20, dtype=torch.float32).reshape(10, 2)
-        out = _drop_zero_distance_rows(X)
-        torch.testing.assert_close(out, X)
-
-    def test_duplicate_neighbors_are_removed_without_losing_unique_rows(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        X = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [3.0, 0.0], [7.0, 0.0]])
-        with caplog.at_level(logging.INFO):
-            out = _drop_zero_distance_rows(X)
-        torch.testing.assert_close(out, X[[0, 3, 4]])
-        distances = torch.cdist(out, out)
-        distances.fill_diagonal_(float("inf"))
-        assert (distances.min(dim=1).values > 0).all()
-        assert "dropped 2 rows" in caplog.text
-
-
 class TestDegenerateManifoldError:
     @pytest.mark.parametrize("dimension", [float("nan"), float("inf")])
     def test_raised_on_non_finite_dimension(
@@ -300,6 +279,21 @@ class TestRealTorchid:
         assert set(out) == {"TwoNN", "MLE", "lPCA"}
         for v in out.values():
             assert np.isfinite(v)
+
+    @pytest.mark.parametrize("transform", ["duplicated", "large_offset"])
+    def test_estimate_ignores_duplicates_and_offsets(self, transform: str) -> None:
+        X = self._uniform_cube(1000, d=4)
+        changed = np.repeat(X, 2, axis=0) if transform == "duplicated" else X + 1e4
+        expected, actual = (
+            compute_intrinsic_dim(x, estimators=["TwoNN"], device="cpu", max_samples=None)
+            for x in (X, changed)
+        )
+        assert actual["TwoNN"] == pytest.approx(expected["TwoNN"], abs=0.3)
+
+    def test_mind_ml_is_not_capped_at_ten_dimensions(self) -> None:
+        X = self._uniform_cube(2000, d=30)
+        out = compute_intrinsic_dim(X, estimators=["MiND_ML"], device="cpu", max_samples=None)
+        assert out["MiND_ML"] > 10
 
     def test_subsampling_determinism(self) -> None:
         X = self._uniform_cube(5000, d=3)

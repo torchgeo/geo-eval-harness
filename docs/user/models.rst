@@ -154,7 +154,7 @@ Upstream downstream evaluations compute percentiles per dataset instead, which `
 SatMAE++
 ^^^^^^^^
 
-The ``satmaepp/rgb_vit_l`` preset runs the ViT-L/16 encoder pretrained on fMoW-RGB by `Noman et al. (CVPR 2024) <https://github.com/techmn/satmae_pp>`_. The wrapper orders channels as BGR for the OpenCV-trained checkpoint. With model normalization it stretches Sentinel-2 DN and reflectance to display RGB and standardizes with the fMoW-RGB statistics.
+The ``satmaepp/rgb_vit_l`` preset runs the ViT-L/16 encoder pretrained on fMoW-RGB by `Noman et al. (CVPR 2024) <https://github.com/techmn/satmae_pp>`_. The wrapper orders channels as BGR for the OpenCV-trained checkpoint. With model normalization it stretches Sentinel-2 DN, Landsat C2 L2 DN, and reflectance to display RGB and standardizes with the fMoW-RGB statistics.
 
 .. code-block:: console
 
@@ -255,8 +255,9 @@ NDWI = (green - NIR)/(green + NIR), NDBI = (SWIR1 - NIR)/(SWIR1 + NIR),
 and NBR = (NIR - SWIR2)/(NIR + SWIR2). Broad NIR is preferred; narrow
 NIR/B8A is used only when broad NIR is absent and its actual source is
 recorded. Semantic Landsat NIR/SWIR names work even without wavelengths.
-There is no nearest-band fallback, zero-filled source, or cross-sensor
-mixing: aerial RGB never borrows Sentinel-2 NIR. SAR produces raw
+Under identity normalization, Landsat C2 L2 counts are converted to
+reflectance before the ratios. There is no nearest-band fallback, zero-filled
+source, or cross-sensor mixing: aerial RGB never borrows Sentinel-2 NIR. SAR produces raw
 statistics/texture but no optical indices; missing roles simply omit maps.
 
 The constructor and all four presets default to identity normalization; the presets also select all bands. Explicit ``--normalization`` and ``--bands`` flags override these input defaults. The ``handcrafted`` preset defaults to level 2; custom YAML can set ``model: {name: handcrafted, kwargs: {level: 3}}``. Preprocessing and evaluation settings belong under ``input`` and ``classification``, not constructor kwargs.
@@ -325,7 +326,7 @@ For supported timm ViTs, set ``model.kwargs.dynamic_img_size: true`` to interpol
 
 Backbones whose input layer ``timm`` can adapt to ``in_chans`` work with ``--bands all`` when paired with a compatible normalization policy such as ``--normalization dataset`` (pretrained 3-channel weights are averaged or replicated as needed).
 
-With the default constructor setting ``input_normalization: bands_zscore``, :class:`~geo_eval_harness.models.TimmPatchBenchModel` delegates preprocessing to ``BenchModel`` so ``input.normalization`` (``--normalization``) controls scaling. Leave ``input_normalization`` at that default for comparable runs; shared ``--normalization model`` RGB statistics are populated only for 3-channel inputs when ``timm``'s pretrained config provides ``mean`` and ``std``. Setting ``model.kwargs.input_normalization`` explicitly to ``imagenet``, ``timm_default`` (both require 3 channels), or ``none`` bypasses ``input.normalization`` while the CSV ``normalization`` column still records the requested strategy (for example ``identity`` even when ``imagenet`` ran). See :ref:`input-normalization` for details.
+With the default constructor setting ``input_normalization: bands_zscore``, :class:`~geo_eval_harness.models.TimmPatchBenchModel` delegates preprocessing to ``BenchModel`` so ``input.normalization`` (``--normalization``) controls scaling. Leave ``input_normalization`` at that default for comparable runs; shared ``--normalization model`` RGB statistics are populated only for 3-channel inputs when ``timm``'s pretrained config provides ``mean`` and ``std``. Setting ``model.kwargs.input_normalization`` explicitly to ``imagenet``, ``timm_default`` (both require 3 channels), or ``none`` replaces shared preprocessing, and the CSV ``normalization`` column records ``imagenet``, ``timm_default``, or ``identity``. An override requires ``--normalization dataset`` (``none`` also accepts ``--normalization none``). Pretrained RGB backbones receive red, green, and blue first regardless of the dataset's band order. See :ref:`input-normalization` for details.
 
 .. warning::
 
@@ -568,10 +569,12 @@ The ViT layers bake their RoPE grid in at construction, so the encoder is built
 for one fixed input size (``input.image_size``, 224 by default) and rejects
 any other size at forward time.  ``--image-size none`` is therefore not supported.
 
+For segmentation, the preset reads the global-attention blocks 7, 15, 23, and 31 and applies the harness's ``vit`` neck. Classification uses the pooled built-in FPN embedding. To probe the built-in FPN instead, set ``segmentation.neck: none`` and ``segmentation.layers: [neck.fpn_layers.3, neck.fpn_layers.2, neck.fpn_layers.1, neck.fpn_layers.0]``. Heads that do not support the ViT neck also need ``segmentation.neck: none``.
+
 Remote-sensing CLIP vision encoders
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-:class:`~geo_eval_harness.models.CLIPVisionBench` loads a pinned, SHA-256-verified vision tower into timm. To use a local copy, set ``model.kwargs.checkpoint_path``. The default input is RGB at 224 pixels with OpenAI CLIP normalization. Sentinel-2 DN and reflectance inputs use a display stretch that saturates at 3558 DN (reflectance 0.3558).
+:class:`~geo_eval_harness.models.CLIPVisionBench` loads a pinned, SHA-256-verified vision tower into timm. To use a local copy, set ``model.kwargs.checkpoint_path``. The default input is RGB at 224 pixels with OpenAI CLIP normalization. Sentinel-2 DN, Landsat C2 L2 DN, and reflectance inputs use a display stretch that saturates at reflectance 0.3558 (3558 Sentinel-2 DN).
 
 .. code-block:: console
 

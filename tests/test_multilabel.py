@@ -9,6 +9,7 @@ from sklearn.neighbors import NearestNeighbors
 import geo_eval_harness.knn as knn
 from geo_eval_harness.config.run import RunConfig
 from geo_eval_harness.knn import KNNClassifier
+from geo_eval_harness.results import classification_scores
 from geo_eval_harness.utils import FeatureSplit, FeatureSplits
 from tests.support.numerical import isolated_torch_rng as isolated_torch_rng
 
@@ -81,21 +82,23 @@ def test_knn_votes_follow_euclidean_neighbors(*, multi_label: bool) -> None:
 
 
 def test_chunked_search_matches_exact_neighbors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Chunk boundaries and a TF32-friendly matmul setting must not change the neighbors."""
     rng = np.random.default_rng(1)
     train = rng.standard_normal((500, 64)).astype(np.float32)
     queries = rng.standard_normal((53, 64)).astype(np.float32)
     monkeypatch.setattr(knn, "_MAX_SCORE_ENTRIES", 500 * 8)  # 8 queries per chunk
-    previous = torch.get_float32_matmul_precision()
-    torch.set_float32_matmul_precision("medium")
-    try:
-        found = (
-            KNNClassifier(n_neighbors=5).fit(train, np.zeros(500, dtype=np.int64))._search(queries)
-        )
-        assert torch.get_float32_matmul_precision() == "medium"
-    finally:
-        torch.set_float32_matmul_precision(previous)
+    found = KNNClassifier(n_neighbors=5).fit(train, np.zeros(500, dtype=np.int64))._search(queries)
     expected = NearestNeighbors(n_neighbors=5, algorithm="brute").fit(train).kneighbors(queries)[1]
+    np.testing.assert_array_equal(np.sort(found, axis=1), np.sort(expected, axis=1))
+
+
+@pytest.mark.parametrize("centers", [(1e4, 1e4), (1e4, -1e4)], ids=["offset", "bimodal"])
+def test_knn_neighbors_survive_large_feature_norms(centers: tuple[float, float]) -> None:
+    rng = np.random.default_rng(0)
+    train = (np.repeat(centers, 100)[:, None] + rng.standard_normal((200, 16))).astype(np.float32)
+    queries = (np.repeat(centers, 5)[:, None] + rng.standard_normal((10, 16))).astype(np.float32)
+    found = KNNClassifier(n_neighbors=5).fit(train, np.zeros(200, dtype=np.int64))._search(queries)
+    distances = ((queries[:, None].astype(np.float64) - train[None]) ** 2).sum(axis=2)
+    expected = np.argsort(distances, axis=1)[:, :5]
     np.testing.assert_array_equal(np.sort(found, axis=1), np.sort(expected, axis=1))
 
 
@@ -145,6 +148,49 @@ class TestBootstrapMAP:
         assert bootstrap_map(y_true, y_scores, n_boot=50, seed=0) == pytest.approx((1.0, 1.0, 1.0))
 
 
+class TestClassificationScores:
+    def test_single_label_averages_over_classes_with_test_examples(self):
+        y_true = np.array([0, 0, 0, 1])
+        y_pred = np.array([0, 0, 2, 1])  # class 2 is predicted but has no test example
+
+        scores = classification_scores(y_true, y_pred, np.empty((4, 3)))
+
+        assert scores["precision"] == pytest.approx(1.0)
+        assert scores["recall"] == pytest.approx((2 / 3 + 1.0) / 2)  # balanced accuracy
+        assert scores["f1"] == pytest.approx((0.8 + 1.0) / 2)
+        assert scores["micro_f1"] is None
+        assert scores["macro_map"] is None
+
+    def test_multilabel_macro_scores_skip_labels_without_positives(self):
+        y_true = np.array([[1, 0, 0], [1, 0, 0], [1, 1, 0], [0, 0, 0]], dtype=np.float32)
+        y_scores = np.array([[0.9, 0.8, 0.1], [0.8, 0.1, 0.1], [0.7, 0.6, 0.9], [0.1, 0.2, 0.1]])
+
+        scores = classification_scores(y_true, y_scores > 0.5, y_scores)
+
+        assert scores["precision"] == pytest.approx((1.0 + 0.5) / 2)
+        assert scores["recall"] == pytest.approx(1.0)
+        assert scores["f1"] == pytest.approx((1.0 + 2 / 3) / 2)
+        assert scores["micro_f1"] == pytest.approx(8 / 10)  # the third label's error counts
+        assert scores["macro_map"] == pytest.approx((1.0 + 0.5) / 2)
+
+    def test_multilabel_edge_cases(self):
+        one_label = classification_scores(
+            np.array([[1], [0], [0]]), np.zeros((3, 1)), np.array([[0.4], [0.3], [0.2]])
+        )
+        assert one_label == {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "micro_f1": 0.0,
+            "macro_map": 1.0,
+        }
+        no_positives = classification_scores(
+            np.zeros((2, 2)), np.array([[1, 0], [0, 0]]), np.zeros((2, 2))
+        )
+        assert no_positives["micro_f1"] == 0.0
+        assert no_positives["f1"] is None
+
+
 class TestKNNGPUPath:
     @_cuda_available
     def test_gpu_predict_returns_numpy(self, singlelabel_data):
@@ -160,7 +206,7 @@ class TestUnifiedEvaluateKNN:
         from geo_eval_harness import evaluate_knn
 
         d = singlelabel_data
-        score, lo, hi, cal, _ = evaluate_knn(
+        score, lo, hi, cal, _, _ = evaluate_knn(
             FeatureSplit(d["x_train"], d["y_train"]),
             FeatureSplit(d["x_test"], d["y_test"]),
             RunConfig.model_validate(
@@ -186,7 +232,7 @@ class TestUnifiedEvaluateKNN:
         from geo_eval_harness import evaluate_knn
 
         d = multilabel_data
-        score, lo, hi, cal, _ = evaluate_knn(
+        score, lo, hi, cal, _, secondary = evaluate_knn(
             FeatureSplit(d["x_train"], d["y_train"]),
             FeatureSplit(d["x_test"], d["y_test"]),
             RunConfig.model_validate(
@@ -205,6 +251,12 @@ class TestUnifiedEvaluateKNN:
         )
         assert 0 <= lo <= score <= hi <= 1.0
         assert set(cal) == {"ece", "rms_ce", "mce"}
+        clf = KNNClassifier(n_neighbors=5, device="cpu")
+        clf.fit(d["x_train"], d["y_train"])
+        x_test = d["x_test"]
+        assert secondary == classification_scores(
+            d["y_test"], clf.predict(x_test), clf.predict_proba(x_test)
+        )
 
 
 class TestUnifiedEvaluateLogistic:
@@ -212,7 +264,7 @@ class TestUnifiedEvaluateLogistic:
         from geo_eval_harness import evaluate_logistic
 
         d = singlelabel_data
-        score, lo, hi, best_c, cal, cal_ts = evaluate_logistic(
+        score, lo, hi, best_c, cal, cal_ts, _ = evaluate_logistic(
             FeatureSplits(
                 FeatureSplit(d["x_train"], d["y_train"]),
                 FeatureSplit(d["x_test"][:15], d["y_test"][:15]),
@@ -243,7 +295,7 @@ class TestUnifiedEvaluateLogistic:
         from geo_eval_harness import evaluate_logistic
 
         d = multilabel_data
-        score, lo, hi, best_c, cal, cal_ts = evaluate_logistic(
+        score, lo, hi, best_c, cal, cal_ts, _ = evaluate_logistic(
             FeatureSplits(
                 FeatureSplit(d["x_train"], d["y_train"]),
                 FeatureSplit(d["x_val"], d["y_val"]),

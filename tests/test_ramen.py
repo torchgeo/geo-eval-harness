@@ -168,6 +168,18 @@ def test_checkpoint_loads_strictly_after_sha256_check(
         RamenBench(_bands(["b02"]), checkpoint_path=path)
 
 
+def test_encoded_canvas_stops_at_the_last_whole_token() -> None:
+    model = _model(_bands(["b02"]), input_gsd=10.0, target_gsd=40.0)
+    assert model.encoded_input_hw(224, 224) == (224, 224)
+    x = torch.randn(1, 1, 250, 250)
+    changed = x.clone()
+    changed[..., 248:, :] += 1
+    changed[..., 248:] += 1
+    with torch.no_grad():
+        torch.testing.assert_close(model(changed), model(x))
+    assert model.encoded_input_hw(250, 250) == (248, 248)
+
+
 @pytest.mark.slow
 def test_released_weights_match_upstream(monkeypatch: pytest.MonkeyPatch) -> None:
     """Upstream ``RAMEN_Encoder`` at ca52286 on the same input (block 11, pooled)."""

@@ -15,3 +15,7 @@ segmentation:
     - blocks.17
     - blocks.11
     - blocks.5
+dataset_overrides_from: torchgeo/scalemae_large_fmow
+dataset_overrides:
+  treesatai: {kwargs: {pool: cls}}
+  forestnet: {kwargs: {pool: cls}}
