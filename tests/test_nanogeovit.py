@@ -1,4 +1,4 @@
-"""Tests for NanoGeoViTBench."""
+"""Tests for NanoGeoViTBench (multimodal, multi-resolution)."""
 
 import pytest
 import torch
@@ -15,12 +15,28 @@ def _rgb_bands() -> list[BandSpec]:
     ]
 
 
-def test_nanogeovit_forward_shape() -> None:
-    model = NanoGeoViTBench(bands=_rgb_bands(), pretrained=False)
-    x = torch.randn(2, 3, 64, 64)
-    out = model(x)
-    assert out.shape == (2, 128)
-    assert torch.isfinite(out).all()
+def _s2_sar_bands() -> list[BandSpec]:
+    return [
+        *_rgb_bands(),
+        BandSpec(name="nir", source_name="B08", sensor="s2", mean=0.5, std=0.5, min=0.0, max=1.0),
+        BandSpec(name="vh", source_name="VH", sensor="s1", mean=-16.0, std=5.0, min=-35.0, max=0.0),
+        BandSpec(name="vv", source_name="VV", sensor="s1", mean=-10.0, std=5.0, min=-30.0, max=5.0),
+    ]
+
+
+def test_nanogeovit_rgb_and_multimodal_shapes() -> None:
+    rgb_model = NanoGeoViTBench(bands=_rgb_bands(), pretrained=False)
+    out_64 = rgb_model(torch.randn(2, 3, 64, 64))
+    out_128 = rgb_model(torch.randn(2, 3, 128, 128))
+    assert out_64.shape == (2, 128)
+    assert out_128.shape == (2, 128)
+    assert torch.isfinite(out_64).all()
+    assert torch.isfinite(out_128).all()
+
+    mm_model = NanoGeoViTBench(bands=_s2_sar_bands(), pretrained=False)
+    out_mm = mm_model(torch.randn(2, 6, 64, 64))
+    assert out_mm.shape == (2, 128)
+    assert torch.isfinite(out_mm).all()
 
 
 @pytest.mark.slow
