@@ -93,6 +93,9 @@ _REGISTRY_SPEC: dict[str, DatasetEntry] = {
     "planteur_loio_guyane": DatasetEntry("planteur", "PLANTEURLOIOGuyane", "segmentation", "planteur"),
     "planteur_loio_reunion": DatasetEntry("planteur", "PLANTEURLOIOReunion", "segmentation", "planteur"),
     "planteur_loio_mayotte": DatasetEntry("planteur", "PLANTEURLOIOMayotte", "segmentation", "planteur"),
+    "kelp-same-coast": DatasetEntry("kelp", "KelpSameCoast", "segmentation", "kelp"),
+    "kelp-new-coasts": DatasetEntry("kelp", "KelpNewCoasts", "segmentation", "kelp"),
+    "kelp-new-coasts-naip": DatasetEntry("kelp", "KelpNewCoastsNAIP", "segmentation", "kelp"),
     "sen1floods11-s1": DatasetEntry("sen1floods11", "Sen1Floods11S1", "segmentation", "sen1floods11-s1"),
     "sen1floods11-s2": DatasetEntry("sen1floods11", "Sen1Floods11S2", "segmentation", "sen1floods11-s2"),
 }
@@ -286,7 +289,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         bands: ``"rgb"`` (use the dataset's ``rgb_bands``), ``"all"`` /
             ``None`` (load all bands), or an explicit iterable of band names.
         time_steps: Number of acquisition dates per sample.  Only accepted by
-            multi-temporal wrappers (PASTIS, PLANTEUR); ``None`` keeps each dataset's
+            multi-temporal wrappers (PASTIS, PLANTEUR, kelp); ``None`` keeps each dataset's
             own default.
         shuffle_train: If ``False``, the training loader keeps the dataset order.
 

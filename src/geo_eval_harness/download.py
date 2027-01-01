@@ -28,6 +28,8 @@ Targets:
 - ``oscd-post`` — torchgeo's OSCD downloader, into ``<output>/oscd-post``.
 - ``planteur`` — pinned ``allenai/planteur-benchmark`` monthly mosaics and labels, stacked
   into per-split arrays under ``<output>/planteur``.
+- ``kelp``: pinned ``2imi9/kelpcheck-benchmark`` Sentinel-2 arrays and masks, shared by the three
+  kelp ids, into ``<output>/kelp``.
 
 V1 uses the pinned ``calebrob6/geobenchv1-webdataset`` mirror.
 
@@ -64,6 +66,7 @@ from geo_eval_harness.datasets.geobench_v2 import (
 from geo_eval_harness.datasets.hotosm_buildings import FILE_ROWS as HOTOSM_FILE_ROWS
 from geo_eval_harness.datasets.hotosm_buildings import UPSTREAM_SPLITS, convert_hotosm_split
 from geo_eval_harness.datasets.infrabench_cls import SPLIT_FILE
+from geo_eval_harness.datasets.kelp import KelpSameCoast
 from geo_eval_harness.datasets.loading import download_name
 from geo_eval_harness.datasets.loveda import LoveDA as BenchLoveDA
 from geo_eval_harness.datasets.openearthmap_sar import OpenEarthMapSAR
@@ -108,6 +111,8 @@ PLANTEUR_FILES = [
     "splits/loio.json",
     "metadata.geojson",
 ]
+KELP_REPO = "2imi9/kelpcheck-benchmark"
+KELP_REVISION = "0284aac0c847c9a6914ef619b3b78a2c9fc146a7"
 
 DEFAULT_V2_DATASETS: tuple[str, ...] = tuple(list_v2_datasets())
 
@@ -640,6 +645,16 @@ def download_bright_post_sar(output_dir: Path) -> None:
     for split in BRIGHTPostSAR.split_sizes:
         BRIGHTPostSAR.split_paths(target, split)
     logger.info("BRIGHT post-event SAR download complete.")
+
+
+def download_kelp(output_dir: Path) -> None:
+    """Download the pinned, verified kelp arrays and ``windows.csv`` (860 MB) for all three sets."""
+    target = Path(output_dir) / KelpSameCoast.data_dir
+    target.mkdir(parents=True, exist_ok=True)
+    checksums = load_checksums("kelp.sha256")
+    logger.info("Downloading %s@%s -> %s", KELP_REPO, KELP_REVISION, target)
+    fetch_pinned(KELP_REPO, KELP_REVISION, target, checksums, allow_patterns=list(checksums))
+    logger.info("Kelp download complete.")
 
 
 def download_datasets(names: list[str], output_dir: Path = Path("data")) -> None:
