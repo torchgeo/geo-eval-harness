@@ -3,7 +3,15 @@
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator
+from pydantic import (
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 from .schema import (
     ClassificationConfig,
@@ -15,6 +23,7 @@ from .schema import (
     SchemaVersion,
     SegmentationConfig,
     StrictModel,
+    TemporalConfig,
     load_yaml,
 )
 
@@ -100,6 +109,14 @@ class RunConfig(StrictModel):
     output: OutputConfig = Field(default_factory=OutputConfig)
     profile: FeatureProfileConfig = Field(default_factory=FeatureProfileConfig)
     intrinsic_dim: IntrinsicDimensionConfig = Field(default_factory=IntrinsicDimensionConfig)
+    temporal: TemporalConfig | None = None
+
+    @model_validator(mode="after")
+    def validate_temporal(self) -> "RunConfig":
+        """Keep the legacy ``input.time_steps`` series and the temporal section apart."""
+        if self.temporal is not None and self.input.time_steps is not None:
+            raise ValueError("input.time_steps cannot be combined with a temporal section")
+        return self
 
     @field_validator("datasets")
     @classmethod
